@@ -91,7 +91,7 @@ Type: files; Name: "{app}\PDW v5.5 2026 Release.exe"
 Type: files; Name: "{app}\PDW v5.5.1 2026 Release.exe"
 Type: files; Name: "{app}\PDW v5.5.2 2026 Release.exe"
 Type: files; Name: "{app}\PDW v5.5.3 2026 Release.exe"
-Type: files; Name: "{app}\PDW v5.5.5 2026 Release.exe"
+Type: files; Name: "{app}\PDW v5.5.4 2026 Release.exe"
 
 ; Runtime filenames are architecture-neutral. Remove the complete reviewed
 ; allowlist before copying the selected architecture so an x64-only runtime
