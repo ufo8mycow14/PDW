@@ -33,6 +33,10 @@ int main()
 	assert(pdw::SmtpDotStuff(".first\r\nnormal\n..third") ==
 		"..first\r\nnormal\n...third");
 	assert(pdw::SmtpDotStuff("plain") == "plain");
+	assert(pdw::SmtpNormalizeCrlf("line1\n.line2\r\nline3\r.line4") ==
+		"line1\r\n.line2\r\nline3\r\n.line4");
+	assert(pdw::SmtpDotStuff(pdw::SmtpNormalizeCrlf("alpha\n.\nbeta")) ==
+		"alpha\r\n..\r\nbeta");
 
 	return 0;
 }

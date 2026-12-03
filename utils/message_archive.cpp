@@ -220,6 +220,19 @@ namespace
 		return result;
 	}
 
+	std::string EscapeLikeLiteral(const std::string& value)
+	{
+		std::string escaped;
+		escaped.reserve(value.size());
+		for (std::size_t index = 0; index < value.size(); ++index)
+		{
+			const char c = value[index];
+			if (c == '\\' || c == '%' || c == '_') escaped.push_back('\\');
+			escaped.push_back(c);
+		}
+		return escaped;
+	}
+
 	bool CsvBoolean(const std::string& value)
 	{
 		return value != "0" && _stricmp(value.c_str(), "false") != 0;
@@ -244,17 +257,17 @@ namespace
 	const char* HistoryFilterWhereSql()
 	{
 		return
-			" WHERE (?='' OR lower(h.address) LIKE ? OR lower(h.mode) LIKE ? "
-			"OR lower(h.message_type) LIKE ? OR lower(h.message) LIKE ? OR lower(h.filter_label) LIKE ? "
+			" WHERE (?='' OR lower(h.address) LIKE ? ESCAPE '\\' OR lower(h.mode) LIKE ? ESCAPE '\\' "
+			"OR lower(h.message_type) LIKE ? ESCAPE '\\' OR lower(h.message) LIKE ? ESCAPE '\\' OR lower(h.filter_label) LIKE ? ESCAPE '\\' "
 			"OR EXISTS(SELECT 1 FROM capcode_directory searched WHERE searched.address=h.address "
 			"AND searched.enabled=1 AND (searched.protocol='' OR h.mode LIKE searched.protocol || '%') AND "
-			"(lower(searched.display_name) LIKE ? OR lower(searched.agency) LIKE ?))) "
+			"(lower(searched.display_name) LIKE ? ESCAPE '\\' OR lower(searched.agency) LIKE ? ESCAPE '\\'))) "
 			"AND (?='' OR h.mode LIKE ? || '%') AND (?=0 OR h.filtered=1)";
 	}
 
 	bool BindHistoryFilter(sqlite3_stmt* statement, const HistoryQuery& query)
 	{
-		const std::string pattern = "%" + Lowercase(query.search) + "%";
+		const std::string pattern = "%" + EscapeLikeLiteral(Lowercase(query.search)) + "%";
 		bool bound = BindText(statement, 1, query.search);
 		for (int index = 2; index <= 8; ++index)
 			bound = BindText(statement, index, pattern) && bound;
@@ -826,6 +839,22 @@ void MessageArchive::Close()
 	path_.clear();
 }
 
+bool MessageArchive::ReadDataVersion(long long& dataVersion, std::string& error)
+{
+	LockGuard guard(&lock_);
+	error.clear();
+	if (!database_)
+	{
+		error = "Message archive is not open.";
+		return false;
+	}
+	int version = 0;
+	if (!ReadSingleInteger(database_, "PRAGMA data_version;", version, error))
+		return false;
+	dataVersion = static_cast<long long>(version);
+	return true;
+}
+
 bool MessageArchive::IsOpen() const
 {
 	LockGuard guard(&lock_);
@@ -869,9 +898,11 @@ bool MessageArchive::StoreEvent(const pdw::publishing::PublishEvent& event,
 	return result == SQLITE_DONE;
 }
 
-bool MessageArchive::UpsertCapcode(const CapcodeEntry& entry, std::string& error)
+bool MessageArchive::UpsertCapcode(const CapcodeEntry& entry, std::string& error,
+	long long* committedId)
 {
 	LockGuard guard(&lock_);
+	if (committedId) *committedId = entry.id;
 	error.clear();
 	if (!database_) { error = "Message archive is not open."; return false; }
 	bool validAddress = entry.filterType == 3 && entry.address.empty();
@@ -981,7 +1012,129 @@ bool MessageArchive::UpsertCapcode(const CapcodeEntry& entry, std::string& error
 	if (result != SQLITE_DONE || (entry.id > 0 && changed != 1))
 		error = result != SQLITE_DONE ? sqlite3_errmsg(database_) : "The selected Capcode Directory entry no longer exists.";
 	sqlite3_finalize(statement);
-	return result == SQLITE_DONE && (entry.id <= 0 || changed == 1);
+	const bool ok = result == SQLITE_DONE && (entry.id <= 0 || changed == 1);
+	if (ok && committedId)
+	{
+		if (entry.id > 0) *committedId = entry.id;
+		else
+		{
+			sqlite3_stmt* idStmt = NULL;
+			if (sqlite3_prepare_v2(database_,
+				"SELECT id FROM capcode_directory WHERE protocol=? AND address=? AND filter_type=? AND match_text=? LIMIT 1;",
+				-1, &idStmt, NULL) == SQLITE_OK)
+			{
+				if (BindText(idStmt, 1, entry.protocol) && BindText(idStmt, 2, entry.address) &&
+					sqlite3_bind_int(idStmt, 3, entry.filterType) == SQLITE_OK &&
+					BindText(idStmt, 4, entry.matchText) && sqlite3_step(idStmt) == SQLITE_ROW)
+				{
+					*committedId = static_cast<long long>(sqlite3_column_int64(idStmt, 0));
+				}
+				sqlite3_finalize(idStmt);
+			}
+		}
+	}
+	return ok;
+}
+
+bool MessageArchive::InsertCapcodesIfMissing(const std::vector<CapcodeEntry>& entries,
+	int& inserted, std::string& error)
+{
+	LockGuard guard(&lock_);
+	inserted = 0;
+	error.clear();
+	if (!database_) { error = "Message archive is not open."; return false; }
+
+	const char* sql =
+		"INSERT INTO capcode_directory(protocol,address,display_name,agency,color,notes,enabled,filter_type,match_text,filter_label,"
+		"reject,match_exact,show_label,command_enabled,monitor_only,email_enabled,separate_file_enabled,separate_file_1,separate_file_2,"
+		"separate_file_3,wave_number,label_color,hit_counter,last_hit_date,last_hit_time,filter_enabled,output_routing_configured,"
+		"output_routes,agency_label_position,updated_utc) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?,CURRENT_TIMESTAMP"
+		" WHERE NOT EXISTS(SELECT 1 FROM capcode_directory WHERE address=? AND (protocol='' OR protocol=? COLLATE NOCASE));";
+	if (sqlite3_exec(database_, "BEGIN IMMEDIATE;", NULL, NULL, NULL) != SQLITE_OK)
+	{
+		error = sqlite3_errmsg(database_);
+		return false;
+	}
+	sqlite3_stmt* statement = NULL;
+	if (sqlite3_prepare_v2(database_, sql, -1, &statement, NULL) != SQLITE_OK)
+	{
+		error = sqlite3_errmsg(database_);
+		sqlite3_exec(database_, "ROLLBACK;", NULL, NULL, NULL);
+		return false;
+	}
+	auto rollback = [&] {
+		sqlite3_finalize(statement);
+		statement = NULL;
+		sqlite3_exec(database_, "ROLLBACK;", NULL, NULL, NULL);
+	};
+	for (std::vector<CapcodeEntry>::const_iterator entry = entries.begin();
+		entry != entries.end(); ++entry)
+	{
+		const bool pocsag = _stricmp(entry->protocol.c_str(), "POCSAG") == 0;
+		const bool flex = _stricmp(entry->protocol.c_str(), "FLEX") == 0;
+		const bool validLength = pocsag ? entry->address.size() == 7 :
+			(flex && (entry->address.size() == 7 || entry->address.size() == 9));
+		bool numericAddress = !entry->address.empty();
+		for (std::string::const_iterator character = entry->address.begin();
+			character != entry->address.end(); ++character)
+			if (*character < '0' || *character > '9') numericAddress = false;
+		if ((!pocsag && !flex) || !validLength || !numericAddress ||
+			entry->filterType != (pocsag ? CAPCODE_FILTER_TYPE_POCSAG :
+				CAPCODE_FILTER_TYPE_FLEX) ||
+			!entry->matchText.empty() || entry->reject || entry->matchExactMessage ||
+			entry->commandEnabled || entry->monitorOnly || entry->emailEnabled ||
+			entry->separateFileEnabled || !entry->separateFile1.empty() ||
+			!entry->separateFile2.empty() || !entry->separateFile3.empty() ||
+			!entry->outputRoutingConfigured || entry->outputRoutes != 0 ||
+			!entry->filterEnabled || entry->id != 0 ||
+			entry->displayName.size() > 256 || entry->agency.size() > 256 ||
+			entry->notes.size() > 4096 || entry->color > 0x00ffffffUL ||
+			entry->labelColor < 0 || entry->labelColor > 16 ||
+			entry->agencyLabelPosition < PDW_AGENCY_LABEL_HIDDEN ||
+			entry->agencyLabelPosition > PDW_AGENCY_LABEL_AFTER)
+		{
+			error = "The missing-only import contains an unsupported or unsafe rule.";
+			rollback();
+			return false;
+		}
+		bool bound = BindText(statement, 1, entry->protocol) && BindText(statement, 2, entry->address) &&
+			BindText(statement, 3, entry->displayName) && BindText(statement, 4, entry->agency) &&
+			sqlite3_bind_int64(statement, 5, static_cast<sqlite3_int64>(entry->color)) == SQLITE_OK &&
+			BindText(statement, 6, entry->notes) && sqlite3_bind_int(statement, 7, entry->enabled ? 1 : 0) == SQLITE_OK &&
+			sqlite3_bind_int(statement, 8, entry->filterType) == SQLITE_OK && BindText(statement, 9, entry->matchText) &&
+			BindText(statement, 10, entry->filterLabel) && sqlite3_bind_int(statement, 11, 0) == SQLITE_OK &&
+			sqlite3_bind_int(statement, 12, 0) == SQLITE_OK &&
+			sqlite3_bind_int(statement, 13, entry->showFilterLabel ? 1 : 0) == SQLITE_OK &&
+			sqlite3_bind_int(statement, 14, 0) == SQLITE_OK && sqlite3_bind_int(statement, 15, 0) == SQLITE_OK &&
+			sqlite3_bind_int(statement, 16, 0) == SQLITE_OK && sqlite3_bind_int(statement, 17, 0) == SQLITE_OK &&
+			BindText(statement, 18, std::string()) && BindText(statement, 19, std::string()) &&
+			BindText(statement, 20, std::string()) && sqlite3_bind_int(statement, 21, 0) == SQLITE_OK &&
+			sqlite3_bind_int(statement, 22, entry->labelColor) == SQLITE_OK && sqlite3_bind_int(statement, 23, 0) == SQLITE_OK &&
+			BindText(statement, 24, std::string()) && BindText(statement, 25, std::string()) &&
+			sqlite3_bind_int(statement, 26, 1) == SQLITE_OK && sqlite3_bind_int(statement, 27, 1) == SQLITE_OK &&
+			sqlite3_bind_int64(statement, 28, 0) == SQLITE_OK &&
+			sqlite3_bind_int(statement, 29, entry->agencyLabelPosition) == SQLITE_OK &&
+			BindText(statement, 30, entry->address) && BindText(statement, 31, entry->protocol);
+		const int result = bound ? sqlite3_step(statement) : SQLITE_ERROR;
+		if (result != SQLITE_DONE)
+		{
+			error = sqlite3_errmsg(database_);
+			rollback();
+			return false;
+		}
+		inserted += sqlite3_changes(database_);
+		sqlite3_reset(statement);
+		sqlite3_clear_bindings(statement);
+	}
+	sqlite3_finalize(statement);
+	if (sqlite3_exec(database_, "COMMIT;", NULL, NULL, NULL) != SQLITE_OK)
+	{
+		error = sqlite3_errmsg(database_);
+		sqlite3_exec(database_, "ROLLBACK;", NULL, NULL, NULL);
+		inserted = 0;
+		return false;
+	}
+	return true;
 }
 
 bool MessageArchive::ReplaceCapcodes(const std::vector<CapcodeEntry>& entries,
@@ -1226,6 +1379,74 @@ void MergeCapcodeDirectoryImport(const std::vector<CapcodeEntry>& existing,
 	}
 }
 
+void PrepareMissingCapcodeImport(const std::vector<CapcodeEntry>& imported,
+	std::vector<CapcodeEntry>& candidates, CapcodeAddMissingStats& stats)
+{
+	candidates.clear();
+	stats = CapcodeAddMissingStats();
+	std::set<std::string> seen;
+	for (std::vector<CapcodeEntry>::const_iterator item = imported.begin();
+		item != imported.end(); ++item)
+	{
+		const bool pocsag = _stricmp(item->protocol.c_str(), "POCSAG") == 0;
+		const bool flex = _stricmp(item->protocol.c_str(), "FLEX") == 0;
+		const bool validLength = pocsag ? item->address.size() == 7 :
+			(flex && (item->address.size() == 7 || item->address.size() == 9));
+		const int expectedType = pocsag ? CAPCODE_FILTER_TYPE_POCSAG :
+			CAPCODE_FILTER_TYPE_FLEX;
+		bool numericAddress = !item->address.empty();
+		for (std::string::const_iterator character = item->address.begin();
+			character != item->address.end(); ++character)
+			if (*character < '0' || *character > '9') numericAddress = false;
+		if ((!pocsag && !flex) || !validLength || !numericAddress ||
+			(item->filterType != 0 && item->filterType != expectedType) ||
+			!item->enabled || !item->filterEnabled || item->reject ||
+			item->monitorOnly || !item->matchText.empty() ||
+			item->displayName.size() > 256 || item->agency.size() > 256 ||
+			item->notes.size() > 4096)
+		{
+			++stats.skippedUnsupported;
+			continue;
+		}
+
+		const std::string protocol = pocsag ? "POCSAG" : "FLEX";
+		const std::string key = protocol + "|" + item->address;
+		if (!seen.insert(key).second)
+		{
+			++stats.skippedExisting;
+			continue;
+		}
+
+		CapcodeEntry candidate;
+		candidate.protocol = protocol;
+		candidate.address = item->address;
+		candidate.displayName = item->displayName;
+		candidate.filterLabel = item->displayName;
+		candidate.agency = item->agency;
+		candidate.notes = item->notes;
+		candidate.filterType = expectedType;
+		candidate.enabled = true;
+		candidate.filterEnabled = true;
+		candidate.outputRoutingConfigured = true;
+		candidate.outputRoutes = 0;
+		candidate.emailEnabled = false;
+		candidate.reject = false;
+		candidate.matchExactMessage = false;
+		candidate.commandEnabled = false;
+		candidate.monitorOnly = false;
+		candidate.separateFileEnabled = false;
+		candidate.separateFile1.clear();
+		candidate.separateFile2.clear();
+		candidate.separateFile3.clear();
+		candidate.waveNumber = 0;
+		candidate.hitCounter = 0;
+		candidate.lastHitDate.clear();
+		candidate.lastHitTime.clear();
+		candidate.agencyLabelPosition = PDW_AGENCY_LABEL_HIDDEN;
+		candidates.push_back(candidate);
+	}
+}
+
 bool MessageArchive::UpdateCapcodeRuntimeState(long long id, unsigned int hitCounter,
 	const std::string& lastHitDate, const std::string& lastHitTime, std::string& error)
 {
@@ -1331,10 +1552,10 @@ bool MessageArchive::ListCapcodes(const std::string& search,
 	if (!database_) { error = "Message archive is not open."; return false; }
 	ProgressDeadline deadline(QUERY_LIMIT_MS);
 	ProgressGuard progress(database_, &deadline);
-	const std::string pattern = "%" + Lowercase(search) + "%";
+	const std::string pattern = "%" + EscapeLikeLiteral(Lowercase(search)) + "%";
 	const std::string sql = std::string("SELECT ") + CapcodeSelectColumns() + " FROM capcode_directory "
-		"WHERE ?='' OR lower(protocol) LIKE ? OR lower(address) LIKE ? OR lower(display_name) LIKE ? "
-		"OR lower(agency) LIKE ? OR lower(notes) LIKE ? OR lower(match_text) LIKE ? OR lower(filter_label) LIKE ? "
+		"WHERE ?='' OR lower(protocol) LIKE ? ESCAPE '\\' OR lower(address) LIKE ? ESCAPE '\\' OR lower(display_name) LIKE ? ESCAPE '\\' "
+		"OR lower(agency) LIKE ? ESCAPE '\\' OR lower(notes) LIKE ? ESCAPE '\\' OR lower(match_text) LIKE ? ESCAPE '\\' OR lower(filter_label) LIKE ? ESCAPE '\\' "
 		"ORDER BY display_name,address,protocol,id;";
 	sqlite3_stmt* statement = NULL;
 	if (sqlite3_prepare_v2(database_, sql.c_str(), -1, &statement, NULL) != SQLITE_OK)

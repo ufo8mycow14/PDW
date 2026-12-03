@@ -209,7 +209,8 @@ try {
     $forbiddenArtifacts = Get-ChildItem -LiteralPath $staging -Recurse -Force -File |
         Where-Object {
             $_.Name -ieq "filters.ini" -or
-            (Test-PdwPrivateTransactionArtifactName $_.Name)
+            (Test-PdwPrivateTransactionArtifactName $_.Name) -or
+            $_.FullName -match '(?i)[\\/]Driver Tools[\\/]Generated[\\/]'
         }
     if ($forbiddenArtifacts) {
         throw "Installer staging contains a retired filter or local-audio transaction artifact: $($forbiddenArtifacts.FullName -join ', ')"

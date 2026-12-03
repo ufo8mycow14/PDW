@@ -175,6 +175,9 @@ bool Start_Playback(LPTSTR lpstrFile)
 	old_linedata = linedata;
 	old_bufsize  = bufsize;
 
+	rcpstn   = 0;
+	nextcpstn = 1;
+	pd_i     = 0;
 	cpstn    = &rcpstn;			// Set pointers to fixed locations
 	freqdata = &rfreqdata[0];
 	linedata = &rlinedata[0];
@@ -221,7 +224,7 @@ void pdw_playback(void)
 
 	while (bMore)
 	{
-		bMore = fread(&recdata,recsize,1,pRecording);
+		bMore = (fread(&recdata, 1, 3, pRecording) == 3);
 
 		if (bMore)
 		{	// Data from playback file
@@ -249,8 +252,8 @@ void pdw_playback(void)
 void Start_Recording(LPTSTR lpstrFile)
 {
 	// HWi
-	char szBuffer[80];
-	sprintf(szBuffer, "Recording %s", lpstrFile);
+	char szBuffer[MAX_PATH + 32];
+	_snprintf_s(szBuffer, sizeof(szBuffer), _TRUNCATE, "Recording %s", lpstrFile ? lpstrFile : "");
 	SetWindowText(ghWnd, (LPSTR) szBuffer);
 	bRecording = true;
 
@@ -258,8 +261,9 @@ void Start_Recording(LPTSTR lpstrFile)
     {
 		MessageBox(NULL,"Error opening output file for recording.","PDW",MB_ICONWARNING);
 		bRecording = false;
-        // HWi 
-		SetWindowText(ghWnd, (LPSTR) pdw_version);
+		char title[256] = {};
+		BuildPdwWindowTitle(title, sizeof(title));
+		SetWindowText(ghWnd, title);
     }
     else
     {
@@ -278,7 +282,9 @@ void Stop_Recording(void)
 		fclose(pRecording);
 		pRecording = NULL;
 	}
-	SetWindowText(ghWnd, (LPSTR) pdw_version);
+	char title[256] = {};
+	BuildPdwWindowTitle(title, sizeof(title));
+	SetWindowText(ghWnd, title);
 }
 
 // RAH: Select a file for recording
@@ -289,8 +295,9 @@ BOOL Open_Recording(OPENFILENAME *pofn, LPTSTR lpstrFile, bool bOpennotsave)
 	char szExt[] = ".rec";
 	char szInitialDir[MAX_PATH];
 
-	sprintf(szInitialDir, "%s\\Recordings", szPath);
-	strcpy(szTitle, bOpennotsave ? "Playback Recording" : "Start Recording");
+	_snprintf_s(szInitialDir, sizeof(szInitialDir), _TRUNCATE, "%s\\Recordings", szPath);
+	_snprintf_s(szTitle, sizeof(szTitle), _TRUNCATE, "%s",
+		bOpennotsave ? "Playback Recording" : "Start Recording");
 
 	pofn->lStructSize		= sizeof(OPENFILENAME);
 	pofn->hwndOwner			= ghWnd;
@@ -308,12 +315,15 @@ BOOL Open_Recording(OPENFILENAME *pofn, LPTSTR lpstrFile, bool bOpennotsave)
 
 void pdw_decode_acars(void)
 {
-	if (pd_i != *cpstn)
+	if (!cpstn || !bufsize) return;
+	const unsigned long targetPos = *cpstn % bufsize;
+	if (pd_i >= bufsize) pd_i = 0;
+	if (pd_i != targetPos)
 	{
 		UpdateSigInd(0);		// Move signal indicator left 1
 	}
 
-	while (pd_i != *cpstn)
+	while (pd_i != targetPos)
 	{
 		pd_clk += freqdata[pd_i];
 		pd_cw0  = linedata[pd_i] >> 4;
@@ -363,6 +373,9 @@ void pdw_decode_acars(void)
 
 void pdw_decode_mobitex(void)
 {
+	if (!cpstn || !bufsize) return;
+	const unsigned long targetPos = *cpstn % bufsize;
+	if (pd_i >= bufsize) pd_i = 0;
 	if (mb.timer)				// Check if dropped out of mobitex mode.
 	{
 		mb.timer--;
@@ -370,12 +383,12 @@ void pdw_decode_mobitex(void)
 		
 		UpdateSigInd(1);		// Move signal indicator right 1
 	}
-	else if (pd_i != *cpstn)
+	else if (pd_i != targetPos)
 	{
 		UpdateSigInd(0);		// Move signal indicator left 1
 	}
 
-	while (pd_i != *cpstn)
+	while (pd_i != targetPos)
 	{
 		pd_clk += freqdata[pd_i];
 		pd_cw0  = linedata[pd_i] >> 4;
@@ -416,6 +429,9 @@ void pdw_decode_mobitex(void)
 
 void pdw_decode_ermes(void)
 { 
+	if (!cpstn || !bufsize) return;
+	const unsigned long targetPos = *cpstn % bufsize;
+	if (pd_i >= bufsize) pd_i = 0;
 	if (em.timer)				// Check if dropped out of ermes mode.
 	{
 		em.timer--;
@@ -423,12 +439,12 @@ void pdw_decode_ermes(void)
 		
 		UpdateSigInd(1);		// Move signal indicator right 1
 	}
-	else if (pd_i != *cpstn)
+	else if (pd_i != targetPos)
 	{
 		UpdateSigInd(0);		// Move signal indicator left 1
 	}
 
-	while (pd_i != *cpstn)
+	while (pd_i != targetPos)
 	{
 		pd_clk += freqdata[pd_i];
 		pd_cw0  = linedata[pd_i] >> 4;
@@ -470,12 +486,16 @@ void pdw_decode_ermes(void)
 // Decode POCSAG/FLEX/ACARS/MOBITEX/ERMES.....
 void pdw_decode(void)
 {
-	if (bRecording)	// Hwi Added for recording function
+	if (!cpstn || !bufsize) return;
+	const unsigned long targetPos = *cpstn % bufsize;
+	if (pd_i >= bufsize) pd_i = 0;
+	if (bRecording && pRecording)	// Hwi Added for recording function
 	{
 		static unsigned int last_write;
 		static unsigned int tmp;
+		if (tmp >= bufsize) tmp = 0;
 
-		while (tmp != *cpstn)
+		while (tmp != targetPos)
 		{
 			last_write -= freqdata[tmp];
 			fwrite(&last_write,    2, 1, pRecording);
@@ -516,12 +536,12 @@ void pdw_decode(void)
 		UpdateSigInd(1);		// Move signal indicator right 1
 		sig_flg++;
 	}
-	else if (pd_i != *cpstn)
+	else if (pd_i != targetPos)
 	{
 		UpdateSigInd(0);		// Move signal indicator left 1
 	}
 
-	while (pd_i != *cpstn)
+	while (pd_i != targetPos)
 	{
 //		pd_clk += freqdata[pd_i];
 		if (Profile.comPortRS232 > 1) pd_clk = freqdata[pd_i];

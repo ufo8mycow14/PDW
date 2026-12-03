@@ -45,10 +45,23 @@ char *GetIPAddress(void)
 		return(szIPAddress);
 	}
 
-	gethostname(local_host_name, sizeof(local_host_name));
+	if (gethostname(local_host_name, sizeof(local_host_name)) != 0)
+	{
+		WSACleanup();
+		strcpy(szIPAddress, "error");
+		return(szIPAddress);
+	}
+	local_host_name[sizeof(local_host_name) - 1] = '\0';
 	OUTPUTDEBUGMSG((("Local host name : %s\n"), local_host_name));
 	pH = gethostbyname(local_host_name);
+	if (!pH || !pH->h_addr_list || !pH->h_addr_list[0])
+	{
+		WSACleanup();
+		strcpy(szIPAddress, "127.0.0.1");
+		return(szIPAddress);
+	}
 	wsprintf(szIPAddress, "%d.%d.%d.%d", (UCHAR)pH->h_addr_list[0][0], (UCHAR)pH->h_addr_list[0][1], (UCHAR)pH->h_addr_list[0][2], (UCHAR)pH->h_addr_list[0][3]);
+	WSACleanup();
 	OUTPUTDEBUGMSG(((szIPAddress)));
 	return(szIPAddress) ;
 }

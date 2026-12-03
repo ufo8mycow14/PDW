@@ -32,10 +32,21 @@ signal generation, WAV/SigMF round trips, and FM discriminator/resampling
 without using captured traffic.
 
 The `pocsag/synthetic-*-1200.*` sets are the first exact legacy-decoder
-fixtures. They contain deterministic clean POCSAG words generated for this
+fixtures. The whole-application restart test also covers a truncated synthetic
+batch followed by digital midscale fill, with no additional phantom pages.
+The normal native fixture pads the final batch to 16 codewords using idle words.
+
+The compact fixtures contain deterministic clean POCSAG words generated for this
 repository and expected output for alpha, numeric, and tone-only pages.
-`pocsag_fixture_tests.cpp` compiles the unchanged `Pocsag.cpp`, validates each
-fixture's clean BCH/parity state, feeds its raw bits through `POCSAG::frame()`,
-and checks emitted addresses, modes, legacy types, bitrates, payloads, and
-zero-error observations. They do not yet establish production error
-correction, audio-slicer, filtering, duplicate, or FLEX regression coverage.
+`pocsag_fixture_tests.cpp` checks the real POCSAG decoder, production BCH,
+and emitted address, mode, type, bitrate and text. `pocsag_audio_fixture.cpp`
+also feeds these cases through synthetic IQ, the 12,500 Hz filter, audio-rate
+conversion and the production paging slicer at 512/1200/2400 baud, in both
+polarities. Seven consecutive double-bit repairs must preserve the exact page.
+
+`flex_iq_fixture_tests.cpp` checks generated four-mode FLEX text including
+12,500 Hz and interrupted/invalid headers. `receiver-native-exact-text`
+checks five known rows from the native PDW executable with a test-only USB
+receiver DLL at fast, nominal and delayed callback cadences. Its only log and
+generated IQ belong to an isolated synthetic test directory. This is not an
+over-the-air reception, physical USB, or exhaustive legacy hardware test.

@@ -115,6 +115,8 @@ static std::uint64_t FlexFragmentNowMs()
 
 FLEX::FLEX()
 {
+	memset(block, 0, sizeof(block));
+	memset(frame, 0, sizeof(frame));
 }
 
 
@@ -343,7 +345,7 @@ void FLEX::FlexTIME()
 			switch((frame[i] >> 4) & 0x07)
 			{
 				case 0:
-//					OUTPUTDEBUGMSG((("frame[i]: Type == SSID/Local ID’s (i8-i0)(512) & Coverage Zones (c4-c0)(32)\n")));
+//					OUTPUTDEBUGMSG((("frame[i]: Type == SSID/Local ID's (i8-i0)(512) & Coverage Zones (c4-c0)(32)\n")));
 					break;
 				case 1:
 				{
@@ -451,6 +453,12 @@ void FLEX::showframe(int asa, int vsa)
 
 		for (j=asa; j<vsa; j++, c=0, bLongAddress=false, bXsumError=false) // run through whole address field
 		{
+			if (iMessageIndex != 0 || message_buffer[0] != 0)
+			{
+				memset(message_buffer, 0, sizeof(message_buffer));
+				memset(message_color, 0, sizeof(message_color));
+				iMessageIndex = 0;
+			}
 			bFlexAssembledCopyReady = false;
 			flexFragmentResult = pdw::flex::FragmentResult();
 			fragmentHeader = 0;
@@ -463,6 +471,16 @@ void FLEX::showframe(int asa, int vsa)
 			else if (cc2 > 0x1f7FFEl) bLongAddress=true;
 
 			vb = vsa + j - asa;	// this is the vector word number associated with the address word j
+			if (vb < 0 || vb >= 88) break;
+			if (bLongAddress && frame[j] > 0x3fffffl && j + 1 < vsa && vb + 1 < 88 &&
+				frame[j + 1] <= 0x3fffffl)
+			{
+				const long nextAddr = frame[j + 1] & 0x1fffffl;
+				const bool nextIsValidShort = nextAddr >= 0x008001l &&
+					(nextAddr <= 0x1e0000l || (nextAddr >= 0x1f0001l && nextAddr <= 0x1f7FFEl));
+				if (nextIsValidShort) bLongAddress = false;
+			}
+			if (bLongAddress && (j + 1 >= vsa || vb + 1 >= 88)) break;
 			vt = (frame[vb] >> 4) & 0x07;	// get message vector type
 
 			if (xsumchk(frame[vb]) != 0)
@@ -482,16 +500,17 @@ void FLEX::showframe(int asa, int vsa)
 				case MODE_ALPHA:
 				case MODE_SECURE:
 
-				show_address(frame[j], frame[j+1], bLongAddress);	// show address
-				show_phase_speed(vt);
-
 				// get start and stop word numbers
 				w1 = frame[vb] >> 7;
 				w2 = w1 >> 7;
 				w1 = w1 & 0x7f;
 				w2 = (w2 & 0x7f) + w1 - 1;
-				if (w2 > 199) w2 = 199;
+				if (w1 <= 0 || w1 >= 88) { if (bLongAddress) j++; continue; }
+				if (w2 > 87) w2 = 87;
 				if (w1 > w2) { if (bLongAddress) j++; continue; }
+
+				show_address(frame[j], frame[j+1], bLongAddress);	// show address
+				show_phase_speed(vt);
 
 				// get message fragment number (bits 11 and 12) from first header word
 				// if != 3 then this is a continued message
@@ -504,7 +523,6 @@ void FLEX::showframe(int asa, int vsa)
 				}
 				else
 				{
-					if (vb + 1 >= 200) { j++; continue; }
 					fragmentHeader = frame[vb+1];
 					iFragmentNumber = (int) (fragmentHeader >> 11) & 0x03;
 					iContinuationFlag = (int) (fragmentHeader >> 10) & 0x01;
@@ -513,14 +531,17 @@ void FLEX::showframe(int asa, int vsa)
 
 				for (k=w1; k<=w2; k++)				// dump all message characters onto screen
 				{
-					if (frame[k] > 0x3fffffl) display_color(&Pane1, COLOR_BITERRORS);
+					const bool wordClean = frame[k] <= 0x3fffffl;
+					if (wordClean && (frame[k] & 0x1fffffl) == 0x1fffffl) break;
+					if (!wordClean) display_color(&Pane1, COLOR_BITERRORS);
 					else display_color(&Pane1, COLOR_MESSAGE);
 
 					// skip over header info (depends on fragment number)
 					if ((k > w1) || (iFragmentNumber != 0x03))
 					{
 						c = (int) frame[k] & 0x7fl;
-						if (c != 0x03)
+						if ((c == 0x03 || c == 0x00) && wordClean) break;
+						if (c != 0x03 && c != 0x00)
 						{
 							display_show_char(&Pane1, c);
 							hourly_char[flex_speed][STAT_ALPHA]++;
@@ -530,8 +551,9 @@ void FLEX::showframe(int asa, int vsa)
 
 					cc = (long) frame[k] >> 7;
 					c = (int) cc & 0x7fl;
+					if ((c == 0x03 || c == 0x00) && wordClean) break;
 
-					if (c != 0x03)
+					if (c != 0x03 && c != 0x00)
 					{
 						display_show_char(&Pane1, c);
 						hourly_char[flex_speed][STAT_ALPHA]++;
@@ -540,8 +562,9 @@ void FLEX::showframe(int asa, int vsa)
 
 					cc = (long) frame[k] >> 14;
 					c = (int) cc & 0x7fl;
+					if ((c == 0x03 || c == 0x00) && wordClean) break;
 
-					if (c != 0x03)
+					if (c != 0x03 && c != 0x00)
 					{
 						display_show_char(&Pane1, c);
 						hourly_char[flex_speed][STAT_ALPHA]++;
@@ -553,6 +576,7 @@ void FLEX::showframe(int asa, int vsa)
 				// group mode, enabled reassembly waits for a valid complete chain.
 				if (Profile.flexFragmentReassemblyEnabled && !Profile.FlexGroupMode &&
 					!bFLEX_groupmessage && capcode >= 0 &&
+					(capcode < 2029568 || capcode > 2029583) &&
 					strchr(Current_MSG[MSG_CAPCODE], '?') == NULL &&
 					fragmentHeader >= 0 && fragmentHeader <= 0x3fffffl)
 				{
@@ -627,16 +651,16 @@ void FLEX::showframe(int asa, int vsa)
 
 				// standard / special format numeric / numbered numeric message
 
-				if (!Profile.shownumeric) continue;
-
-				show_address(frame[j], frame[j+1], bLongAddress);	// show address
-				show_phase_speed(vt);
+				if (!Profile.shownumeric) { if (bLongAddress) j++; continue; }
 
 				w1 = frame[vb] >> 7;
 				w2 = w1 >> 7;
 				w1 = w1 & 0x7f;
 				w2 = (w2 & 0x07) + w1;	// numeric message is 7 words max
-				if (w2 > 199) w2 = 199;
+				if (w1 <= 0 || w1 >= 88) { if (bLongAddress) j++; continue; }
+
+				show_address(frame[j], frame[j+1], bLongAddress);	// show address
+				show_phase_speed(vt);
 
 				if (!bLongAddress)		// load first message word into cc
 				{
@@ -646,9 +670,9 @@ void FLEX::showframe(int asa, int vsa)
 				}
 				else
 				{
-					if (vb + 1 >= 200) { j++; continue; }
 					cc = frame[vb+1];	// long address - first message word in second vector field
 				}
+				if (w2 > 87) w2 = 87;
 
 				// skip over first 10 bits for numbered numeric, otherwise skip first 2
 
@@ -724,23 +748,24 @@ void FLEX::showframe(int asa, int vsa)
 					hourly_stat[flex_speed][STAT_NUMERIC]++;
 					daily_stat [flex_speed][STAT_NUMERIC]++;
 				}
-				else continue;
+				else { if (bLongAddress) j++; continue; }
 
 				break;
 
 				case MODE_BINARY:
 
-				if (!Profile.showmisc) continue;
-
-				show_address(frame[j], frame[j+1], bLongAddress);	// show address
-				show_phase_speed(vt);
+				if (!Profile.showmisc) { if (bLongAddress) j++; continue; }
 
 				w1 = frame[vb] >> 7;
 				w2 = w1 >> 7;
 				w1 = w1 & 0x7f;
 				w2 = (w2 & 0x7f) + w1 - 1;
-				if (w2 > 199) w2 = 199;
+				if (w1 <= 0 || w1 >= 88) { if (bLongAddress) j++; continue; }
+				if (w2 > 87) w2 = 87;
 				if (w1 > w2) { if (bLongAddress) j++; continue; }
+
+				show_address(frame[j], frame[j+1], bLongAddress);	// show address
+				show_phase_speed(vt);
 
 				if (!bLongAddress)
 				{
@@ -751,7 +776,6 @@ void FLEX::showframe(int asa, int vsa)
 				}
 				else
 				{
-					if (vb + 1 >= 200) { j++; continue; }
 					iFragmentNumber = (int) (frame[vb+1] >> 13) & 0x03;
 
 					if (iFragmentNumber == 3) w1++;
@@ -807,6 +831,12 @@ void FLEX::showframe(int asa, int vsa)
 
 			if (bLongAddress) j++;	// if long address then make sure we skip over both parts
 		}
+		if (iMessageIndex != 0 || message_buffer[0] != 0)
+		{
+			memset(message_buffer, 0, sizeof(message_buffer));
+			memset(message_color, 0, sizeof(message_color));
+			iMessageIndex = 0;
+		}
 		Check4_MissedGroupcalls();	// At this point, no more addresses/messages should follow, so check for missed groupcalls
 	}
 } // Reset for new message.
@@ -816,9 +846,14 @@ void FLEX::showframe(int asa, int vsa)
 void FLEX::showblock(int blknum)
 {
 	int j, k, err, asa, vsa;
-	long int cc;
+	long int cc = 0;
 	static int last_frame;
 	bool bNoMoreData=false;	// Speed up frame processing
+
+	if (blknum == 0)
+	{
+		memset(frame, 0, sizeof(frame));
+	}
 
 	for (int i=0; i<8; i++)	// format 32 bit frame into output buffer to do error correction
 	{
@@ -842,15 +877,64 @@ void FLEX::showblock(int blknum)
 
 		if (err == 3) cc ^= 0x400000l; // flag uncorrectable errors
 
-		frame[k] = cc;
-	}
-	if ((flex_speed == STAT_FLEX1600) && ((cc == 0x0000l) || (cc == 0x1fffffl)))
-	{
-		bNoMoreData=true;	// Speed up frame processing
+		if (k >= 0 && k < 200) frame[k] = cc;
 	}
 
 	vsa = (int) ((frame[0] >> 10) & 0x3f);		// get word where vector  field starts (6 bits)
 	asa = (int) ((frame[0] >> 8)  & 0x03) + 1;	// get word where address field starts (2 bits)
+
+	if (blknum > 0 && (flex_speed == STAT_FLEX1600) && !bReflex &&
+		((cc == 0x0000l) || (cc == 0x1fffffl)))
+	{
+		const int decodedLastWord = (blknum << 3) + 7;
+		auto validWordChecksum = [](long int w) -> bool {
+			if (w > 0x3fffffl) return false;
+			int xs = (int)(w & 0x0f) + (int)((w >> 4) & 0x0f) +
+				(int)((w >> 8) & 0x0f) + (int)((w >> 12) & 0x0f) +
+				(int)((w >> 16) & 0x0f) + (int)((w >> 20) & 0x01);
+			return (xs & 0x0f) == 0x0f;
+		};
+		bool allVectorsCovered = false;
+		if (validWordChecksum(frame[0]) && asa >= 1 && vsa >= asa && vsa <= 88)
+		{
+			const int lastVectorWord = vsa + (vsa - asa) - 1;
+			allVectorsCovered = (lastVectorWord <= decodedLastWord);
+			for (int addrIdx = asa; allVectorsCovered && addrIdx < vsa; ++addrIdx)
+			{
+				if (frame[addrIdx] > 0x3fffffl) { allVectorsCovered = false; break; }
+				const long addrLow = frame[addrIdx] & 0x1fffffl;
+				const bool longAddr = (addrLow < 0x008001l) ||
+					(addrLow > 0x1e0000l && addrLow < 0x1f0001l) ||
+					(addrLow > 0x1f7FFEl);
+				const int vecIdx = vsa + addrIdx - asa;
+				if (vecIdx < 0 || vecIdx >= 88) break;
+				if (validWordChecksum(frame[vecIdx]))
+				{
+					const int vecType = (int)((frame[vecIdx] >> 4) & 0x07);
+					int vecStart = (int)((frame[vecIdx] >> 7) & 0x7f);
+					int vecEnd = vecIdx;
+					if (vecType == MODE_ALPHA || vecType == MODE_SECURE || vecType == MODE_BINARY)
+					{
+						int vecLen = (int)((frame[vecIdx] >> 14) & 0x7f);
+						vecEnd = vecStart + vecLen - (longAddr ? 2 : 1);
+					}
+					else if (vecType == MODE_STNUM || vecType == MODE_SFNUM || vecType == MODE_NUNUM)
+					{
+						int vecLen = (int)((frame[vecIdx] >> 14) & 0x07);
+						vecEnd = vecStart + vecLen + (longAddr ? 0 : 1);
+					}
+					if (vecEnd > 87) vecEnd = 87;
+					if (vecEnd > decodedLastWord) allVectorsCovered = false;
+				}
+				else allVectorsCovered = false;
+				if (longAddr) ++addrIdx;
+			}
+		}
+		if (allVectorsCovered)
+		{
+			bNoMoreData=true;	// Speed up frame processing once all referenced words arrived
+		}
+	}
 
 	if (blknum == 0)
 	{
@@ -1348,10 +1432,10 @@ void display_cfstatus(int cycle, int frame)
 	{
 		if (Profile.convert_si && bFLEX_Frame_contains_SI)
 		{
-			if (frame++ == 128)
+			if (++frame >= 128)
 			{
 				frame = 0;
-				if (cycle++ == 15) cycle = 0;
+				if (++cycle >= 15) cycle = 0;
 			}
 		}
 	}

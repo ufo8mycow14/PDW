@@ -27,7 +27,7 @@ function Write-PdwDirectoryHashManifest(
     [string]$Directory,
     [string]$ManifestName = "SHA256SUMS.txt"
 ) {
-    $root = (Resolve-Path -LiteralPath $Directory).Path
+    $root = (Resolve-Path -LiteralPath $Directory).ProviderPath
     $manifest = Join-Path $root $ManifestName
     if (Test-Path -LiteralPath $manifest) {
         throw "Directory hash manifest already exists: $manifest"
@@ -57,7 +57,7 @@ function Assert-PdwDirectoryHashManifest(
     [string]$Directory,
     [string]$ManifestName = "SHA256SUMS.txt"
 ) {
-    $root = (Resolve-Path -LiteralPath $Directory).Path
+    $root = (Resolve-Path -LiteralPath $Directory).ProviderPath
     $manifest = Join-Path $root $ManifestName
     if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
         throw "Directory hash manifest is missing: $manifest"
@@ -104,14 +104,14 @@ function Assert-PdwDirectoryHashManifest(
 }
 
 function Get-PdwExactCleanGitHead([string]$SourceRoot, [string]$Operation) {
-    $root = (Resolve-Path -LiteralPath $SourceRoot).Path
+    $root = (Resolve-Path -LiteralPath $SourceRoot).ProviderPath
     $gitRootOutput = @(& git -C $root rev-parse --show-toplevel)
     $gitRootResult = $LASTEXITCODE
-    $gitRoot = ($gitRootOutput -join "`n").Trim()
+    $gitRoot = ($gitRootOutput -join "`n").Trim().Replace('/', '\')
     if ($gitRootResult -ne 0 -or [string]::IsNullOrWhiteSpace($gitRoot)) {
         throw "Unable to resolve the Git root before $Operation."
     }
-    $resolvedGitRoot = (Resolve-Path -LiteralPath $gitRoot).Path
+    $resolvedGitRoot = (Resolve-Path -LiteralPath $gitRoot).ProviderPath
     if (-not [string]::Equals($resolvedGitRoot, $root,
             [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "The $Operation source must be the exact Git checkout root: $root"
@@ -161,7 +161,8 @@ function New-PdwGitCommitSnapshot(
     $archive = Join-Path $destinationParent ("pdw-git-snapshot-" +
         [guid]::NewGuid().ToString("N") + ".zip")
     try {
-        & git -C $SourceRoot archive --format=zip "--output=$archive" $Commit
+        $resolvedSource = (Resolve-Path -LiteralPath $SourceRoot).ProviderPath
+        & git -C $resolvedSource archive --format=zip "--output=$archive" $Commit
         if ($LASTEXITCODE -ne 0 -or
             -not (Test-Path -LiteralPath $archive -PathType Leaf)) {
             throw "Unable to create an immutable Git archive for commit $Commit."
@@ -258,7 +259,7 @@ function Write-PdwInstallerInputManifest(
     if ($Commit -notmatch '^[0-9a-fA-F]{40}$') {
         throw "Cannot write an installer-input manifest for an invalid commit ID."
     }
-    $root = (Resolve-Path -LiteralPath $Directory).Path
+    $root = (Resolve-Path -LiteralPath $Directory).ProviderPath
     $manifest = Join-Path $root $script:PdwInstallerInputManifestName
     if (Test-Path -LiteralPath $manifest) {
         throw "Installer-input manifest already exists: $manifest"
@@ -298,7 +299,7 @@ function Assert-PdwInstallerInputManifest(
     if ($ExpectedCommit -notmatch '^[0-9a-fA-F]{40}$') {
         throw "Cannot validate installer input against an invalid commit ID."
     }
-    $root = (Resolve-Path -LiteralPath $Directory).Path
+    $root = (Resolve-Path -LiteralPath $Directory).ProviderPath
     $manifest = Join-Path $root $script:PdwInstallerInputManifestName
     if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
         throw "Installer-input SHA-256 manifest is missing: $manifest"

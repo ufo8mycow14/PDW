@@ -324,12 +324,17 @@ void ACARS::ac_out_msg(void)
 
 	Current_MSG[MSG_CAPCODE][0] = 0;
 
+	unsigned int outIdx = 0;
+	bool skipLeadingDots = true;
 	for (i=0; i<7; i++)
 	{
-		Current_MSG[MSG_CAPCODE][i] = (char)(address[i+1] & 0x7F);
 		if (parity_check(address[i])) error=1;
+		const char regChar = (char)(address[i] & 0x7F);
+		if (skipLeadingDots && regChar == '.') continue;
+		skipLeadingDots = false;
+		Current_MSG[MSG_CAPCODE][outIdx++] = regChar;
 	}
-	Current_MSG[MSG_CAPCODE][i] = 0;
+	Current_MSG[MSG_CAPCODE][outIdx] = 0;
 
 	messageitems_colors[1] = error ? COLOR_BITERRORS : COLOR_ADDRESS;
 
@@ -851,12 +856,13 @@ struct dbase_info *ACARS::read_db_file(int max_label_size,char *fname)
 	struct dbase_info *rp_info=NULL,*p_info=NULL, *last_p=NULL;
 	FILE *fp=NULL;
 	unsigned int cnt, db_label_cnt=0;
-	char c, *s;
+	int c;
+	char *s;
 
 	// Set correct file path.
-	wsprintf(szACARSPath, TEXT("%s\\%s"), szPath, fname);
+	_snprintf_s(szACARSPath, sizeof(szACARSPath), _TRUNCATE, "%s\\%s", szPath, fname);
 
-	if ((fp = fopen(szACARSPath,"r+")) == NULL) return(NULL);
+	if ((fp = fopen(szACARSPath,"r")) == NULL) return(NULL);
   
 	p_info = new dbase_info;
 	p_info->label[0] = 0;
@@ -865,11 +871,9 @@ struct dbase_info *ACARS::read_db_file(int max_label_size,char *fname)
 
 	rp_info = p_info;
            
-	while (!feof(fp))
+	while ((c = getc(fp)) != EOF)
 	{
-		c = getc(fp);
-
-		if (c == ' ' || c == '\n' || c == '\t' || c == EOF) continue;
+		if (c == ' ' || c == '\r' || c == '\n' || c == '\t') continue;
 
 		if (c == '!' || c == '#')    // Skip comment lines
 		{
@@ -896,12 +900,12 @@ struct dbase_info *ACARS::read_db_file(int max_label_size,char *fname)
 		s = p_info->label;
 		do
 		{
-			if (c == ' ' || c == '=') break;
+			if (c == ' ' || c == '=' || c == '\r' || c == '\n') break;
 			if (c != '\t')
 			{
-				*s++ = c;
+				*s++ = (char)c;
 				cnt++;
-				if (cnt == max_label_size) break;
+				if ((int)cnt == max_label_size) break;
 			}
 		}
 		while ((c = getc(fp)) != EOF);
@@ -925,9 +929,9 @@ struct dbase_info *ACARS::read_db_file(int max_label_size,char *fname)
 		{
 			if (c == '\n') break;
 
-			if (c != '\t')
+			if (c != '\t' && c != '\r')
 			{
-				*s++ = c;
+				*s++ = (char)c;
 				cnt++;
 				if(cnt == 58) break;
 			}
@@ -940,6 +944,11 @@ struct dbase_info *ACARS::read_db_file(int max_label_size,char *fname)
 		if (c == EOF) break;
 	}
 	fclose(fp);
+	if (db_label_cnt == 0)
+	{
+		delete rp_info;
+		rp_info = NULL;
+	}
 
 /** Debug - display last entry **
      misc_debug_msg(" Label: ");

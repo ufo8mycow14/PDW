@@ -25,6 +25,15 @@ namespace
 		return sqlite3_bind_text(statement, index, value.c_str(),
 			static_cast<int>(value.size()), SQLITE_TRANSIENT) == SQLITE_OK;
 	}
+	bool SetDatabaseConfig(sqlite3* database, int option, int value,
+		const char* description, std::string& error)
+	{
+		int effective = -1;
+		if (sqlite3_db_config(database, option, value, &effective) == SQLITE_OK &&
+			effective == value) return true;
+		error = std::string("SQLite output could not enforce ") + description + ".";
+		return false;
+	}
 }
 
 SqliteOutput::SqliteOutput() : database_(NULL), insert_(NULL) {}
@@ -50,7 +59,7 @@ bool SqliteOutput::Open(const std::string& utf8Path, const std::string& table, s
 	if (database_ && path_ == utf8Path && table_ == table) return true;
 	Close();
 	const int result = sqlite3_open_v2(utf8Path.c_str(), &database_,
-		SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL);
+		SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW, NULL);
 	if (result != SQLITE_OK)
 	{
 		error = database_ ? sqlite3_errmsg(database_) : "SQLite could not open the database.";
@@ -58,7 +67,14 @@ bool SqliteOutput::Open(const std::string& utf8Path, const std::string& table, s
 		return false;
 	}
 	sqlite3_busy_timeout(database_, 5000);
-	if (!Execute(database_, "PRAGMA journal_mode=WAL;", error) ||
+	if (!SetDatabaseConfig(database_, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, "untrusted-schema mode", error) ||
+		!SetDatabaseConfig(database_, SQLITE_DBCONFIG_DEFENSIVE, 1, "defensive mode", error) ||
+		!SetDatabaseConfig(database_, SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 0, "disabled extension loading", error) ||
+		!SetDatabaseConfig(database_, SQLITE_DBCONFIG_ENABLE_TRIGGER, 0, "disabled triggers", error) ||
+		!SetDatabaseConfig(database_, SQLITE_DBCONFIG_ENABLE_VIEW, 0, "disabled views", error) ||
+		!Execute(database_, "PRAGMA cell_size_check=ON;", error) ||
+		!Execute(database_, "PRAGMA mmap_size=0;", error) ||
+		!Execute(database_, "PRAGMA journal_mode=WAL;", error) ||
 		!Execute(database_, "PRAGMA synchronous=NORMAL;", error) ||
 		!Execute(database_, "PRAGMA foreign_keys=ON;", error))
 	{

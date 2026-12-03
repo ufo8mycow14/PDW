@@ -35,6 +35,7 @@ long double WatchStep=0, clkt_hi=FINE_CLKT_HI, clkt_lo=FINE_CLKT_LO;
 double WatchCtr=-1, exc=0;
 bool bMode_IDLE=false, bFlexActive=false;
 pdw::signal::AdaptiveSlicer g_enhancedAudioSlicer;
+pdw::signal::PagingBasebandFilter g_pagingBasebandFilter;
 std::uint32_t ActiveAudioSampleRate() { return pdw::signal::DecoderAudioAdapter::ReferenceRate; }
 void UpdateSigInd(int) {}
 void display_showmo(int) {}
@@ -42,29 +43,30 @@ void frame_flex(char) {}
 #include "slicer.inc"
 }
 
-std::vector<unsigned char> SyntheticPocsagIq(const std::vector<int>& bits, unsigned baud, bool reversePolarity)
+std::vector<unsigned char> SyntheticPocsagIq(const std::vector<int>& bits, unsigned baud,
+    bool reversePolarity, double carrierOffsetHz, double ratePpm)
 {
-    constexpr unsigned iqRate=1024000, preambleBits=576, tailBits=16;
-    const std::size_t samples=((preambleBits+bits.size()+tailBits)*std::uint64_t(iqRate)+baud-1)/baud;
-    const double radians=2.0*3.14159265358979323846*4500/iqRate;
-    const double cosine=std::cos(radians), sine=std::sin(radians);
-    double inPhase=1.0, quadrature=0.0;
+    constexpr unsigned iqRate=1024000, preambleBits=576, tailBits=32;
+    const double effectiveBaud=static_cast<double>(baud)/(1.0+ratePpm*1.0e-6);
+    const std::size_t samples=static_cast<std::size_t>(std::ceil(
+        (preambleBits+bits.size()+tailBits)*static_cast<double>(iqRate)/effectiveBaud));
     std::vector<unsigned char> iq(samples*2);
+    double phase=0.0;
     for (std::size_t index=0;index<samples;++index) {
-        const std::size_t symbol=index*std::uint64_t(baud)/iqRate;
+        const std::size_t symbol=static_cast<std::size_t>(
+            index*effectiveBaud/static_cast<double>(iqRate));
         const bool value=symbol<preambleBits || symbol>=preambleBits+bits.size() ?
             (symbol%2)!=0 : bits[symbol-preambleBits]!=0;
-        const double step=value!=reversePolarity?sine:-sine;
-        const double next=inPhase*cosine-quadrature*step;
-        quadrature=quadrature*cosine+inPhase*step; inPhase=next;
-        iq[index*2]=static_cast<unsigned char>(128+60*inPhase);
-        iq[index*2+1]=static_cast<unsigned char>(128+60*quadrature);
+        const double deviation=(value!=reversePolarity)?4500.0:-4500.0;
+        phase+=2.0*3.14159265358979323846*(deviation+carrierOffsetHz)/iqRate;
+        iq[index*2]=static_cast<unsigned char>(128+60*std::cos(phase));
+        iq[index*2+1]=static_cast<unsigned char>(128+60*std::sin(phase));
     }
     return iq;
 }
 
 void RunPocsagAudio(const std::vector<int>& bits, unsigned baud, unsigned rate,
-    std::size_t callbackBytes, bool reversePolarity)
+    std::size_t callbackBytes, bool reversePolarity, double carrierOffsetHz, double ratePpm)
 {
     ResetPocsagEnvironment();
     Profile.decodepocsag=Profile.decodeflex=1;
@@ -73,9 +75,10 @@ void RunPocsagAudio(const std::vector<int>& bits, unsigned baud, unsigned rate,
     pocsag.frame(-1);
     SetAudioConfig(5);
     Reset_ATB();
-    const auto iq=SyntheticPocsagIq(bits,baud,reversePolarity);
+    const auto iq=SyntheticPocsagIq(bits,baud,reversePolarity,carrierOffsetHz,ratePpm);
     pdw::signal::RtlSignalConditioner conditioner(1024000,rate,12500);
     pdw::signal::DecoderAudioAdapter adapter;
+    pdw::signal::PagingBasebandFilter basebandFilter;
     std::vector<float> audio,reference;
     std::vector<char> pcm;
     for (std::size_t start=0;start<iq.size();start+=callbackBytes) {
@@ -84,7 +87,8 @@ void RunPocsagAudio(const std::vector<int>& bits, unsigned baud, unsigned rate,
         bool reset=false;
         if (!adapter.Process(audio.data(),audio.size(),rate,false,reference,reset))
             throw std::runtime_error("POCSAG audio adapter rejected fixture rate");
-        if (reset) Reset_ATB();
+        if (reset) { Reset_ATB(); basebandFilter.Reset(); }
+        basebandFilter.Process(reference.data(), reference.size());
         pcm.clear();
         for (float sample:reference) pcm.push_back(static_cast<char>((std::max)(0,(std::min)(255,static_cast<int>(128*sample+128)))));
         if (!pcm.empty()) Audio_To_Bits(pcm.data(),static_cast<long>(pcm.size()));

@@ -40,7 +40,7 @@ unsigned int sr=0;
 bool bDoubleDisplay;
 
 #define REST_ALPHA_BITS_LEN	6
-char szRestAlphaBits[REST_ALPHA_BITS_LEN]="";
+char szRestAlphaBits[REST_ALPHA_BITS_LEN + 1]="";
 
 extern unsigned long hourly_stat[NUM_STAT][2];
 extern unsigned long hourly_char[NUM_STAT][2];
@@ -370,7 +370,7 @@ int POCSAG::GetMessageType()
 //		strncpy(szRestAlphaBits, &ob[startbit], restbits);
 //		szRestAlphaBits[restbits] = '\0';
 //		int test = szRestAlphaBits[0] + szRestAlphaBits[1] + szRestAlphaBits[2] + szRestAlphaBits[3] + szRestAlphaBits[4] + szRestAlphaBits[5] + szRestAlphaBits[6];
-		if (strchr(szRestAlphaBits, char(1)))
+		if (strchr(szRestAlphaBits, '1') != NULL)
 //		if (strstr(szRestAlphaBits, "1")) 
 		{
 			return(TYPE_NUMERIC);	// Last (wordc % 7) bits != 0, so this is Numeric
@@ -529,8 +529,17 @@ void POCSAG::show_message()
 
 	if ((iType == TYPE_TONE_ONLY) || (iType & TYPE_NUMERIC))
 	{
-		if ((iType == TYPE_TONE_ONLY) && !Profile.showtone) return;
-		if ((iType & TYPE_NUMERIC) && !Profile.shownumeric) return;
+		if (((iType == TYPE_TONE_ONLY) && !Profile.showtone) ||
+			((iType & TYPE_NUMERIC) && !Profile.shownumeric))
+		{
+			bDoubleDisplay = false;
+			if (iMessageIndex != 0)
+			{
+				message_buffer[0] = 0;
+				iMessageIndex = 0;
+			}
+			return;
+		}
 
 		show_addr(false);
 
@@ -572,4 +581,6 @@ void POCSAG::reset()	 // reset in preperation of next message
 	nnum  = 0;
 	wordc = 0;
 	bAddressWord = false;
+	bDoubleDisplay = false;
+	szRestAlphaBits[0] = '\0';
 }

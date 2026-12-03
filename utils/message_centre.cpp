@@ -15,13 +15,25 @@
 #include "headers\message_archive_manager.h"
 #include "headers\pdw.h"
 #include "headers\resource.h"
+#include "headers\sound_in.h"
+#include "headers\ui_theme.h"
 #include "decoded_event.h"
 
+extern HINSTANCE ghInstance;
 extern PROFILE Profile;
 extern TCHAR szPath[MAX_PATH];
+extern FILE* pFilterFile;
 
 namespace
 {
+	struct SeedCapcodeRequest
+	{
+		std::string protocol;
+		std::string address;
+		std::string displayName;
+		std::string agency;
+	};
+
 	struct CapcodeDialogState
 	{
 		std::vector<pdw::archive::CapcodeEntry> entries;
@@ -46,9 +58,19 @@ namespace
 		return pdw::events::PdwTextToUtf8(&buffer[0]);
 	}
 
+	bool IsAsciiOnly(const std::string& value)
+	{
+		for (std::size_t index = 0; index < value.size(); ++index)
+		{
+			if (static_cast<unsigned char>(value[index]) >= 0x80u)
+				return false;
+		}
+		return true;
+	}
+
 	std::string Utf8ToPdw(const std::string& value)
 	{
-		if (value.empty()) return std::string();
+		if (value.empty() || IsAsciiOnly(value)) return value;
 		const int wideLength = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
 			value.data(), static_cast<int>(value.size()), NULL, 0);
 		if (wideLength <= 0) return value;
@@ -66,22 +88,73 @@ namespace
 
 	void SetUtf8Control(HWND dialog, int control, const std::string& value)
 	{
+		if (IsAsciiOnly(value))
+		{
+			SetDlgItemTextA(dialog, control, value.c_str());
+			return;
+		}
 		SetDlgItemTextA(dialog, control, Utf8ToPdw(value).c_str());
 	}
 
-	void AddListColumn(HWND list, int index, const char* title, int width)
+	void SetCapcodeStatus(HWND dialog, const std::string& status)
+	{
+		SetUtf8Control(dialog, IDC_CAPCODE_STATUS, status);
+		HWND statusControl = GetDlgItem(dialog, IDC_CAPCODE_STATUS);
+		if (statusControl)
+			NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, statusControl, OBJID_CLIENT, CHILDID_SELF);
+	}
+
+	bool CopyUtf8ToClipboard(HWND owner, const std::string& utf8Text)
+	{
+		const int wideChars = MultiByteToWideChar(CP_UTF8, 0,
+			utf8Text.c_str(), -1, NULL, 0);
+		if (wideChars <= 0) return false;
+		const SIZE_T byteCount = static_cast<SIZE_T>(wideChars) * sizeof(wchar_t);
+		HGLOBAL globalMem = GlobalAlloc(GMEM_MOVEABLE, byteCount);
+		if (!globalMem) return false;
+		wchar_t* buffer = static_cast<wchar_t*>(GlobalLock(globalMem));
+		if (!buffer)
+		{
+			GlobalFree(globalMem);
+			return false;
+		}
+		MultiByteToWideChar(CP_UTF8, 0, utf8Text.c_str(), -1, buffer, wideChars);
+		GlobalUnlock(globalMem);
+		if (!OpenClipboard(owner))
+		{
+			GlobalFree(globalMem);
+			return false;
+		}
+		EmptyClipboard();
+		if (!SetClipboardData(CF_UNICODETEXT, globalMem))
+		{
+			CloseClipboard();
+			GlobalFree(globalMem);
+			return false;
+		}
+		CloseClipboard();
+		return true;
+	}
+
+	void AddListColumn(HWND list, int index, const char* title, int logicalWidth)
 	{
 		LVCOLUMNA column = {};
 		column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
 		column.iSubItem = index;
-		column.cx = width;
+		column.cx = PdwWindowScale(list, logicalWidth);
 		column.pszText = const_cast<char*>(title);
 		ListView_InsertColumn(list, index, &column);
 	}
 
 	int InsertListText(HWND list, int row, int column, const std::string& text)
 	{
-		const std::string display = Utf8ToPdw(text);
+		std::string converted;
+		const char* displayPtr = text.c_str();
+		if (!text.empty() && !IsAsciiOnly(text))
+		{
+			converted = Utf8ToPdw(text);
+			displayPtr = converted.c_str();
+		}
 		if (column == 0)
 		{
 			LVITEMA item = {};
@@ -89,10 +162,10 @@ namespace
 			item.iItem = row;
 			item.iSubItem = 0;
 			item.lParam = row;
-			item.pszText = const_cast<char*>(display.c_str());
+			item.pszText = const_cast<char*>(displayPtr);
 			return ListView_InsertItem(list, &item);
 		}
-		ListView_SetItemText(list, row, column, const_cast<char*>(display.c_str()));
+		ListView_SetItemText(list, row, column, const_cast<char*>(displayPtr));
 		return row;
 	}
 
@@ -274,35 +347,56 @@ namespace
 		std::string error;
 		state->entries.clear();
 		HWND list = GetDlgItem(dialog, IDC_CAPCODE_LIST);
+		const std::string searchQuery = ControlText(dialog, IDC_CAPCODE_SEARCH);
+		const bool querySucceeded = MessageArchiveListCapcodes(searchQuery, state->entries, error);
+		const BOOL suspendRedraw = IsWindowVisible(dialog);
+		if (suspendRedraw) SendMessage(list, WM_SETREDRAW, FALSE, 0);
 		ListView_DeleteAllItems(list);
-		if (!MessageArchiveListCapcodes(ControlText(dialog, IDC_CAPCODE_SEARCH), state->entries, error))
+		if (!querySucceeded)
 		{
-			SetUtf8Control(dialog, IDC_CAPCODE_STATUS, error);
+			if (suspendRedraw)
+			{
+				SendMessage(list, WM_SETREDRAW, TRUE, 0);
+				RedrawWindow(list, NULL, NULL, RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN);
+			}
+			SetCapcodeStatus(dialog, error);
 			return;
 		}
+		ListView_SetItemCount(list, static_cast<int>(state->entries.size()));
+		static const char* const types[] = { "Auto", "FLEX", "POCSAG", "Text", "ERMES", "ACARS", "MOBITEX" };
+		static const std::string kAny("Any");
+		static const std::string kYes("Yes");
+		static const std::string kNo("No");
+		static const std::string kLegacy("Legacy");
+		static const std::string kEmpty;
 		for (std::size_t index = 0; index < state->entries.size(); ++index)
 		{
 			const pdw::archive::CapcodeEntry& entry = state->entries[index];
-			InsertListText(list, static_cast<int>(index), 0, entry.protocol.empty() ? "Any" : entry.protocol);
-			InsertListText(list, static_cast<int>(index), 1, entry.address);
-			InsertListText(list, static_cast<int>(index), 2, entry.displayName);
-			InsertListText(list, static_cast<int>(index), 3, entry.agency);
-			static const char* const types[] = { "Auto", "FLEX", "POCSAG", "Text", "ERMES", "ACARS", "MOBITEX" };
-			InsertListText(list, static_cast<int>(index), 4,
-				entry.filterType >= 0 && entry.filterType <= 6 ? types[entry.filterType] : "Auto");
-			InsertListText(list, static_cast<int>(index), 5, entry.matchText);
-			InsertListText(list, static_cast<int>(index), 6, entry.filterEnabled ? "Yes" : "No");
-			InsertListText(list, static_cast<int>(index), 7,
-				entry.outputRoutingConfigured ? (entry.outputRoutes ? "Yes" : "No") : "Legacy");
+			const int row = static_cast<int>(index);
+			InsertListText(list, row, 0, entry.protocol.empty() ? kAny : entry.protocol);
+			InsertListText(list, row, 1, entry.address);
+			InsertListText(list, row, 2, entry.displayName);
+			InsertListText(list, row, 3, entry.agency);
+			InsertListText(list, row, 4,
+				entry.filterType >= 0 && entry.filterType <= 6 ? std::string(types[entry.filterType]) : std::string("Auto"));
+			InsertListText(list, row, 5, entry.matchText);
+			InsertListText(list, row, 6, entry.filterEnabled ? kYes : kNo);
+			InsertListText(list, row, 7,
+				entry.outputRoutingConfigured ? (entry.outputRoutes ? kYes : kNo) : kLegacy);
 			char hits[32] = {};
 			snprintf(hits, sizeof(hits), "%u", entry.hitCounter);
-			InsertListText(list, static_cast<int>(index), 8, hits);
-			InsertListText(list, static_cast<int>(index), 9, entry.monitorOnly ? "Yes" : "");
-			InsertListText(list, static_cast<int>(index), 10, entry.separateFileEnabled ? "Yes" : "");
-			InsertListText(list, static_cast<int>(index), 11, entry.reject ? "Yes" : "");
+			InsertListText(list, row, 8, std::string(hits));
+			InsertListText(list, row, 9, entry.monitorOnly ? kYes : kEmpty);
+			InsertListText(list, row, 10, entry.separateFileEnabled ? kYes : kEmpty);
+			InsertListText(list, row, 11, entry.reject ? kYes : kEmpty);
+		}
+		if (suspendRedraw)
+		{
+			SendMessage(list, WM_SETREDRAW, TRUE, 0);
+			RedrawWindow(list, NULL, NULL, RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN);
 		}
 		std::ostringstream status;
-		status << state->entries.size() << " capcode directory entries.";
+		status << state->entries.size() << (searchQuery.empty() ? " capcode directory entries." : " matching capcode directory entries.");
 		SetDlgItemTextA(dialog, IDC_CAPCODE_STATUS, status.str().c_str());
 	}
 
@@ -677,19 +771,136 @@ namespace
 		SetDlgItemTextA(dialog, IDC_CAPCODE_STATUS, status.str().c_str());
 	}
 
-	void ExportCapcodes(HWND dialog, CapcodeDialogState* state)
+	void AddMissingCapcodes(HWND dialog, CapcodeDialogState* state)
 	{
 		char path[MAX_PATH] = {};
-		if (!ChooseCsvPath(dialog, true, path, sizeof(path))) return;
-		std::ofstream output(path, std::ios::binary | std::ios::trunc);
-		if (!output) { MessageBoxA(dialog, "The CSV file could not be written.", "PDW Capcode Directory", MB_ICONERROR); return; }
-		std::string error;
-		if (!pdw::archive::WriteCapcodeDirectoryCsv(state->entries, output, error))
+		if (!ChooseCsvPath(dialog, false, path, sizeof(path))) return;
+		std::ifstream input(path, std::ios::binary);
+		if (!input) { MessageBoxA(dialog, "The CSV file could not be opened.", "PDW Capcode Directory", MB_ICONERROR); return; }
+		std::vector<pdw::archive::CapcodeEntry> entries;
+		int malformed = 0;
+		std::string parseError;
+		if (!pdw::archive::ReadCapcodeDirectoryCsv(input, entries, malformed, parseError))
 		{
+			MessageBoxA(dialog, parseError.c_str(), "PDW Capcode Directory", MB_ICONERROR);
+			return;
+		}
+		pdw::archive::CapcodeAddMissingStats importStats;
+		std::string importError;
+		if (!MessageArchiveAddMissingCapcodes(entries, importStats, importError))
+		{
+			MessageBoxA(dialog, Utf8ToPdw(importError).c_str(), "PDW Capcode Directory", MB_ICONERROR);
+			return;
+		}
+		RefreshCapcodes(dialog, state);
+		std::ostringstream status;
+		status << "Added " << importStats.added << "; skipped "
+			<< malformed + importStats.skippedUnsupported << " unsupported or malformed; already present "
+			<< importStats.skippedExisting << '.';
+		SetDlgItemTextA(dialog, IDC_CAPCODE_STATUS, status.str().c_str());
+	}
+
+	void ExportCapcodes(HWND dialog, CapcodeDialogState* state)
+	{
+		const std::string activeSearch = ControlText(dialog, IDC_CAPCODE_SEARCH);
+		bool exportFilteredSubset = false;
+		std::vector<pdw::archive::CapcodeEntry> fullEntries;
+		const std::vector<pdw::archive::CapcodeEntry>* exportEntries = &state->entries;
+		if (!activeSearch.empty())
+		{
+			const int answer = MessageBoxA(dialog,
+				"A search filter is active in the Capcode Directory.\r\n\r\n"
+				"Click Yes to export the entire Capcode Directory (recommended for backups).\r\n"
+				"Click No to export only the currently listed search results.\r\n"
+				"Click Cancel to abort.",
+				"PDW Capcode Directory", MB_YESNOCANCEL | MB_ICONQUESTION);
+			if (answer == IDCANCEL) return;
+			if (answer == IDYES)
+			{
+				std::string listError;
+				if (!MessageArchiveListCapcodes(std::string(), fullEntries, listError))
+				{
+					MessageBoxA(dialog, Utf8ToPdw(listError).c_str(), "PDW Capcode Directory", MB_ICONERROR);
+					return;
+				}
+				exportEntries = &fullEntries;
+			}
+			else
+			{
+				exportFilteredSubset = true;
+			}
+		}
+
+		char path[MAX_PATH] = {};
+		if (!ChooseCsvPath(dialog, true, path, sizeof(path))) return;
+		std::string destination;
+		std::string error;
+		if (!ValidateHistoryExportDestination(path, destination, error))
+		{
+			MessageBoxA(dialog, Utf8ToPdw(error).c_str(), "PDW Capcode Directory", MB_ICONERROR);
+			return;
+		}
+		char temporaryPath[MAX_PATH] = {};
+		if (!CreateSiblingTemporaryFile(destination, temporaryPath, _countof(temporaryPath), error))
+		{
+			MessageBoxA(dialog, Utf8ToPdw(error).c_str(), "PDW Capcode Directory", MB_ICONERROR);
+			return;
+		}
+		std::ofstream output(temporaryPath, std::ios::binary | std::ios::trunc);
+		if (!output)
+		{
+			DeleteFileA(temporaryPath);
+			MessageBoxA(dialog, "The CSV file could not be written.", "PDW Capcode Directory", MB_ICONERROR);
+			return;
+		}
+		if (!pdw::archive::WriteCapcodeDirectoryCsv(*exportEntries, output, error))
+		{
+			output.close();
+			DeleteFileA(temporaryPath);
 			MessageBoxA(dialog, error.c_str(), "PDW Capcode Directory", MB_ICONERROR);
 			return;
 		}
-		SetDlgItemTextA(dialog, IDC_CAPCODE_STATUS, "Capcode directory exported as UTF-8 CSV.");
+		output.flush();
+		const bool flushed = output.good();
+		output.close();
+		if (!flushed || output.fail() || !MoveFileExA(temporaryPath, destination.c_str(),
+			MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+		{
+			DeleteFileA(temporaryPath);
+			MessageBoxA(dialog, "PDW could not finish replacing the Capcode Directory CSV file.", "PDW Capcode Directory", MB_ICONERROR);
+			return;
+		}
+		char status[160] = {};
+		snprintf(status, sizeof(status),
+			exportFilteredSubset ?
+				"Exported %lu filtered capcode directory entries as UTF-8 CSV." :
+				"Exported %lu capcode directory entries as UTF-8 CSV.",
+			static_cast<unsigned long>(exportEntries->size()));
+		SetCapcodeStatus(dialog, status);
+	}
+
+	void CopySelectedCapcode(HWND dialog, CapcodeDialogState* state)
+	{
+		std::string value;
+		const int selectedIndex = ListView_GetNextItem(GetDlgItem(dialog, IDC_CAPCODE_LIST), -1, LVNI_SELECTED);
+		if (selectedIndex >= 0 && static_cast<std::size_t>(selectedIndex) < state->entries.size())
+		{
+			const pdw::archive::CapcodeEntry& entry = state->entries[static_cast<std::size_t>(selectedIndex)];
+			value = !entry.address.empty() ? entry.address : entry.matchText;
+		}
+		if (value.empty()) value = ControlText(dialog, IDC_CAPCODE_ADDRESS);
+		if (value.empty()) value = ControlText(dialog, IDC_CAPCODE_FILTER_TEXT);
+		if (value.empty())
+		{
+			SetCapcodeStatus(dialog, "Select a directory entry or enter a capcode to copy.");
+			return;
+		}
+		if (!CopyUtf8ToClipboard(dialog, value))
+		{
+			SetCapcodeStatus(dialog, "Windows Clipboard is busy; try copying again.");
+			return;
+		}
+		SetCapcodeStatus(dialog, "Copied \"" + value + "\" to clipboard.");
 	}
 
 	void InitializeHistoryList(HWND list)
@@ -714,22 +925,31 @@ namespace
 		state->rows.clear();
 		if (!MessageArchiveQueryHistory(query, state->rows, state->total, error))
 		{
-			SetUtf8Control(dialog, IDC_HISTORY_STATUS, error);
+			SetHistoryExportStatus(dialog, error);
 			return;
 		}
 		HWND list = GetDlgItem(dialog, IDC_HISTORY_LIST);
+		const BOOL suspendRedraw = IsWindowVisible(dialog);
+		if (suspendRedraw) SendMessage(list, WM_SETREDRAW, FALSE, 0);
 		ListView_DeleteAllItems(list);
+		ListView_SetItemCount(list, static_cast<int>(state->rows.size()));
 		for (std::size_t index = 0; index < state->rows.size(); ++index)
 		{
 			const pdw::archive::HistoryRow& row = state->rows[index];
-			InsertListText(list, static_cast<int>(index), 0, row.event.timestamp);
-			InsertListText(list, static_cast<int>(index), 1, row.event.mode);
-			InsertListText(list, static_cast<int>(index), 2, row.event.address);
-			InsertListText(list, static_cast<int>(index), 3, row.displayName);
-			InsertListText(list, static_cast<int>(index), 4, row.agency);
-			InsertListText(list, static_cast<int>(index), 5, row.event.messageType);
-			InsertListText(list, static_cast<int>(index), 6, row.event.message);
-			InsertListText(list, static_cast<int>(index), 7, row.event.filterLabel);
+			const int listRow = static_cast<int>(index);
+			InsertListText(list, listRow, 0, row.event.timestamp);
+			InsertListText(list, listRow, 1, row.event.mode);
+			InsertListText(list, listRow, 2, row.event.address);
+			InsertListText(list, listRow, 3, row.displayName);
+			InsertListText(list, listRow, 4, row.agency);
+			InsertListText(list, listRow, 5, row.event.messageType);
+			InsertListText(list, listRow, 6, row.event.message);
+			InsertListText(list, listRow, 7, row.event.filterLabel);
+		}
+		if (suspendRedraw)
+		{
+			SendMessage(list, WM_SETREDRAW, TRUE, 0);
+			RedrawWindow(list, NULL, NULL, RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN);
 		}
 		const int page = state->offset / 200 + 1;
 		const int pages = (std::max)(1, (state->total + 199) / 200);
@@ -739,6 +959,42 @@ namespace
 		EnableWindow(GetDlgItem(dialog, IDC_HISTORY_PREVIOUS), state->offset > 0);
 		EnableWindow(GetDlgItem(dialog, IDC_HISTORY_NEXT), state->offset + 200 < state->total);
 		SetDlgItemTextA(dialog, IDC_HISTORY_STATUS, MessageArchiveStatusText().c_str());
+	}
+
+	std::string CleanClipboardField(const std::string& field)
+	{
+		std::string cleaned = field;
+		for (std::size_t index = 0; index < cleaned.size(); ++index)
+		{
+			if (cleaned[index] == '\t' || cleaned[index] == '\r' || cleaned[index] == '\n')
+				cleaned[index] = ' ';
+		}
+		return cleaned;
+	}
+
+	void CopySelectedHistoryRow(HWND dialog, HistoryDialogState* state)
+	{
+		const int selectedIndex = ListView_GetNextItem(GetDlgItem(dialog, IDC_HISTORY_LIST), -1, LVNI_SELECTED);
+		if (selectedIndex < 0 || static_cast<std::size_t>(selectedIndex) >= state->rows.size())
+		{
+			SetHistoryExportStatus(dialog, "Select a message row first to copy it.");
+			return;
+		}
+		const pdw::archive::HistoryRow& row = state->rows[static_cast<std::size_t>(selectedIndex)];
+		std::ostringstream line;
+		line << CleanClipboardField(row.event.timestamp) << '\t'
+			<< CleanClipboardField(row.event.mode) << '\t'
+			<< CleanClipboardField(row.event.address) << '\t'
+			<< CleanClipboardField(row.displayName) << '\t'
+			<< CleanClipboardField(row.agency) << '\t'
+			<< CleanClipboardField(row.event.messageType) << '\t'
+			<< CleanClipboardField(row.event.message);
+		if (!CopyUtf8ToClipboard(dialog, line.str()))
+		{
+			SetHistoryExportStatus(dialog, "Windows Clipboard is busy; try copying again.");
+			return;
+		}
+		SetHistoryExportStatus(dialog, "Copied selected message row to clipboard.");
 	}
 
 	bool SaveHistorySettings(HWND dialog)
@@ -847,7 +1103,7 @@ namespace
 		const bool show = Checked(dialog, IDC_FILTERSEXTRA);
 		const int widths[3] = { 46, 46, 52 };
 		for (int column = 9; column <= 11; ++column)
-			ListView_SetColumnWidth(list, column, show ? widths[column - 9] : 0);
+			ListView_SetColumnWidth(list, column, show ? PdwWindowScale(list, widths[column - 9]) : 0);
 	}
 
 	bool SaveDirectoryOptions(HWND dialog)
@@ -879,29 +1135,48 @@ namespace
 				"PDW Capcode Directory", MB_OK | MB_ICONWARNING);
 			return false;
 		}
-		Profile.filterfile_enabled = Checked(dialog, IDC_FILTERFILEEN) ? 1 : 0;
-		Profile.filterfile_use_date = Checked(dialog, IDC_FILTERFILEDATE) ? 1 : 0;
 		const std::string filterFile = Utf8ToPdw(ControlText(dialog, IDC_FILTERFILE));
-		strncpy(Profile.filterfile, filterFile.c_str(), sizeof(Profile.filterfile) - 1);
-		Profile.filterfile[sizeof(Profile.filterfile) - 1] = '\0';
-		Profile.LabelLog = Checked(dialog, IDC_LABELLOG) ? 1 : 0;
-		Profile.LabelNewline = Checked(dialog, IDC_LABELNEWLINE) ? 1 : 0;
-		Profile.filter_cmd_file_enabled = Checked(dialog, IDC_FILTERCMDEN) ? 1 : 0;
 		const std::string commandFile = Utf8ToPdw(ControlText(dialog, IDC_FILTERCMDFILE));
 		const std::string commandArgs = Utf8ToPdw(ControlText(dialog, IDC_FILTERCMDARGS));
-		strncpy(Profile.filter_cmd, commandFile.c_str(), sizeof(Profile.filter_cmd) - 1);
-		Profile.filter_cmd[sizeof(Profile.filter_cmd) - 1] = '\0';
-		strncpy(Profile.filter_cmd_args, commandArgs.c_str(), sizeof(Profile.filter_cmd_args) - 1);
-		Profile.filter_cmd_args[sizeof(Profile.filter_cmd_args) - 1] = '\0';
-		Profile.showtone = Checked(dialog, IDC_FILTERTONE) ? 1u : 0u;
-		Profile.shownumeric = Checked(dialog, IDC_FILTERNUMERIC) ? 1u : 0u;
-		Profile.showmisc = Checked(dialog, IDC_FILTERBINARYHEX) ? 1u : 0u;
-		Profile.FilterWindowColors = Checked(dialog, IDC_FILTERSCOLORS) ? 1 : 0;
-		Profile.filterwindowonly = Checked(dialog, IDC_FILTERWINDOWONLY) ? 1u : 0u;
-		Profile.FilterWindowExtra = Checked(dialog, IDC_FILTERSEXTRA) ? 1 : 0;
-		Profile.filter_default_type = SelectedFilterType(GetDlgItem(dialog, IDC_FILTERDEFTYPE));
-		strcpy(Profile.ColFilterfile, selectedColumns);
-		WriteSettings();
+		const int defaultFilterType = SelectedFilterType(GetDlgItem(dialog, IDC_FILTERDEFTYPE));
+		{
+			PdwSignalDecoderStateGuard guard;
+			/* ::pFilterFile declared at file scope */
+			if (pFilterFile)
+			{
+				fclose(pFilterFile);
+				pFilterFile = NULL;
+			}
+			Profile.filterfile_enabled = Checked(dialog, IDC_FILTERFILEEN) ? 1 : 0;
+			Profile.filterfile_use_date = Checked(dialog, IDC_FILTERFILEDATE) ? 1 : 0;
+			strncpy(Profile.filterfile, filterFile.c_str(), sizeof(Profile.filterfile) - 1);
+			Profile.filterfile[sizeof(Profile.filterfile) - 1] = '\0';
+			Profile.LabelLog = Checked(dialog, IDC_LABELLOG) ? 1 : 0;
+			Profile.LabelNewline = Checked(dialog, IDC_LABELNEWLINE) ? 1 : 0;
+			Profile.filter_cmd_file_enabled = Checked(dialog, IDC_FILTERCMDEN) ? 1 : 0;
+			strncpy(Profile.filter_cmd, commandFile.c_str(), sizeof(Profile.filter_cmd) - 1);
+			Profile.filter_cmd[sizeof(Profile.filter_cmd) - 1] = '\0';
+			strncpy(Profile.filter_cmd_args, commandArgs.c_str(), sizeof(Profile.filter_cmd_args) - 1);
+			Profile.filter_cmd_args[sizeof(Profile.filter_cmd_args) - 1] = '\0';
+			Profile.showtone = Checked(dialog, IDC_FILTERTONE) ? 1u : 0u;
+			Profile.shownumeric = Checked(dialog, IDC_FILTERNUMERIC) ? 1u : 0u;
+			Profile.showmisc = Checked(dialog, IDC_FILTERBINARYHEX) ? 1u : 0u;
+			Profile.FilterWindowColors = Checked(dialog, IDC_FILTERSCOLORS) ? 1 : 0;
+			Profile.filterwindowonly = Checked(dialog, IDC_FILTERWINDOWONLY) ? 1u : 0u;
+			Profile.filterbeep = Checked(dialog, IDC_FILTERBEEP) ? 1u : 0u;
+			Profile.FilterWindowExtra = Checked(dialog, IDC_FILTERSEXTRA) ? 1 : 0;
+			Profile.filter_default_type = defaultFilterType;
+			strcpy(Profile.ColFilterfile, selectedColumns);
+		}
+		if (!TryWriteSettings())
+		{
+			SetDlgItemTextA(dialog, IDC_CAPCODE_STATUS,
+				"Shared settings were applied in memory, but PDW.INI could not be written.");
+			MessageBoxA(dialog,
+				"PDW could not write PDW.INI. Check folder permissions and disk space.",
+				"PDW Capcode Directory", MB_OK | MB_ICONERROR);
+			return false;
+		}
 		UpdateDirectoryExtraColumns(dialog);
 		SetDlgItemTextA(dialog, IDC_CAPCODE_STATUS,
 			"Shared CSV, display, command and general settings saved.");
@@ -1020,12 +1295,58 @@ BOOL FAR PASCAL CapcodeDirectoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPA
 			SendDlgItemMessage(hDlg, IDC_FILTERFILE, EM_LIMITTEXT, MAX_FILE_LEN, 0);
 			SendDlgItemMessage(hDlg, IDC_FILTERCMDFILE, EM_LIMITTEXT, MAX_FILE_LEN, 0);
 			SendDlgItemMessage(hDlg, IDC_FILTERCMDARGS, EM_LIMITTEXT, MAX_FILE_LEN, 0);
+			SendDlgItemMessageW(hDlg, IDC_CAPCODE_SEARCH, EM_SETCUEBANNER, FALSE,
+				reinterpret_cast<LPARAM>(L"Capcode, name, agency or keyword"));
 			InitializeDirectoryOptions(hDlg);
 			UpdateDirectoryOptionEnables(hDlg);
 			UpdateEntryControlEnables(hDlg);
 			UpdateDirectoryExtraColumns(hDlg);
 			ClearCapcodeEditor(hDlg, state);
 			RefreshCapcodes(hDlg, state);
+			const SeedCapcodeRequest* seed = reinterpret_cast<const SeedCapcodeRequest*>(lParam);
+			if (seed && !seed->address.empty())
+			{
+				int matchedIndex = -1;
+				for (std::size_t index = 0; index < state->entries.size(); ++index)
+				{
+					const pdw::archive::CapcodeEntry& entry = state->entries[index];
+					if (_stricmp(entry.address.c_str(), seed->address.c_str()) != 0)
+						continue;
+					if (entry.protocol.empty() || seed->protocol.empty() ||
+						_stricmp(entry.protocol.c_str(), seed->protocol.c_str()) == 0)
+					{
+						matchedIndex = static_cast<int>(index);
+						if (!entry.protocol.empty() && !seed->protocol.empty())
+							break;
+					}
+				}
+				if (matchedIndex >= 0)
+				{
+					ListView_SetItemState(list, matchedIndex, LVIS_SELECTED | LVIS_FOCUSED,
+						LVIS_SELECTED | LVIS_FOCUSED);
+					ListView_EnsureVisible(list, matchedIndex, FALSE);
+					LoadSelectedCapcode(hDlg, state);
+					SetCapcodeStatus(hDlg, "Loaded existing Capcode Directory rule for " + seed->address + ".");
+				}
+				else
+				{
+					SelectProtocol(GetDlgItem(hDlg, IDC_CAPCODE_PROTOCOL), seed->protocol);
+					SelectFilterType(GetDlgItem(hDlg, IDC_CAPCODE_FILTER_TYPE), 0);
+					SetUtf8Control(hDlg, IDC_CAPCODE_ADDRESS, seed->address);
+					if (!seed->displayName.empty())
+						SetUtf8Control(hDlg, IDC_CAPCODE_NAME, seed->displayName);
+					if (!seed->agency.empty())
+						SetUtf8Control(hDlg, IDC_CAPCODE_AGENCY, seed->agency);
+					SetCapcodeStatus(hDlg,
+						"Pre-filled new rule for " + seed->address + " from Message History. Enter a display name and click Save entry.");
+					HWND nameField = GetDlgItem(hDlg, IDC_CAPCODE_NAME);
+					if (nameField)
+					{
+						SetFocus(nameField);
+						return FALSE;
+					}
+				}
+			}
 			return TRUE;
 		}
 
@@ -1033,7 +1354,22 @@ BOOL FAR PASCAL CapcodeDirectoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPA
 			if (state && reinterpret_cast<NMHDR*>(lParam)->idFrom == IDC_CAPCODE_LIST)
 			{
 				const int code = reinterpret_cast<NMHDR*>(lParam)->code;
-				if (code == LVN_ITEMCHANGED) LoadSelectedCapcode(hDlg, state);
+				if (code == LVN_ITEMCHANGED)
+				{
+					const NMLISTVIEW* item = reinterpret_cast<const NMLISTVIEW*>(lParam);
+					if ((item->uChanged & LVIF_STATE) != 0 &&
+						((item->uNewState ^ item->uOldState) & LVIS_SELECTED) != 0 &&
+						(item->uNewState & LVIS_SELECTED) != 0)
+					{
+						LoadSelectedCapcode(hDlg, state);
+					}
+				}
+				else if (code == LVN_KEYDOWN)
+				{
+					const NMLVKEYDOWN* key = reinterpret_cast<const NMLVKEYDOWN*>(lParam);
+					if (key->wVKey == 'C' && (GetKeyState(VK_CONTROL) & 0x8000) != 0)
+						CopySelectedCapcode(hDlg, state);
+				}
 				else if (code == NM_CUSTOMDRAW && Profile.FilterWindowColors)
 				{
 					NMLVCUSTOMDRAW* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(lParam);
@@ -1162,7 +1498,9 @@ BOOL FAR PASCAL CapcodeDirectoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPA
 					else if (ReloadDirectoryRuntime(hDlg)) { ClearCapcodeEditor(hDlg, state); RefreshCapcodes(hDlg, state); }
 					return TRUE;
 				}
+				case IDC_CAPCODE_COPY: CopySelectedCapcode(hDlg, state); return TRUE;
 				case IDC_CAPCODE_IMPORT: ImportCapcodes(hDlg, state); return TRUE;
+				case IDC_CAPCODE_ADD_MISSING: AddMissingCapcodes(hDlg, state); return TRUE;
 				case IDC_CAPCODE_EXPORT: ExportCapcodes(hDlg, state); return TRUE;
 				case IDOK:
 				case IDCANCEL:
@@ -1178,7 +1516,7 @@ BOOL FAR PASCAL CapcodeDirectoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPA
 	return FALSE;
 }
 
-BOOL FAR PASCAL MessageHistoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM)
+BOOL FAR PASCAL MessageHistoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
 	HistoryDialogState* state = reinterpret_cast<HistoryDialogState*>(GetWindowLongPtr(hDlg, GWLP_USERDATA));
 	switch (uMsg)
@@ -1189,11 +1527,30 @@ BOOL FAR PASCAL MessageHistoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARA
 			CenterWindow(hDlg);
 			InitializeHistoryList(GetDlgItem(hDlg, IDC_HISTORY_LIST));
 			PopulateProtocolCombo(GetDlgItem(hDlg, IDC_HISTORY_PROTOCOL), true);
+			SendDlgItemMessageW(hDlg, IDC_HISTORY_SEARCH, EM_SETCUEBANNER, FALSE,
+				reinterpret_cast<LPARAM>(L"Capcode, name, agency or message"));
 			CheckDlgButton(hDlg, IDC_HISTORY_ENABLE, Profile.messageHistoryEnabled ? BST_CHECKED : BST_UNCHECKED);
 			CheckDlgButton(hDlg, IDC_HISTORY_MESSAGE, Profile.messageHistoryIncludeMessage ? BST_CHECKED : BST_UNCHECKED);
 			SetDlgItemInt(hDlg, IDC_HISTORY_RETENTION, Profile.messageHistoryRetentionDays, FALSE);
 			SetDlgItemTextA(hDlg, IDC_HISTORY_PATH, Profile.messageArchivePath);
 			RefreshHistory(hDlg, state, true);
+			return TRUE;
+
+		case WM_NOTIFY:
+			if (state && reinterpret_cast<NMHDR*>(lParam)->idFrom == IDC_HISTORY_LIST)
+			{
+				const int code = reinterpret_cast<NMHDR*>(lParam)->code;
+				if (code == LVN_KEYDOWN)
+				{
+					const NMLVKEYDOWN* key = reinterpret_cast<const NMLVKEYDOWN*>(lParam);
+					if (key->wVKey == 'C' && (GetKeyState(VK_CONTROL) & 0x8000) != 0)
+						CopySelectedHistoryRow(hDlg, state);
+				}
+				else if (code == NM_DBLCLK)
+				{
+					SendMessage(hDlg, WM_COMMAND, MAKEWPARAM(IDC_HISTORY_ADD_CAPCODE, BN_CLICKED), 0);
+				}
+			}
 			return TRUE;
 
 		case WM_COMMAND:
@@ -1206,6 +1563,32 @@ BOOL FAR PASCAL MessageHistoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARA
 					return TRUE;
 				case IDC_HISTORY_REFRESH: RefreshHistory(hDlg, state, true); return TRUE;
 				case IDC_HISTORY_EXPORT: ExportHistoryCsv(hDlg); return TRUE;
+				case IDC_HISTORY_COPY: CopySelectedHistoryRow(hDlg, state); return TRUE;
+				case IDC_HISTORY_ADD_CAPCODE:
+				{
+					const int selectedIndex = ListView_GetNextItem(GetDlgItem(hDlg, IDC_HISTORY_LIST), -1, LVNI_SELECTED);
+					if (selectedIndex < 0 || static_cast<std::size_t>(selectedIndex) >= state->rows.size())
+					{
+						SetHistoryExportStatus(hDlg, "Select a message row first to open or create its Capcode Directory rule.");
+						return TRUE;
+					}
+					const pdw::archive::HistoryRow& row = state->rows[static_cast<std::size_t>(selectedIndex)];
+					if (row.event.address.empty())
+					{
+						SetHistoryExportStatus(hDlg, "The selected message has no capcode address to open in the Directory.");
+						return TRUE;
+					}
+					SeedCapcodeRequest seed;
+					seed.protocol = row.event.mode;
+					seed.address = row.event.address;
+					seed.displayName = row.displayName;
+					seed.agency = row.agency;
+					GoModalDialogBoxParam(ghInstance, MAKEINTRESOURCE(CAPCODE_DIRECTORY_DLGBOX),
+						hDlg, reinterpret_cast<DLGPROC>(CapcodeDirectoryDlgProc),
+						reinterpret_cast<LPARAM>(&seed));
+					RefreshHistory(hDlg, state, false);
+					return TRUE;
+				}
 				case IDC_HISTORY_PREVIOUS:
 					state->offset = (std::max)(0, state->offset - 200); RefreshHistory(hDlg, state, false); return TRUE;
 				case IDC_HISTORY_NEXT:
@@ -1259,9 +1642,21 @@ BOOL FAR PASCAL LiveDashboardDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 					{
 						MessageBoxA(hDlg, "Enable local Message History first. The dashboard reads from that bounded local archive.", "PDW Local Dashboard", MB_ICONINFORMATION); return TRUE;
 					}
+					const int previousEnabled = Profile.liveDashboardEnabled;
+					const int previousPort = Profile.liveDashboardPort;
 					Profile.liveDashboardEnabled = enabled ? 1 : 0;
 					Profile.liveDashboardPort = port;
-					WriteSettings();
+					if (!TryWriteSettings())
+					{
+						Profile.liveDashboardEnabled = previousEnabled;
+						Profile.liveDashboardPort = previousPort;
+						SetDlgItemTextA(hDlg, IDC_DASHBOARD_STATUS,
+							"Local Dashboard settings were not saved; the previous configuration was restored.");
+						MessageBoxA(hDlg,
+							"PDW could not write PDW.INI. The previous Local Dashboard settings were restored.",
+							"PDW Local Dashboard", MB_OK | MB_ICONERROR);
+						return TRUE;
+					}
 					MessageArchiveSettingsChanged();
 					SetDlgItemTextA(hDlg, IDC_DASHBOARD_STATUS, MessageArchiveStatusText().c_str());
 					return TRUE;

@@ -33,3 +33,7 @@ ipch/
 /PDW-signal.wav
 /PDW-signal.sigmf-meta
 /PDW-signal.sigmf-data
+/Receivers/Driver Tools/Generated/
+/pdw-gateway-outbox.sqlite3
+/pdw-gateway-outbox.sqlite3-wal
+/pdw-gateway-outbox.sqlite3-shm

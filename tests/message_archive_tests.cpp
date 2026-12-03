@@ -285,6 +285,94 @@ int main()
 	Expect(updatedImport->id == importExisting[0].id,
 		"CSV replacement retains the first existing database identity");
 	{
+		pdw::archive::CapcodeEntry pocsag;
+		pocsag.protocol = "POCSAG";
+		pocsag.address = "1234567";
+		pocsag.displayName = "Updated must be ignored";
+		pocsag.filterType = 0;
+		pocsag.outputRoutes = PDW_OUTPUT_ROUTE_EMAIL;
+		pdw::archive::CapcodeEntry flex(pocsag);
+		flex.protocol = "FLEX";
+		flex.filterType = pdw::archive::CAPCODE_FILTER_TYPE_FLEX;
+		pdw::archive::CapcodeEntry longFlex(flex);
+		longFlex.address = "123456789";
+		pdw::archive::CapcodeEntry invalid(flex);
+		invalid.address = "12345?7";
+		pdw::archive::CapcodeEntry unsupported(flex);
+		unsupported.protocol = "ERMES";
+		unsupported.filterType = pdw::archive::CAPCODE_FILTER_TYPE_ERMES;
+		pdw::archive::CapcodeEntry disabled(flex);
+		disabled.address = "7654321";
+		disabled.enabled = false;
+		pdw::archive::CapcodeEntry rejected(flex);
+		rejected.address = "7654322";
+		rejected.reject = true;
+		pdw::archive::CapcodeEntry monitorOnly(flex);
+		monitorOnly.address = "7654323";
+		monitorOnly.monitorOnly = true;
+		pdw::archive::CapcodeEntry filterDisabled(flex);
+		filterDisabled.address = "7654324";
+		filterDisabled.filterEnabled = false;
+		std::vector<pdw::archive::CapcodeEntry> source;
+		source.push_back(pocsag);
+		source.push_back(pocsag);
+		source.push_back(flex);
+		source.push_back(longFlex);
+		source.push_back(invalid);
+		source.push_back(unsupported);
+		source.push_back(disabled);
+		source.push_back(rejected);
+		source.push_back(monitorOnly);
+		source.push_back(filterDisabled);
+		std::vector<pdw::archive::CapcodeEntry> candidates;
+		pdw::archive::CapcodeAddMissingStats stats;
+		pdw::archive::PrepareMissingCapcodeImport(source, candidates, stats);
+		Expect(candidates.size() == 3 && stats.skippedExisting == 1 &&
+			stats.skippedUnsupported == 6,
+			"missing-only preparation accepts numeric POCSAG and both FLEX display lengths");
+		Expect(candidates[0].protocol == "POCSAG" &&
+			candidates[0].filterType == pdw::archive::CAPCODE_FILTER_TYPE_POCSAG &&
+			candidates[1].protocol == "FLEX" &&
+			candidates[2].address == "123456789",
+			"missing-only candidates retain protocol identity, including same-address POCSAG and FLEX");
+		for (std::vector<pdw::archive::CapcodeEntry>::const_iterator item = candidates.begin();
+			item != candidates.end(); ++item)
+			Expect(item->filterEnabled && item->outputRoutingConfigured && item->outputRoutes == 0 &&
+				!item->reject && !item->monitorOnly && !item->commandEnabled &&
+				!item->separateFileEnabled && item->separateFile1.empty() &&
+				item->hitCounter == 0 && item->lastHitDate.empty() && item->lastHitTime.empty(),
+				"missing-only preparation forces output-free capcode filters with no runtime state");
+		pdw::archive::CapcodeEntry generatedEntry;
+		generatedEntry.protocol = "POCSAG";
+		generatedEntry.address = "7654325";
+		generatedEntry.displayName = "Generated candidate";
+		generatedEntry.filterType = 0;
+		std::ostringstream generatedFeed;
+		Expect(pdw::archive::WriteCapcodeDirectoryCsv(
+			std::vector<pdw::archive::CapcodeEntry>(1, generatedEntry),
+			generatedFeed, error), "generator-shaped CSV writes");
+		const std::string generatedText = generatedFeed.str();
+		const std::size_t headerEnd = generatedText.find('\n');
+		std::vector<std::string> generatedHeader;
+		Expect(headerEnd != std::string::npos &&
+			pdw::archive::ParseCsvLine(generatedText.substr(0, headerEnd), generatedHeader) &&
+			generatedHeader.size() == 29,
+			"generator-shaped CSV uses the native 29-column header");
+		std::istringstream generatedInput(generatedText);
+		std::vector<pdw::archive::CapcodeEntry> parsedGenerated;
+		int malformedGenerated = 0;
+		Expect(pdw::archive::ReadCapcodeDirectoryCsv(generatedInput, parsedGenerated,
+			malformedGenerated, error) && malformedGenerated == 0 &&
+			parsedGenerated.size() == 1 && parsedGenerated[0].filterType == 0,
+			"modern 29-column generator CSV parses with Auto type and explicit POCSAG protocol");
+		std::vector<pdw::archive::CapcodeEntry> generatedCandidates;
+		pdw::archive::CapcodeAddMissingStats generatedStats;
+		pdw::archive::PrepareMissingCapcodeImport(parsedGenerated, generatedCandidates, generatedStats);
+		Expect(generatedCandidates.size() == 1 &&
+			generatedCandidates[0].filterType == pdw::archive::CAPCODE_FILTER_TYPE_POCSAG,
+			"generator Auto type normalizes to its protocol-specific runtime filter");
+	}
+	{
 		std::vector<pdw::archive::CapcodeEntry> existing, incoming, result;
 		for (int index = 0; index < 4000; ++index)
 		{
@@ -356,6 +444,22 @@ int main()
 	Expect(total == 1 && rows.size() == 1, "history returns one idempotent event");
 	Expect(rows[0].displayName == "Station Alpha" && rows[0].event.message == event.message,
 		"history joins current directory alias and retained message");
+
+	pdw::publishing::PublishEvent underscoreEvent(event);
+	underscoreEvent.id = "archive-underscore-1";
+	underscoreEvent.message = "UNIT SWNG_SW11 RESPOND";
+	Expect(archive.StoreEvent(underscoreEvent, true, error), "underscore event stores");
+	pdw::publishing::PublishEvent nonMatchingWildcard(event);
+	nonMatchingWildcard.id = "archive-underscore-2";
+	nonMatchingWildcard.message = "UNIT SWNGXSW11 RESPOND";
+	Expect(archive.StoreEvent(nonMatchingWildcard, true, error), "wildcard decoy event stores");
+	pdw::archive::HistoryQuery literalWildcardQuery;
+	literalWildcardQuery.search = "SWNG_SW11";
+	std::vector<pdw::archive::HistoryRow> wildcardRows;
+	int wildcardTotal = 0;
+	Expect(archive.QueryHistory(literalWildcardQuery, wildcardRows, wildcardTotal, error) &&
+		wildcardTotal == 1 && wildcardRows.size() == 1 && wildcardRows[0].event.id == "archive-underscore-1",
+		"underscore in history search matches literally rather than as single-char SQL wildcard");
 
 	std::vector<std::string> fields;
 	Expect(pdw::archive::ParseCsvLine("POCSAG,1234567,\"Station, Alpha\"", fields) &&

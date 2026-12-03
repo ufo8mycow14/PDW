@@ -62,24 +62,56 @@ int GetOSType(TCHAR *szOS)
 				}
 				break ;
 			case VER_PLATFORM_WIN32_NT :
-				if(OSVersionInfo.dwMajorVersion > 4) {
-					if(OSVersionInfo.dwMinorVersion > 0) {
+			{
+				DWORD major = OSVersionInfo.dwMajorVersion;
+				DWORD minor = OSVersionInfo.dwMinorVersion;
+				DWORD build = OSVersionInfo.dwBuildNumber & 0xFFFF;
+				typedef LONG (WINAPI *RtlGetVersionFn)(PRTL_OSVERSIONINFOW);
+				HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+				if (ntdll)
+				{
+					RtlGetVersionFn rtlGetVersion = reinterpret_cast<RtlGetVersionFn>(
+						GetProcAddress(ntdll, "RtlGetVersion"));
+					RTL_OSVERSIONINFOW rtlInfo = {};
+					rtlInfo.dwOSVersionInfoSize = sizeof(rtlInfo);
+					if (rtlGetVersion && rtlGetVersion(&rtlInfo) == 0)
+					{
+						major = rtlInfo.dwMajorVersion;
+						minor = rtlInfo.dwMinorVersion;
+						build = rtlInfo.dwBuildNumber;
+					}
+				}
+				if (major >= 10)
+				{
+					nOSType = OS_WINXP;
+					wsprintf(szOSType, TEXT("%s Version %lu.%02lu Build %lu"),
+						build >= 22000 ? TEXT("Windows 11") : TEXT("Windows 10"),
+						major, minor, build);
+				}
+				else if (major >= 6)
+				{
+					nOSType = OS_WINXP;
+					wsprintf(szOSType, TEXT("Windows NT %lu.%02lu Build %lu"), major, minor, build);
+				}
+				else if(major > 4) {
+					if(minor > 0) {
 						nOSType = OS_WINXP ;
-						wsprintf(szOSType, TEXT("WINXP Version %ld.%02ld %s Build %u"), OSVersionInfo.dwMajorVersion, OSVersionInfo.dwMinorVersion,
-								OSVersionInfo.szCSDVersion, OSVersionInfo.dwBuildNumber & 0xFFFF) ;
+						wsprintf(szOSType, TEXT("WINXP Version %ld.%02ld %s Build %u"), major, minor,
+								OSVersionInfo.szCSDVersion, build) ;
 					}
 					else {				
 						nOSType = OS_WIN2000 ;
-						wsprintf(szOSType, TEXT("WIN2000 Version %ld.%02ld %s Build %u"), OSVersionInfo.dwMajorVersion, OSVersionInfo.dwMinorVersion,
-								OSVersionInfo.szCSDVersion, OSVersionInfo.dwBuildNumber & 0xFFFF) ;
+						wsprintf(szOSType, TEXT("WIN2000 Version %ld.%02ld %s Build %u"), major, minor,
+								OSVersionInfo.szCSDVersion, build) ;
 					}
 				}
 				else {
 					nOSType = OS_WINNT ;
-					wsprintf(szOSType, TEXT("WINNT Version %ld.%02ld %s Build %u"), OSVersionInfo.dwMajorVersion, OSVersionInfo.dwMinorVersion,
-								OSVersionInfo.szCSDVersion, OSVersionInfo.dwBuildNumber & 0xFFFF) ;
+					wsprintf(szOSType, TEXT("WINNT Version %ld.%02ld %s Build %u"), major, minor,
+								OSVersionInfo.szCSDVersion, build) ;
 				}
 				break ;
+			}
 		}
 	}
 #endif

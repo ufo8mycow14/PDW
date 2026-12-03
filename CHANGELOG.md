@@ -1,6 +1,156 @@
 # Changelog
 
+## PDW v5.5.5 2026 Release
+
+**3 December 2026 - performance, usability, protocol coverage and security maintenance release**
+
+### Fixed
+
+- **Standalone USB SDR catalog handoff (`Monitor > USB SDR devices and drivers...`)**:
+  selecting **Configure in Radio...** now opens **Radio and Signal Sources** and
+  applies the chosen receiver package, enumerated USB device index (by item data
+  rather than combo ordinal), and status summary instead of silently discarding
+  the selection.
+- **Unattended and audio-less PC startup**: fresh portable/installed launches on
+  SDR-only PCs with zero Windows recording endpoints (`waveInGetNumDevs() == 0`)
+  and `/startup` auto-starts no longer block the UI behind a modal
+  `ERROR: Audio device ID error!` prompt before the operator can select Direct
+  RTL-SDR or RTL-TCP.
+- **Radio and Signal Sources layout and units**: widened the Receiver groupbox so
+  the NFM bandwidth input no longer overflows past its right border, added
+  explicit `Hz` and `Gain (0.1 dB)` unit labels, and added a live human-readable
+  dB readout (`= +28.0 dB` / `Auto (AGC)`) beside manual gain to prevent tenths-of-dB
+  entry mistakes.
+- **Local Live Dashboard `HTTP 431` delivery**: added graceful `shutdown(SD_SEND)`
+  plus bounded residual socket drain before `closesocket` so oversized request
+  headers receive a complete `HTTP/1.1 431 Request Header Fields Too Large`
+  response instead of a Winsock `TCP RST`.
+- **Hourly and daily statistics character totals (`Misc.cpp`)**: included
+  `ACARS` and `MOBITEX` numeric and alphanumeric character counts in
+  `WriteStatFileHourly` and `WriteStatFileDaily` `Totals` rows (previously
+  included in message totals and per-mode rows, but omitted from character totals).
+- **USB SDR vendor/model display & DPI column sizing**: eliminated duplicated
+  vendor prefixes such as `RTL-SDR Blog RTL-SDR Blog V4`, widened and DPI-scaled
+  ListView columns across USB SDR, Capcode Directory, Message History, and
+  Multi-Channel dialogs so status text (`Connected - Needs DLL`) is not clipped.
+- **Settings persistence & source hygiene**: added atomic `TryWriteSettings()`
+  rollback to Local Dashboard and Delivery Health dialogs, replaced remaining
+  CP1252 source byte in `Flex.cpp` with strict UTF-8, bounded legacy `sprintf` /
+  `wsprintf` / `wvsprintf` formatters and `PlayWaveFile` wildcard/handle checks,
+  and excluded `Receivers/Driver Tools/Generated/` from Git and release staging.
+
+### Added and Improved
+
+- **Complete Settings Center coverage & keyboard shortcuts**: added direct cards
+  for **Monitor logfile**, **Message history**, **Guarded multi-channel receivers**,
+  **Local live dashboard**, and **Keyboard shortcuts**, added `Ctrl+,` (`File >
+  Settings...`) and visible `F11` (`View > Switch focused pane`), added search
+  cue banners, and added MSAA `NotifyWinEvent` announcements for status updates.
+- **One-click Message History to Capcode Directory workflow**: added **Open in
+  Directory...** (and double-click) in Message History to load an existing rule
+  or pre-fill a new Capcode Directory rule (`Protocol` + `Capcode`) with focus on
+  **Display name**, plus **Copy row** / **Copy capcode** (`Ctrl+C`) clipboard
+  actions and a filtered-vs-full **Export CSV...** confirmation when a search
+  filter is active.
+- **Measured DSP & UI performance optimizations**:
+  - Mirrored `2 * taps` ring buffer and 4-way SIMD float accumulation in
+    `PagingBasebandFilter`, plus 4-way float polyphase FIR accumulation,
+    real-only audio resampling when squelch is off, 256-entry IQ byte lookup
+    table, and amortized buffer compaction in `RtlSignalConditioner`: **2.89x
+    faster on x64** (`697.81 ms -> 241.16 ms` for 10 s of `1.024 MS/s` IQ, `2.41%`
+    real-time CPU) and **1.63x faster on Win32** (`702.07 ms -> 431.93 ms`).
+  - Batched `WM_SETREDRAW` + `LVM_SETITEMCOUNT` + ASCII fast-path in Capcode
+    Directory and Message History ListViews: **16.34x faster on x64**
+    (`1,484.04 ms -> 90.80 ms` for 3,000 rows) and **12.52x faster on Win32**
+    (`1,964.13 ms -> 156.94 ms`).
+  - Zero-copy `UsbSdrCatalogEntryMatchesFilter` search predicate: **54.6x-55.5x
+    faster** connected-device filtering, plus state-diff-guarded double-buffered
+    status bar rendering.
+- **Expanded automated regression suite (48 CTests per architecture)**: added
+  `legacy-protocols-fixture-regression` exercising production `ACARS`, `MOBITEX`
+  Hamming `(12,8)` FEC, and `ERMES` `SYNC32` framing on synthetic vectors, wired
+  PowerShell candidate/policy smoke suites into CTest, and added regression cases
+  for HTTP `431` delivery, USB SDR catalog helpers, and Settings Center cards.
+
+### Security and Dependencies
+
+- Updated pinned **OpenSSL** from `3.5.9` to **`3.5.10`** (1 December 2026 LTS
+  release; SHA-256 `809C73022DFBDA5DC7C6C6908CB838D59CBBACE61C02F4E6B5CBF0B3C456CA03`),
+  retaining `curl 8.23.0` (Schannel), `libssh2 1.11.1` (WinCNG), and `Inno Setup
+  6.7.4`.
+- Hardened `WindowsToast::Initialize` (`utils/windows_toast.cpp`) to load
+  `runtimeobject.dll` with `LOAD_LIBRARY_SEARCH_SYSTEM32` (`CWE-427`).
+
 ## PDW v5.5.4 2026 Release
+
+### Unreleased receiver controls and decoding correction
+
+**26 November 2026 - discriminator baseband and USB gap correction**
+
+- Band-limit enhanced RTL paging discriminator audio to data bandwidth
+  (41-tap linear-phase FIR, 4 kHz at the 44.1 kHz decoder reference rate)
+  immediately before slicing. In the synthetic discriminator-noise fixture
+  the previous feed produced raw symbol errors in four-level phases; the
+  filtered feed recovers the exact text with no BCH corrections. Local
+  audio, replay, serial, ACARS/MOBITEX and RTL compatibility paths are
+  unchanged.
+- Report a direct-USB callback stall far beyond one bulk buffer as a
+  sample gap, reusing the established demodulator/decoder reset. A silently
+  dropped 16 ms USB buffer otherwise misaligns every later symbol in the
+  frame.
+
+**25 November 2026 - local development changes**
+
+- Recover a direct USB stream that opens but supplies no IQ, or stalls later,
+  without treating an idle channel as a fault. Retry a cancellation issued
+  before the driver enters its asynchronous read; retain the safe join barrier.
+- After a recognized main radio process crash, reopen the saved receiver with
+  bounded retries; normal Exit stays closed. Add a transient counters-only
+  observer and a native stall / explicit exit / crash / exact decode regression.
+
+- Standardised the NFM bandwidth default at **12,500 Hz** without overwriting
+  valid saved receiver settings. Radio paging now times frames from decoded
+  audio so delayed callbacks do not truncate fast FLEX messages.
+- Fixed POCSAG lock expiry on consecutive two-bit repairs, rejected FLEX
+  headers spanning a gap or changing polarity without a supported mode, and
+  corrected stale FLEX cycle/frame reporting. The diagnostics distinguish
+  repaired bits, repaired words, unrecoverable words and other protocol checks.
+- Added a full native mock-receiver test that compares four FLEX phase rows
+  and a repaired POCSAG row with the known text at three callback cadences.
+- Added NFM, WFM mono and AM demodulation, adjustable squelch, de-emphasis,
+  speech filtering, a soft noise gate, audio DC removal, gain, AGC and limiter
+  controls. Defaults are NFM, squelch off and every audio effect off.
+- Added Apply to Radio and Signal Sources so settings can be saved and the
+  receiver restarted without closing the dialog. Cancel retains earlier
+  successful Apply changes and discards subsequent edits.
+- Made decoder diagnostics scrollable and selectable, and described the
+  audio score accurately: it is not RF strength or message accuracy.
+- Slowed the four-level slicer's DC tracking so clean data patterns do not
+  move their own inner/outer decision thresholds. Synthetic 1600-symbol/s
+  four-level FLEX changed from 165/176 clean words (one uncorrectable) to
+  176/176 clean words. Live reception acceptance remains separate.
+- Hold sync-trained four-level thresholds during a valid frame. Slowing DC
+  tracking alone did not protect strongly biased payloads: the exact-text
+  fixture reproduced 858 wrong recovered data bits before this correction.
+- Reject partial, unknown and disabled FLEX sync headers before starting
+  frame holdoff. Rejected headers no longer create FIWs, messages or error
+  counts. Corrected the 1600-to-3200 symbol crossover and BCH parity handling
+  for information-bit plus ECC-bit errors.
+- Stabilised the symbol clock inside validated FLEX frames on enhanced RTL
+  inputs. Instantaneous edge resets skipped symbols under jitter; the retained
+  legacy timing fails the new noisy-edge fixture, while the corrected path
+  recovers the exact text. Acquisition and local/legacy timing remain available.
+- Added production-function FLEX regression coverage: exhaustive single- and
+  double-bit correction and triple-bit rejection for five codewords, 40 IQ
+  cases with expected phase/data, and 72 exact alphanumeric message cases at
+  8 kHz and 12 kHz NFM cutoff settings, plus edge-jitter and legacy-path checks.
+  Fixed the fixture extractor to recognise trailing comments on closing braces.
+- Made audio-score measurements independent of callback block size. The score
+  remains an audio heuristic, not a calibrated RF or decoding percentage.
+- Fixed captured native-stderr handling in the dependency build script on
+  Windows PowerShell 5.1; the native exit code still determines failure.
+
+### Maintenance candidate
 
 **19 November 2026 - maintenance candidate; publication pending release gates**
 

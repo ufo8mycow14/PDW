@@ -23,6 +23,17 @@ namespace pdw
 namespace archive
 {
 
+enum CapcodeFilterType
+{
+	CAPCODE_FILTER_TYPE_AUTO = 0,
+	CAPCODE_FILTER_TYPE_FLEX = 1,
+	CAPCODE_FILTER_TYPE_POCSAG = 2,
+	CAPCODE_FILTER_TYPE_TEXT = 3,
+	CAPCODE_FILTER_TYPE_ERMES = 4,
+	CAPCODE_FILTER_TYPE_ACARS = 5,
+	CAPCODE_FILTER_TYPE_MOBITEX = 6
+};
+
 struct CapcodeEntry
 {
 	long long id;
@@ -73,6 +84,15 @@ struct CapcodeImportStats
 	CapcodeImportStats() : added(0), updated(0), duplicatesDiscarded(0) {}
 };
 
+struct CapcodeAddMissingStats
+{
+	int added;
+	int skippedExisting;
+	int skippedUnsupported;
+
+	CapcodeAddMissingStats() : added(0), skippedExisting(0), skippedUnsupported(0) {}
+};
+
 struct HistoryQuery
 {
 	std::string search;
@@ -114,6 +134,8 @@ bool ReadCapcodeDirectoryCsv(std::istream& input,
 void MergeCapcodeDirectoryImport(const std::vector<CapcodeEntry>& existing,
 	const std::vector<CapcodeEntry>& imported, std::vector<CapcodeEntry>& merged,
 	CapcodeImportStats& stats);
+void PrepareMissingCapcodeImport(const std::vector<CapcodeEntry>& imported,
+	std::vector<CapcodeEntry>& candidates, CapcodeAddMissingStats& stats);
 bool ExportHistoryCsv(const std::string& utf8Path, const HistoryQuery& query,
 	std::ostream& output, int& exported, std::string& error);
 
@@ -126,10 +148,14 @@ public:
 	bool Open(const std::string& utf8Path, std::string& error, bool transactionalRestore = false);
 	void Close();
 	bool IsOpen() const;
+	bool ReadDataVersion(long long& dataVersion, std::string& error);
 
 	bool StoreEvent(const pdw::publishing::PublishEvent& event,
 		bool includeMessage, std::string& error);
-	bool UpsertCapcode(const CapcodeEntry& entry, std::string& error);
+	bool UpsertCapcode(const CapcodeEntry& entry, std::string& error,
+		long long* committedId = NULL);
+	bool InsertCapcodesIfMissing(const std::vector<CapcodeEntry>& entries,
+		int& inserted, std::string& error);
 	bool ReplaceCapcodes(const std::vector<CapcodeEntry>& entries, std::string& error);
 	// A dedicated restore connection can keep directory changes uncommitted
 	// until related configuration writes succeed. Failure rolls back exact rows.

@@ -1,6 +1,8 @@
 #include "audio_signal_core.h"
+#include "decoder_audio_adapter.h"
 
 #include <cmath>
+#include <limits>
 #include <cstdlib>
 #include <iostream>
 #include <vector>
@@ -85,6 +87,23 @@ int main()
 	Expect(NormalizePcm16(32767) > 0.999f, "PCM16 maximum");
 	Expect(ClampNormalized(5.0f) == 1.0f, "positive clamp");
 	Expect(ClampNormalized(-5.0f) == -1.0f, "negative clamp");
+	Expect(ClampNormalized(std::numeric_limits<float>::quiet_NaN()) == 0.0f, "NaN clamps safely to zero");
+	Expect(ClampNormalized(std::numeric_limits<float>::infinity()) == 1.0f, "+Inf clamps to +1");
+	Expect(ClampNormalized(-std::numeric_limits<float>::infinity()) == -1.0f, "-Inf clamps to -1");
+	{
+		DecoderAudioAdapter adapter;
+		const float nonFinite[] = {
+			std::numeric_limits<float>::quiet_NaN(),
+			std::numeric_limits<float>::infinity(),
+			-std::numeric_limits<float>::infinity(),
+			0.25f
+		};
+		std::vector<float> adapted;
+		bool reset = false;
+		Expect(adapter.Process(nonFinite, 4, 48000, true, adapted, reset), "adapter processes non-finite input");
+		for (float sample : adapted)
+			Expect(std::isfinite(sample) && sample >= -1.0f && sample <= 1.0f, "adapter output remains finite and bounded");
+	}
 	for (int sample = 0; sample <= 255; ++sample)
 		Expect(LegacyPcm8Value(static_cast<std::uint8_t>(sample)) == sample - 128,
 			"legacy PCM8 conversion is exhaustive and deterministic");
@@ -116,13 +135,92 @@ int main()
 	Expect(resetTest.state().dcOffset == 0.0f, "reset DC offset");
 	Expect(resetTest.state().confidence == 0.0f, "reset confidence");
 	for (unsigned baud : { 1600u, 3200u })
-		for (float offset : { -0.05f, 0.0f, 0.05f })
+		for (float offset : { -0.32f, -0.18f, -0.05f, 0.0f, 0.05f, 0.18f, 0.32f })
 		{
 			const unsigned errors = FourLevelSequenceErrors(baud, offset);
 			if (errors) std::cerr << "Four-level clean sequence: baud=" << baud
 				<< " DC=" << offset << " symbol errors=" << errors << '\n';
-			Expect(errors == 0, "clean four-level data must not move its own decision thresholds");
+			Expect(errors == 0, "clean four-level data must not move its own decision thresholds across large DC offsets");
 		}
+
+	{
+		// Same-sign FSK rails (matching -3 kHz live simulcast/LO carrier offset)
+		// plus long flat 0x1fffff idle run and single-sample impulse spike.
+		AdaptiveSlicer simulcastSlicer;
+		for (int sym = 0; sym < 160; ++sym)
+		{
+			const float level = (sym & 1) ? -0.10f : -0.50f; // midpoint -0.30, span +/-0.20
+			for (int s = 0; s < 28; ++s) simulcastSlicer.Observe(level, true);
+		}
+		// Inject a single-sample noise impulse during sync; outer envelope must not blow up.
+		simulcastSlicer.Observe(0.95f, true);
+		Expect(std::fabs(simulcastSlicer.state().dcOffset + 0.30f) < 0.04f,
+			"dual-rail slicer converges to -0.30 same-sign DC offset");
+		// Long solid idle run (all negative outer rail) must not collapse positive rail.
+		for (int s = 0; s < 5000; ++s) simulcastSlicer.Observe(-0.50f, true);
+		Expect(simulcastSlicer.SliceTwoLevel(-0.12f) == 0 &&
+			simulcastSlicer.SliceTwoLevel(-0.48f) == 3,
+			"flat idle run must not collapse dual-rail slicing thresholds");
+
+		// Sub-sample zero-crossing interpolation removes hysteresis phase delay.
+		simulcastSlicer.UpdatePreviousCentered(-0.05f);
+		const double crossing = simulcastSlicer.InterpolateZeroCrossing(
+			simulcastSlicer.previousCentered(), 0.15f, 100);
+		Expect(std::fabs(crossing - 99.25) < 0.001,
+			"linear zero-crossing interpolation finds exact fractional sample");
+
+		// 2nd-order locked symbol clock converges on -554 ppm and +800 ppm rate drift.
+		for (double truePpm : { -554.0, 800.0 })
+		{
+			AdaptiveSlicer clockSlicer;
+			const double nominal = 44100.0 / 1600.0;
+			const double actual = nominal * (1.0 + truePpm * 1.0e-6);
+			double centre = 0.5 * actual;
+			for (int edge = 1; edge <= 400; ++edge)
+			{
+				const double edgePos = edge * 2.0 * actual;
+				while (centre < edgePos)
+					centre += clockSlicer.AdjustedSymbolPeriod(nominal);
+				const double wanted = edgePos + 0.5 * clockSlicer.AdjustedSymbolPeriod(nominal);
+				centre = clockSlicer.ResyncLockedClock(wanted, centre, nominal, true);
+			}
+			const double recoveredPpm =
+				(clockSlicer.AdjustedSymbolPeriod(nominal) / nominal - 1.0) * 1.0e6;
+			Expect(std::fabs(recoveredPpm - truePpm) < 40.0,
+				"2nd-order symbol clock tracks large sample-rate PPM drift");
+		}
+	}
+
+	{
+		PagingBasebandFilter filter;
+		Expect(filter.tapCount() == 41, "paging baseband filter tap count");
+		Expect(filter.groupDelaySamples() == 20, "paging baseband filter group delay");
+		Expect(std::fabs(filter.cutoffHz() - 4000.0f) < 0.01f, "paging baseband filter cutoff");
+		std::vector<float> dc(400, 0.4f);
+		filter.Process(dc.data(), dc.size());
+		Expect(std::fabs(dc.back() - 0.4f) < 0.005f, "paging baseband filter preserves DC level");
+		auto sineGain = [](double hz) {
+			PagingBasebandFilter f;
+			std::vector<float> samples(8820);
+			for (std::size_t i = 0; i < samples.size(); ++i)
+				samples[i] = static_cast<float>(std::sin(2.0 * 3.141592653589793 * hz * i / 44100.0));
+			double inRms = 0.0;
+			for (std::size_t i = samples.size() - 2000; i < samples.size(); ++i) inRms += samples[i] * samples[i];
+			f.Process(samples.data(), samples.size());
+			double outRms = 0.0;
+			for (std::size_t i = samples.size() - 2000; i < samples.size(); ++i) outRms += samples[i] * samples[i];
+			return std::sqrt(outRms / inRms);
+		};
+		Expect(sineGain(1000.0) > 0.9, "paging baseband filter passes symbol-rate energy");
+		Expect(sineGain(3200.0) > 0.5, "paging baseband filter covers 3200-symbol/s content");
+		Expect(sineGain(9000.0) < 0.2, "paging baseband filter rejects discriminator hiss");
+		std::vector<float> charged(100, 0.8f);
+		filter.Process(charged.data(), charged.size());
+		filter.Reset();
+		std::vector<float> zeros(100, 0.0f);
+		filter.Process(zeros.data(), zeros.size());
+		for (float value : zeros) Expect(value == 0.0f, "paging baseband filter reset clears history");
+	}
 
 	std::cout << "audio signal core tests passed\n";
 	return 0;

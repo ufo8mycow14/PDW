@@ -21,12 +21,17 @@ bool MessageArchiveUpsertCapcode(const pdw::archive::CapcodeEntry& entry,
 bool MessageArchiveImportCapcodes(
 	const std::vector<pdw::archive::CapcodeEntry>& imported,
 	pdw::archive::CapcodeImportStats& stats, std::string& error);
+bool MessageArchiveAddMissingCapcodes(
+	const std::vector<pdw::archive::CapcodeEntry>& imported,
+	pdw::archive::CapcodeAddMissingStats& stats, std::string& error);
 bool MessageArchiveDeleteCapcode(long long id, std::string& error);
 bool MessageArchiveDeleteCapcode(const std::string& protocol,
 	const std::string& address, std::string& error);
 bool MessageArchiveResetCapcodeHitCounter(long long id, std::string& error);
 bool MessageArchiveReloadRuntimeFilters(std::string& error);
 bool MessageArchivePersistRuntimeFilterState(std::string& error);
+bool MessageArchiveSyncExternalDirectoryChanges(bool persistPendingHits,
+	bool* reloaded = NULL);
 bool MessageArchiveExportCapcodesCsv(std::string& csv, std::string& error);
 bool MessageArchiveReplaceCapcodesCsv(const std::string& csv, int& rejected,
 	std::string& error);

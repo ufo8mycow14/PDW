@@ -1,6 +1,6 @@
 # Optional data outputs
 
-**Settings > Connections and automation > Data outputs** adds modern consumers
+**Settings > Data outputs > Data outputs** (or **Outputs > Data outputs...**) adds modern consumers
 beside PDW's existing email, Apprise, FTP, static-feed, and webhook paths. It
 does not replace any of them. Every adapter is disabled by default, shares the
 same immutable decoded-event copy, and runs away from the capture/decoder

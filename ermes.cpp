@@ -89,7 +89,7 @@ ERMES::~ERMES(void)
 // Bits not reversed are set to 0.
 long int ERMES::reverse_cw(long int cw, int nbits)
 {
-	long int rwr, rcw = 0L;
+	long int rwr = 0L, rcw = 0L;
  
 	for (int i=0; i<nbits; i++) 
 	{
@@ -764,26 +764,21 @@ void ERMES::setupecc(void)
 void ERMES::frame(int gin)
 {
 	static short int ts=0, st=0, inverted=0;
-	static int sync=0;
+	static unsigned int sync=0;
 	short int nh;
-/*
-	// sync sequence is 15 bits long
-	ts = ts << 1;
-	if ((gin & 0x02) != 0) ts += 1;
-	ts = ts & 0x7fff;
-*/
-	sync = sync << 1;
-	if (gin > 1) sync++;
-	sync = sync << 1;
-	if ((gin == 1) || (gin == 2)) sync++;
-
-	sync = sync & 0xFFFFFFFF;
 
 	if (gin == -1)	// Reset - used when changing mode!
 	{
 		st = 0;
+		sync = 0;
+		inverted = 0;
 		return;
 	}
+
+	sync = sync << 1;
+	if (gin > 1) sync++;
+	sync = sync << 1;
+	if ((gin == 1) || (gin == 2)) sync++;
 
 	if (st == 0)
 	{

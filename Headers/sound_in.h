@@ -76,11 +76,12 @@ typedef struct PdwLiveSignalSnapshot
 	float waveform[PDW_LIVE_SIGNAL_WAVEFORM_COUNT];
 } PdwLiveSignalSnapshot;
 
-void CALLBACK Callback_Function(HWAVEIN hwi, UINT uMsg, DWORD dwInstance, DWORD dwParam1, DWORD dwParam2);
+void CALLBACK Callback_Function(HWAVEIN hwi, UINT uMsg, DWORD_PTR dwInstance, DWORD_PTR dwParam1, DWORD_PTR dwParam2);
 void Process_ReadyBuffers(HWND hwnd);
 void free_audio_buffers(void);
 BOOL Stop_Capturing(void);
 BOOL Start_Capturing(void);
+BOOL Start_Capturing_Initial(bool unattendedStartup);
 bool FinalizeCaptureForShutdown(void);
 void SignalSourceService(void);
 void PublishReceiverHealthIfRequested();

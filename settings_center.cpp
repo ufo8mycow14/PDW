@@ -75,14 +75,18 @@ namespace
 	const SettingAction kActions[] =
 	{
 		{ PDW_SETTINGS_GENERAL, IDM_GENERAL, "General behaviour", "Exit confirmation, duplicate handling and common decoder behaviour." },
+		{ PDW_SETTINGS_GENERAL, IDM_LOGFILE, "Monitor logfile", "Enable or configure daily and fixed-file logging for monitored messages." },
 		{ PDW_SETTINGS_GENERAL, IDM_CONFIG_BACKUP, "Backup / Restore", "Export or restore every setting, filter, frequency, username and saved credentials." },
 		{ PDW_SETTINGS_APPEARANCE, IDM_COLOR, "Text and colours", "Adjust monitor colours while retaining the current theme." },
 		{ PDW_SETTINGS_APPEARANCE, IDM_FONT, "Monitor font", "Choose the fixed-width font used for decoded messages." },
+		{ PDW_SETTINGS_DISPLAY, IDM_MESSAGE_HISTORY, "Message history", "Browse, search, purge or export the optional bounded local SQLite message archive." },
 		{ PDW_SETTINGS_DISPLAY, IDM_SCREENOPTIONS, "View and columns", "Choose the decoded fields shown in each monitor pane." },
 		{ PDW_SETTINGS_DISPLAY, IDM_SCROLLBACK, "Scrollback", "Set pane sizes, scrolling speed and retained history." },
 		{ PDW_SETTINGS_DISPLAY, IDM_SYSTEMTRAY, "System tray", "Control minimise-to-tray and restore behaviour." },
 		{ PDW_SETTINGS_DECODER, IDM_OPTIONS, "Decoder options", "Configure POCSAG, FLEX and message-processing options." },
 		{ PDW_SETTINGS_SIGNAL, IDM_SIGNAL_SOURCES, "Signal source, receiver and replay", "Choose and test local audio, serial, network or USB input; record or replay WAV/SigMF signals." },
+		{ PDW_SETTINGS_SIGNAL, IDM_USB_SDR_CATALOG, "USB SDR devices and drivers", "Scan connected USB receivers, auto-detect hardware, browse worldwide HF/VHF/UHF SDRs and set up WinUSB or receiver packages." },
+		{ PDW_SETTINGS_SIGNAL, IDM_MULTI_CHANNEL, "Guarded multi-channel receivers", "Run isolated companion receiver workers feeding the local message history archive." },
 		{ PDW_SETTINGS_SIGNAL, IDM_INTERFACE, "Legacy input setup", "Configure WinMM audio, serial input and slicer settings." },
 		{ PDW_SETTINGS_SIGNAL, IDM_VOLUME, "Windows input volume", "Open the Windows mixer for the selected input." },
 		{ PDW_SETTINGS_FILTERS, IDM_FILTERS, "Capcode Directory and filters", "Add, edit and configure matching, display and filter-file behaviour in one place." },
@@ -91,10 +95,12 @@ namespace
 		{ PDW_SETTINGS_DATA_OUTPUTS, IDM_FTP, "File transfer", "Continuously upload selected files using FTP, FTPS or SFTP." },
 		{ PDW_SETTINGS_DATA_OUTPUTS, IDM_PUBLISHING, "Publish to web", "Maintain approved feeds, web files and HTTPS webhooks." },
 		{ PDW_SETTINGS_DATA_OUTPUTS, IDM_DATA_OUTPUTS, "Data outputs", "Configure privacy-aware MQTT, database and Telnet destinations." },
+		{ PDW_SETTINGS_DATA_OUTPUTS, IDM_LIVE_DASHBOARD, "Local live dashboard", "Serve a loopback-only read-only browser view of local Message History and Capcode Directory." },
 		{ PDW_SETTINGS_DATA_OUTPUTS, IDM_GATEWAY_OUTBOX, "Local Gateway Outbox", "Configure the disabled-by-default append-only local gateway handoff." },
 		{ PDW_SETTINGS_HEALTH, IDM_OUTPUT_HEALTH, "Delivery health", "Review destination state, failures and pending alerts." },
 		{ PDW_SETTINGS_HEALTH, IDM_MONSTAT, "Decoder statistics", "Review message counts, errors and current decoder activity." },
 		{ PDW_SETTINGS_HEALTH, IDM_DEBUG, "Diagnostics", "Open PDW's diagnostic information and troubleshooting view." },
+		{ PDW_SETTINGS_ABOUT, IDM_KEYBOARD_SHORTCUTS, "Keyboard shortcuts", "View keyboard shortcuts for monitoring, filters, recording and Settings." },
 		{ PDW_SETTINGS_ABOUT, IDM_ABOUT, "About PDW", "View the PDW version, architecture, capabilities, credits and project links." },
 		{ PDW_SETTINGS_ABOUT, IDM_UPDATES, "Updates and versions", "Upgrade this installation, reinstall or choose another published version while retaining your settings." }
 	};
@@ -798,6 +804,11 @@ namespace
 		HDC dc = BeginPaint(window, &paint);
 		RECT client;
 		GetClientRect(window, &client);
+		if (client.right <= 0 || client.bottom <= 0)
+		{
+			EndPaint(window, &paint);
+			return;
+		}
 		HDC memory = CreateCompatibleDC(dc);
 		HBITMAP bitmap = CreateCompatibleBitmap(dc, client.right, client.bottom);
 		HGDIOBJ oldBitmap = SelectObject(memory, bitmap);
@@ -1073,6 +1084,8 @@ namespace
 				{
 					g_draftStartup = !g_draftStartup;
 					RefreshDraftControls();
+					if (g_startup) NotifyWinEvent(EVENT_OBJECT_STATECHANGE, g_startup, OBJID_CLIENT, CHILDID_SELF);
+					if (g_startupStatus) NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, g_startupStatus, OBJID_CLIENT, CHILDID_SELF);
 					SetDirty(g_draftStartup != g_appliedStartup || g_draftTheme != g_appliedTheme);
 					return 0;
 				}
@@ -1093,7 +1106,7 @@ namespace
 						if (focus == g_cards[index]) { LaunchAction(static_cast<int>(index)); return 0; }
 					return 0;
 				}
-				if (id >= IDC_SC_CARD_FIRST && id < IDC_SC_CARD_FIRST + 32)
+				if (id >= IDC_SC_CARD_FIRST && id < IDC_SC_CARD_FIRST + static_cast<UINT>(g_cards.size()))
 				{
 					LaunchAction(static_cast<int>(id - IDC_SC_CARD_FIRST));
 					return 0;

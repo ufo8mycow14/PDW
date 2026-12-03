@@ -346,7 +346,9 @@ namespace
 
 	bool DeliverWebhook(const Config& config, const PublishTask& task, std::string& error)
 	{
-		if (config.webhookUrl.compare(0, 8, "https://") != 0)
+		const std::string targetUrl = (task.test && !task.testUrl.empty()) ?
+			task.testUrl : config.webhookUrl;
+		if (targetUrl.compare(0, 8, "https://") != 0)
 		{
 			error = "Webhook delivery refused because the URL is not HTTPS.";
 			return false;
@@ -367,6 +369,11 @@ namespace
 				WipeString(hmac);
 				return false;
 			}
+		}
+		else if (task.testUrl.empty() || task.testUrl == config.webhookUrl)
+		{
+			if (bearer.empty()) ReadSecret("Bearer", bearer);
+			if (hmac.empty()) ReadSecret("HMAC", hmac);
 		}
 		CURL* curl = curl_easy_init();
 		if (!curl)
@@ -393,7 +400,7 @@ namespace
 			signature = "X-PDW-Signature: sha256=" + HmacSha256(hmac, task.payload);
 			headers = curl_slist_append(headers, signature.c_str());
 		}
-		curl_easy_setopt(curl, CURLOPT_URL, config.webhookUrl.c_str());
+		curl_easy_setopt(curl, CURLOPT_URL, targetUrl.c_str());
 		curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
 		curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
 		curl_easy_setopt(curl, CURLOPT_POSTFIELDS, task.payload.data());

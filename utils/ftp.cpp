@@ -64,8 +64,20 @@ namespace
 		unsigned int intervalSeconds;
 	};
 
+	INIT_ONCE g_ftpStateLockOnce = INIT_ONCE_STATIC_INIT;
 	CRITICAL_SECTION g_ftpStateLock;
 	bool g_ftpInitialized = false;
+
+	BOOL CALLBACK InitializeFtpStateLock(PINIT_ONCE, PVOID, PVOID*)
+	{
+		InitializeCriticalSection(&g_ftpStateLock);
+		return TRUE;
+	}
+
+	void EnsureFtpStateLock()
+	{
+		InitOnceExecuteOnce(&g_ftpStateLockOnce, InitializeFtpStateLock, NULL, NULL);
+	}
 	bool g_curlInitialized = false;
 	volatile LONG g_uploadInProgress = 0;
 	volatile LONG g_shuttingDown = 0;
@@ -909,8 +921,8 @@ namespace
 
 void FtpInitialize(void)
 {
+	EnsureFtpStateLock();
 	if (g_ftpInitialized) return;
-	InitializeCriticalSection(&g_ftpStateLock);
 	g_ftpInitialized = true;
 	OutputHealthSetEnabled(OUTPUT_HEALTH_FTP, Profile.ftpEnabled != 0);
 	InterlockedExchange(&g_uploadInProgress, 0);
@@ -948,10 +960,15 @@ void FtpShutdown(void)
 	}
 	LeaveCriticalSection(&g_ftpStateLock);
 
-	if (waitResult == WAIT_OBJECT_0 && g_curlInitialized)
+	if (waitResult == WAIT_OBJECT_0)
 	{
-		CurlRuntimeRelease();
-		g_curlInitialized = false;
+		if (g_curlInitialized)
+		{
+			CurlRuntimeRelease();
+			g_curlInitialized = false;
+		}
+		g_ftpInitialized = false;
+		InterlockedExchange(&g_shuttingDown, 0);
 	}
 }
 

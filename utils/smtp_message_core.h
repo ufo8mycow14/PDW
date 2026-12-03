@@ -32,6 +32,10 @@ SmtpMessageParts SmtpSplitLegacyMessage(
 // legacy character sets and message text remain intact.
 std::string SmtpSanitizeHeader(const std::string& value);
 
+// Converts bare CR or LF line endings to RFC 5321 CRLF while preserving
+// existing CRLF sequences.
+std::string SmtpNormalizeCrlf(const std::string& body);
+
 // RFC 5321 section 4.5.2 transparency: duplicate a dot at the beginning of
 // the DATA body and after every LF. The caller still sends the final terminator.
 std::string SmtpDotStuff(const std::string& body);

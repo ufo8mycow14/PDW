@@ -93,6 +93,16 @@ enum RtlTcpState
 // thread after a bounded stop wait.
 bool RtlThreadResourcesMayBeReleased(DWORD waitResult);
 
+// Direct USB sample loss is silent: librtlsdr drops whole bulk buffers
+// when its ring overruns, and one missing 16 ms buffer otherwise shifts
+// every later symbol in the current frame. A callback cadence far beyond
+// the buffer duration is therefore treated as a stream gap so demodulator
+// and decoder framing reset at the loss instead of decoding misaligned
+// data. Arrival timing on the RTL-TCP route proves nothing (TCP retains
+// every byte), so this check is used only by the direct USB source.
+bool RtlUsbCallbackGap(std::uint32_t previousTickMs, std::uint32_t nowTickMs,
+	std::uint32_t bufferBytes, std::uint32_t iqSampleRate);
+
 #if defined(PDW_RTL_SOURCE_TEST_HOOKS)
 typedef DWORD (WINAPI *RtlStopThreadWaitFunction)(HANDLE, DWORD);
 void SetRtlStopThreadWaitFunctionForTesting(RtlStopThreadWaitFunction waitFunction);

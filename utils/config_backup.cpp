@@ -22,7 +22,9 @@
 #include "headers\config_backup.h"
 #include "headers\data_outputs.h"
 #include "headers\ftp.h"
+#include "headers\gateway_outbox.h"
 #include "headers\notification.h"
+#include "multi_channel_manager.h"
 #include "headers\pdw.h"
 #include "headers\initapp.h"
 #include "headers\message_archive_manager.h"
@@ -322,13 +324,45 @@ namespace
         recoverySafe = true;
         std::vector<pdw::archive::CapcodeEntry> entries;
         if (!ParseDirectoryBackup(restored.filters, entries, error)) return false;
-        RestoreTemporaryFile settings(szPath);
-        if (!settings.path[0]) { error = "A restore temporary file could not be created."; return false; }
-        if (!AtomicWriteText(settings.path, restored.settings, error)) return false;
-        char configuredPath[MESSAGE_ARCHIVE_PATH_LEN + 1] = {};
-        GetPrivateProfileStringA("MessageArchive", "Path", "pdw-history.sqlite3",
-            configuredPath, sizeof(configuredPath), settings.path);
-        std::string targetPath(configuredPath);
+        std::string targetPath = "pdw-history.sqlite3";
+        {
+            std::istringstream iniStream(restored.settings);
+            std::string iniLine;
+            bool inArchiveSection = false;
+            while (std::getline(iniStream, iniLine))
+            {
+                if (!iniLine.empty() && iniLine.back() == '\r') iniLine.pop_back();
+                std::size_t first = iniLine.find_first_not_of(" \t");
+                if (first == std::string::npos) continue;
+                if (iniLine[first] == ';' || iniLine[first] == '#') continue;
+                if (iniLine[first] == '[')
+                {
+                    const std::size_t closeBracket = iniLine.find(']', first + 1);
+                    if (closeBracket != std::string::npos)
+                    {
+                        const std::string section = iniLine.substr(first + 1, closeBracket - first - 1);
+                        inArchiveSection = _stricmp(section.c_str(), "MessageArchive") == 0;
+                    }
+                    continue;
+                }
+                if (!inArchiveSection) continue;
+                const std::size_t eq = iniLine.find('=', first);
+                if (eq == std::string::npos) continue;
+                std::string key = iniLine.substr(first, eq - first);
+                while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.pop_back();
+                if (_stricmp(key.c_str(), "Path") != 0) continue;
+                std::string val = iniLine.substr(eq + 1);
+                const std::size_t vStart = val.find_first_not_of(" \t");
+                val = (vStart == std::string::npos) ? std::string() : val.substr(vStart);
+                while (!val.empty() && (val.back() == ' ' || val.back() == '\t')) val.pop_back();
+                if (val.size() >= 2 && ((val.front() == '"' && val.back() == '"') ||
+                    (val.front() == '\'' && val.back() == '\'')))
+                    val = val.substr(1, val.size() - 2);
+                if (!val.empty() && val.size() <= MESSAGE_ARCHIVE_PATH_LEN)
+                    targetPath = val;
+                break;
+            }
+        }
         if (!(targetPath.size() >= 2 && targetPath[1] == ':') &&
             !(targetPath.size() >= 2 && targetPath[0] == '\\' && targetPath[1] == '\\'))
             targetPath = std::string(szPath) + "\\" + targetPath;
@@ -580,8 +614,11 @@ namespace
             SetBackupStatus(dialog, "Restore cancelled because capture could not stop safely.");
             return;
         }
+        std::string multiChannelStatus;
+        pdw::multichannel::StopAllChannels(multiChannelStatus);
         MessageArchiveManagerShutdown();
 		SetBackupStatus(dialog, "Stopping data delivery and restoring the configuration...");
+		GatewayOutboxShutdown();
 		DataOutputManagerShutdown();
 		PublishingManagerShutdown();
 		NotificationManagerShutdown();
@@ -602,6 +639,7 @@ namespace
             MessageArchiveManagerInitialize();
             if (resumeSerial ? !LoadDriver() : (resumeCapture && !Start_Capturing()))
                 error += " The previous input could not restart; review Interface Setup.";
+			GatewayOutboxInitialize();
 			DataOutputManagerInitialize();
 			PublishingManagerInitialize();
 			NotificationManagerInitialize();

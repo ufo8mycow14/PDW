@@ -21,87 +21,62 @@
 
 void GetFileName(const char* filepath, char* buffer, int buffersize)
 {
-	// pre:  filepath and buffer are not 0, buffersize is the maximum size of chars copied
-	// post: the filename in filepath is stored in buffer, this means that from filepath
-	//		 c:\blabla\yada.png buffer is filled with yada.png
+	if (!filepath || !buffer || buffersize <= 0) return;
 
-	if (!filepath || !buffer) return;
-
-	int i=strlen(filepath)-1;
-	while (i>=0 && buffersize-- >0 && filepath[i]!='\\' && filepath[i]!='/') i--;
-	strcpy(buffer,filepath+i+1);
+	const char* slash1 = strrchr(filepath, '\\');
+	const char* slash2 = strrchr(filepath, '/');
+	const char* base = slash1 > slash2 ? (slash1 + 1) : (slash2 ? (slash2 + 1) : filepath);
+	strncpy_s(buffer, static_cast<size_t>(buffersize), base, _TRUNCATE);
 }
 //--------------------------------------------------------------------------------------------
 
 void GetFilePath(const char* filepath, char* buffer, int buffersize)
 {
-	if (!filepath || !buffer) return;
+	if (!filepath || !buffer || buffersize <= 0) return;
 
-	if ((filepath[1] == ':') || (filepath[1] == '\\'))
+	if ((filepath[0] != '\0' && filepath[1] == ':') || (filepath[0] == '\\' && filepath[1] == '\\'))
 	{
-		int i=strrchr(filepath, '\\') - filepath;
-
-		strncpy(buffer,filepath,i);
-		buffer[i]='\0';
+		const char* slash = strrchr(filepath, '\\');
+		if (!slash) slash = strrchr(filepath, '/');
+		if (slash && slash > filepath)
+		{
+			const size_t len = static_cast<size_t>(slash - filepath);
+			const size_t copyLen = len < static_cast<size_t>(buffersize - 1) ? len : static_cast<size_t>(buffersize - 1);
+			memcpy(buffer, filepath, copyLen);
+			buffer[copyLen] = '\0';
+			return;
+		}
 	}
-	else strcpy(buffer,"");
+	buffer[0] = '\0';
 }
 //--------------------------------------------------------------------------------------------
 
 void GetFileNameWithoutExtension(char* filepath)
 {
-	int i,j;
-
 	if (!filepath) return;
 
-	i=strrchr(filepath, '\\') - filepath+1;
-	j=strrchr(filepath, '.') - filepath;
-
-	int k=0;
-	for (k=0; i<j; i++, k++)
-	{
-		filepath[k]=filepath[i];
-	}
-	filepath[k]='\0';
+	const char* slash1 = strrchr(filepath, '\\');
+	const char* slash2 = strrchr(filepath, '/');
+	const char* base = slash1 > slash2 ? (slash1 + 1) : (slash2 ? (slash2 + 1) : filepath);
+	const char* dot = strrchr(base, '.');
+	const size_t len = (dot && dot > base) ? static_cast<size_t>(dot - base) : strlen(base);
+	memmove(filepath, base, len);
+	filepath[len] = '\0';
 }
 
 bool FileExists(const char* file)
 {
-	// pre:  file is not 0 and file should be an absolute path
-	// post: true has been returned if the file named by file does exist, otherwise false
-	//			has been returned
-
-	if(!file)return false;
-
-	// get the filename of the file and store it in tmp
-	char tmp[MAX_PATH];
-	GetFileName(file,tmp,sizeof(tmp));
-
-	// get WIN32_FIND_DATA for the file pointed to file
-	WIN32_FIND_DATA d;
-	ZeroMemory(&d,sizeof(d));
-	HANDLE h=FindFirstFile(file,&d);
-
-	// don't forget to close the handle, otherwise we have a mem-leak
-	FindClose(h);
-
-	// if the filename retrieved from file and the filename retrieved
-	// by getting the WIN32_FIND_DATA are the same when compared (not case-sensitive)
-	// then this file DOES exist, otherwise it DOESN'T exist
-	return strcmp(lowercase(tmp),lowercase(d.cFileName))==0;
+	if (!file || !file[0]) return false;
+	return GetFileAttributesA(file) != INVALID_FILE_ATTRIBUTES;
 }
 //--------------------------------------------------------------------------------------------
 
 char* lowercase(char* str)
 {
-	// pre:  str is not 0
-	// post: str has been converted to an all-lowercase-characters string and str
-	//			has been returned again
+	if (!str) return 0;
 
-	if(!str)return 0;
-
-	for(unsigned int i=0;i<strlen(str);i++)
-		str[i] = tolower(str[i]);
+	for (size_t i = 0; str[i] != '\0'; ++i)
+		str[i] = static_cast<char>(tolower(static_cast<unsigned char>(str[i])));
 
 	return str;
 }
@@ -140,13 +115,15 @@ BOOL Need_Ext(char *filename)
 
 char *GetRightMostChars(char* string, char* right_string, int num)
 {
-	int i=0;
-	int length=strlen(string);
-
-	for (i=0; i<length; i++)
+	if (!string || !right_string) return right_string;
+	if (num <= 0)
 	{
-		right_string[i] = string[length-num+i];
+		right_string[0] = '\0';
+		return right_string;
 	}
-
+	const int length = static_cast<int>(strlen(string));
+	const int count = num < length ? num : length;
+	memcpy(right_string, string + (length - count), static_cast<size_t>(count));
+	right_string[count] = '\0';
 	return right_string;
 }

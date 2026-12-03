@@ -316,7 +316,7 @@ try {
         $_.Name -ieq 'filters.ini' -or
         (Test-PdwPrivateTransactionArtifactName $_.Name) -or
         $_.Name -match '(?i)\.(log|sqlite|sqlite3|db|iq|sigmf-data)$' -or
-        $_.FullName -match '(?i)[\\/](Published|PublishQueue|DeadLetter)[\\/]'
+        $_.FullName -match '(?i)[\\/](Published|PublishQueue|DeadLetter|Generated)[\\/]'
     }
     if ($forbidden) {
         throw "Generated/private runtime files were found in the package: $($forbidden.FullName -join ', ')"

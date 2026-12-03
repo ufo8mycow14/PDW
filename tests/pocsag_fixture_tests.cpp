@@ -212,6 +212,15 @@ namespace
 				"Seven consecutive correctable two-bit words must retain lock and exact POCSAG text");
 			Expect(!pdw_test::PocsagFixtureHadInvalidCodeword() && std::count(checks.begin(), checks.end(), 2) == 7,
 				"All seven injected two-bit checks must be reported, not suppressed");
+
+			for (unsigned baud : {512u, 1200u, 2400u})
+			{
+				pdw_test::RunPocsagAudio(bits, baud, 48000, 4096, false, -2800.0, -500.0);
+				const auto& offsetRows = pdw_test::CapturedPocsagMessages();
+				Expect(offsetRows.size() == 1 && offsetRows[0].payload == expected.payload &&
+					offsetRows[0].address == expected.address,
+					"POCSAG must acquire and decode cleanly under -2.8 kHz carrier offset and -500 ppm clock drift");
+			}
 		}
 	}
 }

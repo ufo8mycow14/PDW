@@ -300,11 +300,10 @@ int rs232_read(void)
 				else {
 					bit = (byData[i] >> j) & 1;
 				}	
-				rs232_linedata[rs232_cpstn] = bit << 4 ;
-				rs232_freqdata[rs232_cpstn++] = nTiming ;	
-				if(rs232_cpstn >= SLICER_BUFSIZE) {
-					rs232_cpstn = 0 ;
-				}
+				const DWORD writePos = rs232_cpstn < SLICER_BUFSIZE ? rs232_cpstn : 0;
+				rs232_linedata[writePos] = static_cast<BYTE>(bit << 4);
+				rs232_freqdata[writePos] = static_cast<WORD>(nTiming);
+				rs232_cpstn = (writePos + 1 >= SLICER_BUFSIZE) ? 0 : (writePos + 1);
 			}
 		}
 	}
@@ -337,11 +336,10 @@ int slicer_read(void)
 	line = byRS232Data ;
 	freq = (WORD *) (byRS232Data + num * sizeof(BYTE));
 	for(i = 0; i < num; i++) {
-		rs232_linedata[rs232_cpstn] = *line++ ;
-		rs232_freqdata[rs232_cpstn++] = *freq++ ;
-		if(rs232_cpstn >= SLICER_BUFSIZE) {
-			rs232_cpstn = 0 ;
-		}
+		const DWORD writePos = rs232_cpstn < SLICER_BUFSIZE ? rs232_cpstn : 0;
+		rs232_linedata[writePos] = *line++ ;
+		rs232_freqdata[writePos] = *freq++ ;
+		rs232_cpstn = (writePos + 1 >= SLICER_BUFSIZE) ? 0 : (writePos + 1);
 	}
 	return(i) ;
 }

@@ -970,11 +970,39 @@ static int smtpResponse(int sfd)
 
 	if (m_ssl != NULL)
 	{
-		const int receiveResult = receiveData_SSL(m_ssl,buf);
-		if (receiveResult != CSMTP_NO_ERROR)
+		size_t totalLen = 0;
+		for (;;)
 		{
-			nSMTPerrors++;
-			return -1;
+			char chunk[MY_BUFF_SIZE] = {};
+			const int receiveResult = receiveData_SSL(m_ssl, chunk);
+			if (receiveResult != CSMTP_NO_ERROR)
+			{
+				nSMTPerrors++;
+				return -1;
+			}
+			const size_t chunkLen = strlen(chunk);
+			if (chunkLen == 0 || totalLen + chunkLen >= sizeof(buf))
+			{
+				nSMTPerrors++;
+				return -1;
+			}
+			memcpy(buf + totalLen, chunk, chunkLen + 1);
+			totalLen += chunkLen;
+			if (totalLen < 2 || buf[totalLen - 1] != '\n') continue;
+			char *lastLine = buf;
+			for (size_t pos = 0; pos + 1 < totalLen; ++pos)
+			{
+				if (buf[pos] == '\n' && buf[pos + 1] != '\0')
+					lastLine = buf + pos + 1;
+			}
+			if (strlen(lastLine) >= 4 &&
+				lastLine[0] >= '0' && lastLine[0] <= '9' &&
+				lastLine[1] >= '0' && lastLine[1] <= '9' &&
+				lastLine[2] >= '0' && lastLine[2] <= '9' &&
+				lastLine[3] == A_SPACE)
+			{
+				break;
+			}
 		}
 	}
 	else
@@ -1029,8 +1057,17 @@ static void smtpBuildHeloArg(char *out, size_t outLength)
 	if (mail.helo_domain && mail.helo_domain[0] &&
 		strcmp(mail.helo_domain, "127.0.0.1") != 0)
 	{
-		_snprintf_s(out, outLength, _TRUNCATE, "%s", mail.helo_domain);
-		return;
+		bool safeDomain = true;
+		for (const char* p = mail.helo_domain; *p; ++p)
+		{
+			const unsigned char ch = static_cast<unsigned char>(*p);
+			if (ch <= 0x20 || ch >= 0x7F) { safeDomain = false; break; }
+		}
+		if (safeDomain)
+		{
+			_snprintf_s(out, outLength, _TRUNCATE, "%s", mail.helo_domain);
+			return;
+		}
 	}
 
 	struct sockaddr_in localAddress = {};
@@ -1103,11 +1140,15 @@ static int smtpLogin(int sfd)
 		_snprintf_s(buf,sizeof(buf), _TRUNCATE, "%s\r\n", EncodeBase64(mail.user, szTmp));
 		AddResponse("[SMTP authentication username hidden]\n");
 		sockPutsSecret(sfd,buf);
+		SecureZeroMemory(szTmp, sizeof(szTmp));
+		SecureZeroMemory(buf, sizeof(buf));
 		if(smtpResponse(sfd)) return(TRUE) ;
 
 		_snprintf_s(buf,sizeof(buf), _TRUNCATE, "%s\r\n", EncodeBase64(mail.password, szTmp));
 		AddResponse("[SMTP authentication password hidden]\n");
 		sockPutsSecret(sfd,buf);
+		SecureZeroMemory(szTmp, sizeof(szTmp));
+		SecureZeroMemory(buf, sizeof(buf));
 		return(smtpResponse(sfd));
 	}
 	return(FALSE) ;
@@ -1276,7 +1317,7 @@ static int smtpMail(int sfd, char *data)
 	
 	if ((mail.options & MAIL_OPTION_MSG) && !parts.body.empty())
 	{
-		std::string escapedBody = pdw::SmtpDotStuff(parts.body);
+		std::string escapedBody = pdw::SmtpDotStuff(pdw::SmtpNormalizeCrlf(parts.body));
 		sockPuts(sfd, &escapedBody[0]);
 		sockPuts(sfd,"\r\n");
 	}

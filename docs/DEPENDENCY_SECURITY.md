@@ -1,6 +1,6 @@
 # Dependency and security review
 
-Reviewed: 19 November 2026 (v5.5.4 candidate; final dual-architecture CI pending)
+Reviewed: 3 December 2026 (v5.5.5 release candidate)
 
 This record must be refreshed from official upstream release and security
 pages before each PDW release. A newer version is not adopted until it passes
@@ -8,17 +8,56 @@ the complete Win32 and x64 gates and preserves legacy support.
 
 | Component | Pinned | Official status reviewed | Decision |
 | --- | --- | --- | --- |
-| OpenSSL | 3.5.9 | Latest downloadable 3.5 LTS release, 29 September 2026; supported through 8 April 2030; three 17 November advisories reviewed below | Update from 3.5.8 with the upstream SHA-256; final adoption requires both architecture gates; revisit 3.5.10 when published |
-| curl/libcurl | 8.23.0 | Stable release, 14 October 2026; version-specific vulnerability page lists no published problems at review time | Update from 8.22.0, including SFTP fixes, with the official HTTPS archive's pinned SHA-256 and dual-architecture gates |
+| OpenSSL | 3.5.10 | Current 3.5 LTS release, published 1 December 2026; supported through 8 April 2030; resolves the 17 November / 1 December 2026 Low-severity advisory batch | Update from 3.5.9 with the official upstream SHA-256 (`809C73022DFBDA5DC7C6C6908CB838D59CBBACE61C02F4E6B5CBF0B3C456CA03`) and verify on both Win32 and x64 |
+| curl/libcurl | 8.23.0 | Current stable release, 14 October 2026; version-specific vulnerability page (`vuln-8.23.0.html`) lists zero published problems at review time | Retain 8.23.0 (Schannel TLS + libssh2 WinCNG SFTP) with its verified official SHA-256 |
 | libssh2 | 1.11.1 | Newest archive on the official download index | Retain 1.11.1 and its verified source hash |
 | Windows SQLite | Operating-system component | Uses the supported Windows `winsqlite3` API; no bundled SQLite DLL | Retain the platform binding; require fully patched Windows and fail closed when archive connection protections are unavailable |
 | MySQL | Operator-installed ODBC driver | Official download lists Windows x64 26.10.0; November CSPU lists CVE-2026-101806 affecting Connector/ODBC 26.7.1 | Do not rely on the former 26.7.1 reference; require current vendor remediation, a secured DSN and matching-bitness driver; no driver is installed or bundled by PDW |
-| Inno Setup | 6.7.4 | Current 6.x patch release, 28 October 2026 | Update CI from 6.7.3 through the complete Setup gates; evaluate major-version 7 separately |
+| Inno Setup | 6.7.4 | Current 6.x patch release, 28 October 2026 | Retain 6.7.4 in CI with pinned SHA-256 and Pyrsys B.V. Authenticode verification; evaluate major-version 7 separately |
 | Visual Studio / MSVC | Visual Studio 2026 / v145 | Current maintained Windows release toolchain; v145 targets Windows 10/Server 2016 and newer | Build and test both architectures on the explicit VS 2026 runner; distribute only the reviewed architecture-matched app-local Microsoft Visual C++ runtime DLLs; record the exact compiler, generator and CMake version in each dependency lock |
-| SDR# | Production revision 1921 | External Windows SDR application used only by the named local-audio profile; the official x86/x64 revision 1922 downloads are labelled beta | Record 1921 as the reviewed stable integration target; operator installs, configures, updates, and supports it; PDW does not bundle or control it |
+| SDR# | Production revision 1921 | External Windows SDR application used only by the named local-audio profile; the official x86/x64 revision 1922 downloads remain labelled beta | Retain 1921 as the reviewed stable integration target; operator installs, configures, updates, and supports it; PDW does not bundle or control it |
 | VB-CABLE | Package 45 | External VB-Audio virtual driver for Windows 32/64/Arm64; published October 2024 | Operator installs and licenses it directly; PDW does not bundle the driver and uses only the selected Windows recording endpoint |
-| RTL-SDR Blog / Zadig | V1.4.0 / 2.9 (libwdi 1.5.1) | Official upstream release lists remain at the bundled versions | Retain reviewed optional x86 assets and source/licence companions; do not install or change a USB driver automatically |
-| Apprise | External service; historical validation at API 1.5.1 / library 1.12.0 | Upstream now lists API 2.1.0 and library 2.2.0; API 1.x has also advanced to 1.5.4 | Preserve the HTTPS client contract; operator service upgrades and major-version acceptance are separate; do not interpret historical validation as current security approval |
+| RTL-SDR Blog / Zadig | V1.4.0 / 2.9 (libwdi 1.5.1) | Zadig/libwdi remains at 1.5.1; RTL-SDR Blog published V1.4.1 recently | Retain verified V1.4.0 x86 DLL + GPL source companion for v5.5.5 while scheduling dedicated x86/x64 V1.4.1 hardware soak testing separately; do not install or change a USB driver automatically |
+| Apprise | External HTTPS service; client contract verified through API 2.2.0 / library 2.3.0 | Upstream lists `apprise-api` v2.2.0 and `apprise` v2.3.0; `/notify` and `/notify/{key}` JSON payload schema (`urls`, `body`, `title`, `type`, `format`) is unchanged | Refresh UI/documentation compatibility note to Apprise API v2.2.0 / Apprise v2.3.0; operators host, patch, and secure their own Apprise instance |
+
+## 3 December 2026 v5.5.5 dependency and defensive security refresh
+
+OpenSSL 3.5.10 was published on 1 December 2026 as the latest 3.5 LTS release
+(supported through 8 April 2030), resolving the 17 November / 1 December 2026
+advisory batch (including CVE-2026-35190, CVE-2026-107493, CVE-2026-124709 and
+ten additional Low-severity fixes across CMS, PKCS#12, ASN.1, X.509 and TLS/QUIC
+edge cases). PDW v5.5.5 updates `scripts/build-dependencies.ps1`,
+`CMakeLists.txt`, and `THIRD_PARTY_NOTICES.md` to OpenSSL `3.5.10` using the
+official `openssl-3.5.10.tar.gz.sha256` sidecar digest
+(`809C73022DFBDA5DC7C6C6908CB838D59CBBACE61C02F4E6B5CBF0B3C456CA03`), and
+verifies static `x64` and `x86` builds plus all 48 CTest suites on both
+architectures.
+
+Rechecking official upstream release and vulnerability pages on 3 December 2026
+confirmed:
+
+- `curl` `8.23.0` remains the latest stable release with zero listed
+  vulnerabilities on `https://curl.se/docs/vuln-8.23.0.html`.
+- `libssh2` `1.11.1` remains the latest official release archive (used with
+  Windows CNG for optional SFTP).
+- `Inno Setup` `6.7.4` remains the latest 6.x compiler revision (Inno Setup 7
+  remains a separate major-version evaluation).
+- `libwdi` `1.5.1` (Zadig `2.9`) remains the latest upstream release.
+- `RTL-SDR Blog` `V1.4.0` is retained for the bundled optional x86 receiver
+  package so existing field-soaked RTL-SDR Blog V4 direct reception is not
+  perturbed without a separate hardware soak pass on `V1.4.1`.
+- `Apprise API` `v2.2.0` and `Apprise` `v2.3.0` preserve the stateless `/notify`
+  and stateful `/notify/{key}` JSON request schema used by PDW.
+
+In addition, the v5.5.5 codebase security audit hardened `WindowsToast::Initialize`
+(`utils/windows_toast.cpp`) to load `runtimeobject.dll` exclusively from
+`System32` (`LOAD_LIBRARY_SEARCH_SYSTEM32`, mitigating CWE-427 untrusted DLL
+search order), eliminated remaining unbounded `sprintf`/`wsprintf`/`wvsprintf`
+formatters in legacy modules (`PDW.cpp`, `Misc.cpp`, `decode.cpp`,
+`language.cpp`, `utils/Debug.cpp`), fixed an unsigned `strlen` underflow and
+unchecked `INVALID_HANDLE_VALUE` in `PlayWaveFile` (`Misc.cpp`), and hardened
+`LocalDashboardServer` (`utils/local_dashboard_server.cpp`) to flush HTTP `431`
+responses cleanly before closing oversized request sockets.
 
 ## November applicability and validation
 

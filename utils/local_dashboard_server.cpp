@@ -230,25 +230,41 @@ namespace
 			if (ready <= 0) continue;
 			SOCKET client = accept(state->listener, NULL, NULL);
 			if (client == INVALID_SOCKET) continue;
+			bool stoppingNow = false;
 			EnterCriticalSection(&state->lock);
-			state->activeClient = client;
+			stoppingNow = WaitForSingleObject(state->stopEvent, 0) == WAIT_OBJECT_0;
+			if (!stoppingNow) state->activeClient = client;
 			LeaveCriticalSection(&state->lock);
-			DWORD receiveTimeout = 3000;
+			if (stoppingNow)
+			{
+				shutdown(client, SD_BOTH);
+				closesocket(client);
+				break;
+			}
 			DWORD sendTimeout = 3000;
-			setsockopt(client, SOL_SOCKET, SO_RCVTIMEO,
-				reinterpret_cast<const char*>(&receiveTimeout), sizeof(receiveTimeout));
 			setsockopt(client, SOL_SOCKET, SO_SNDTIMEO,
 				reinterpret_cast<const char*>(&sendTimeout), sizeof(sendTimeout));
+			const ULONGLONG headerDeadline = GetTickCount64() + 3000ULL;
 			std::string request;
 			char buffer[2048];
-			while (request.size() < 8192 && request.find("\r\n\r\n") == std::string::npos)
+			while (request.size() < 8193 && request.find("\r\n\r\n") == std::string::npos)
 			{
-				const int count = recv(client, buffer, sizeof(buffer), 0);
+				const ULONGLONG now = GetTickCount64();
+				if (now >= headerDeadline) break;
+				DWORD remainingMs = static_cast<DWORD>((std::max)(1ULL, headerDeadline - now));
+				setsockopt(client, SOL_SOCKET, SO_RCVTIMEO,
+					reinterpret_cast<const char*>(&remainingMs), sizeof(remainingMs));
+				const int maxChunk = static_cast<int>((std::min)(
+					sizeof(buffer), static_cast<std::size_t>(8193) - request.size()));
+				const int count = recv(client, buffer, maxChunk, 0);
 				if (count <= 0) break;
-				request.append(buffer, count);
+				request.append(buffer, static_cast<std::size_t>(count));
 			}
+			const bool headerComplete = request.find("\r\n\r\n") != std::string::npos;
 			std::string path, query;
-			if (!ParseRequestTarget(request, path, query))
+			if (!headerComplete && request.size() >= 8192)
+				SendResponse(client, 431, "Request Header Fields Too Large", "text/plain; charset=utf-8", "Request header fields are too large.\n");
+			else if (!headerComplete || !ParseRequestTarget(request, path, query))
 				SendResponse(client, 400, "Bad Request", "text/plain; charset=utf-8", "Invalid read-only dashboard request.\n");
 			else if (!HasAllowedHostHeader(request, state->boundPort))
 				SendResponse(client, 403, "Forbidden", "text/plain; charset=utf-8", "The dashboard only accepts a local Host header.\n");
@@ -272,6 +288,20 @@ namespace
 			EnterCriticalSection(&state->lock);
 			if (state->activeClient == client) state->activeClient = INVALID_SOCKET;
 			LeaveCriticalSection(&state->lock);
+			shutdown(client, SD_SEND);
+			if (!headerComplete || request.size() >= 8192)
+			{
+				DWORD drainTimeoutMs = 50;
+				setsockopt(client, SOL_SOCKET, SO_RCVTIMEO,
+					reinterpret_cast<const char*>(&drainTimeoutMs), sizeof(drainTimeoutMs));
+				std::size_t drained = 0;
+				while (drained < 65536)
+				{
+					const int extra = recv(client, buffer, sizeof(buffer), 0);
+					if (extra <= 0) break;
+					drained += static_cast<std::size_t>(extra);
+				}
+			}
 			shutdown(client, SD_BOTH);
 			closesocket(client);
 		}

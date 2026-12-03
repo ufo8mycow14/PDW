@@ -50,12 +50,38 @@ int main()
 	ZeroMemory(buffer, sizeof(buffer));
 	const int received = recv(client, buffer, sizeof(buffer) - 1, 0);
 	closesocket(client);
-	server.Stop();
 	if (received <= 0 || std::string(buffer, received) != payload + "\r\n")
 	{
+		server.Stop();
 		std::cerr << "Telnet client received an unexpected JSON stream payload.\n";
 		return 1;
 	}
+	for (int cycle = 0; cycle < 24; ++cycle)
+	{
+		SOCKET churn = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+		if (churn == INVALID_SOCKET ||
+			connect(churn, reinterpret_cast<sockaddr*>(&endpoint), sizeof(endpoint)) == SOCKET_ERROR)
+		{
+			if (churn != INVALID_SOCKET) closesocket(churn);
+			server.Stop();
+			std::cerr << "Telnet churn connect failed at cycle " << cycle << "\n";
+			return 1;
+		}
+		setsockopt(churn, SOL_SOCKET, SO_RCVTIMEO,
+			reinterpret_cast<const char*>(&receiveTimeout), sizeof(receiveTimeout));
+		char greet[256] = {};
+		if (recv(churn, greet, sizeof(greet) - 1, 0) <= 0 ||
+			std::string(greet).find("busy") != std::string::npos)
+		{
+			closesocket(churn);
+			server.Stop();
+			std::cerr << "Telnet server failed to prune disconnected clients at cycle " << cycle << "\n";
+			return 1;
+		}
+		closesocket(churn);
+		Sleep(10);
+	}
+	server.Stop();
 	std::cout << "Telnet loopback integration test passed.\n";
 	return 0;
 }

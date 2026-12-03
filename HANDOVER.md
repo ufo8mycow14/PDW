@@ -1,6 +1,586 @@
-# PDW v5.5.4 2026 Release handover
+# PDW v5.5.5 2026 Release handover
 
-Updated: 19 November 2026 (maintenance release preparation; historical evidence retains its dates below)
+Updated: 3 December 2026 (v5.5.5 release candidate, DSP/UI optimization, OpenSSL 3.5.10, dual-arch verification)
+
+## Exact public-table capcodes — 27 November 2026
+
+Use `scripts/New-PdwFilterCandidates.ps1` as documented in `docs/CAPCODE_DIRECTORY_FILTERS.md`.
+The public-table mode compares exact, zero-preserving capcodes against the local protocol/address
+pairs in Message History, without querying decoded message text. It withholds ambiguous protocol
+assignments and conflicting labels. The named live URL was not fetched: a robots-only check on
+27 November found a wildcard disallow for all paths. The live switch stops before the table
+request under that policy; the superseded live RSS switch has no network path.
+
+A private, offline run used the existing project-root
+`outputs/urgmsg-capcode-monitor/urgmsg-capcode-title-observations.csv`. The 108 rows attributable
+to `/public.php` came from archived copies: 67 on the www host (December 2021) and 41 on the
+bare host (August 2025). Other sources were excluded. Compared with 479 distinct protocol/address
+pairs from installed Message History on UFO8MYCOW, 66 observations matched and 42 had no local
+capcode. The 36 unique suggestions are **historical, not verified current names**. A read-only
+check found two missing from the installed directory; the other 34 already have a different name.
+No rules were applied and the receiver was not restarted.
+
+Private review CSVs under project-root `outputs/sa-capcode-attribution/`:
+`pdw-urgmsg-public-historical-missing-20261127-223940.csv` (just the two missing pairs) and
+`pdw-urgmsg-public-historical-candidates-20261127-223940.csv` (all 36). The missing-only CSV
+was checked against the native Add missing predicate, including existing any-protocol rules.
+Review before use. Do not publish the rows or place these files in release packages.
+Both PowerShell 7 and Windows PowerShell 5.1 passed the offline generator smoke and the
+robots-policy smoke. No release was built for this script update.
+
+28 November 2026 rerun (01:18 Adelaide): the same 108 archived reference observations
+matched 67 times against 493 distinct local protocol/address pairs. Of 37 candidate
+filters, the same two are still missing; the other 35 already have different names.
+Verified the new missing-only CSV against the current read-only directory. No import.
+Private files in the same output directory: `pdw-urgmsg-public-historical-missing-20261128-011810.csv`
+and `pdw-urgmsg-public-historical-candidates-20261128-011810.csv`.
+
+The site owner authorized live scans despite its robots policy. The generator now exposes the
+explicit `-UrgmsgPublicTableOwnerAuthorized` option, which bypasses only that robots check and
+still requests the fixed `/public.php` URL. A live run at 01:32 Adelaide on 28 November 2026
+processed 350 labelled table rows against 493 local protocol/address pairs, matched 350 rows,
+and produced 175 candidate filters. Private review list:
+`outputs/sa-capcode-attribution/pdw-urgmsg-public-candidates-latest.csv`.
+The Codex automation `refresh-pdw-urgmsg-capcode-list` is active every five minutes and
+replaces that list from the live table. It does not import or change installed filters.
+
+## Feed-assisted filter names — 27 November 2026
+
+From the active `PDW-source` checkout, run `scripts/New-PdwFilterCandidates.ps1` as
+documented in `docs/CAPCODE_DIRECTORY_FILTERS.md`. A reference label is evidence only
+for a local numeric FLEX/POCSAG address whose message meets the operator's inclusive
+80% edit-similarity threshold. The matcher now compares the dispatch clock, calendar
+date and seconds at their shared precision and requires identical INC/D0 fields
+(including leading zeroes) when present. Matching embedded clocks allow delivery times
+up to 30 minutes apart; otherwise the receive-time window remains ±60 seconds.
+Neither a shared incident number nor matching metadata resolves a multi-capcode tie.
+The generator reads history without changing the receiver; its optional foreground
+refresh accumulates evidence until stopped. It does not install a scheduled job.
+The following two comparisons predate the switch to the public capcode table.
+For future message-based comparisons, use authorised local CSV or saved RSS references.
+
+The first one-shot comparison, before the embedded-detail check, processed 80 RSS references and 1,032 local rows,
+yielding eight matching observations and three candidate filters. One additional
+candidate group had conflicting evidence. A read-only check against the installed
+directory found two missing pairs and one existing pair with a different name.
+Private operational CSV: project-root
+`outputs/sa-capcode-attribution/pdw-urgmsg-filter-candidates-20261127-181811.csv`.
+Do not copy real rows or feed payloads into source, diagnostics or release fixtures.
+No live rules were applied and the installed receiver was not restarted or replaced.
+
+With embedded-detail matching enabled, a new read-only comparison used 80 RSS
+references and 1,508 history rows. Of 17 matching observations, 16 matched an
+embedded dispatch clock, 16 matched an INC number and none matched a D0 number
+(the counts overlap). Two groups were withheld. Of the ten suggested filters,
+two protocol/address pairs were absent from the installed directory and eight
+had a different existing name. The new private output is
+`outputs/sa-capcode-attribution/pdw-urgmsg-filter-candidates-20261127-222057.csv`
+under the project root. Neither file was imported. D0 comparison, conflicting dates,
+receipt delay in either direction and timezone-qualified body-only references have
+synthetic coverage in the filter candidate smoke test.
+
+The new **Add missing...** action inserts reviewed capcodes without replacing
+existing directory rules. The existing **Import CSV...** action is unchanged and is
+not the safe substitute on an older installation. The source includes synthetic
+generator smoke checks in `tests/filter_candidate_generation_smoke.ps1` and
+native archive/manager regression cases. The PDW application and both archive test targets
+built for Win32 and x64 with the local VS 2022/v143 toolchain; the two targeted CTests
+passed on each. PowerShell smoke coverage includes the inclusive 80% boundary, ambiguity,
+RSS parsing, output preservation and foreground refresh. No release or packaging work was requested.
+
+## Receiver silent after restart — 26 November 2026
+
+At 19:21 Adelaide the direct-USB receiver started at 19:18:55 was running and
+not paused. In 33 seconds the decoder processed 1,589,760 more audio samples,
+with no queue drops, reset discards, accepted rows or BCH corrections. Manual
+tuner gain was **20 tenths of a dB (2.0 dB)** instead of the earlier **280
+(28.0 dB)**; automatic gain was off. The installed radio dialog labels this
+integer field “Manual gain” without indicating its unit.
+
+With operator approval, restored the field from 20 to 280 through the radio
+dialog and verified the saved setting, without replacing or restarting the
+application. Applying it reopens the source. At 19:30:23 the accepted-row count
+was still zero; at 19:30:31 it was one, with zero corrected/uncorrectable BCH
+words or queue drops. The gain reduction is a plausible cause of lost weak
+pages. Traffic was not controlled, and the source reopened: this is a verified
+recovery, not proof that a page was on air in the earlier silent interval.
+At 19:34:22 the four-minute observation ended with 21 accepted rows, 13
+corrected and 14 uncorrectable words, no queue drops and no reset discards.
+Those are word counters, not counts of garbled messages. Gain restored
+decoding but did not eliminate uncorrectable data.
+
+## Paging discriminator and USB gap review — 26 November 2026
+
+- ExpertMesh low-level debugging, radio performance and real-time methods:
+  paired identical inputs, tested individual signal-chain stages, kept only
+  counters from the receiver. Synthetic fixtures and counters-only probe
+  results: `out/validation-20261126-slicer/`.
+- A 41-tap low-pass filter (4 kHz at the decoder reference rate) reduces
+  discriminator noise before slicing in the enhanced RTL paging path. Direct
+  USB now treats an unusually long callback stall as a discontinuity, rather
+  than feeding stale framing forward. It cannot detect every missing USB
+  buffer. The 48-to-44.1 kHz conversion did not account for the tested errors.
+- In 120 seconds of shared live input, both filter settings yielded 13 FLEX
+  1600 headers and 17 alpha rows. Both marked 48 characters across the same
+  three rows; the filtered path needed fewer one-bit corrections (11 vs 17).
+  Timing offsets in the tested range did not remove those errors. Reception
+  conditions remain one possible cause; there was no independent known text
+  to establish the cause or certify the other rows as exact.
+- Win32 and x64 each passed 44/44 CTest cases, including the FLEX IQ fixture
+  with 120 synthetic exact-text cases; release audit passed. Installed Win32
+  SHA-256: `A38E139BC5225F8B79818383B5308715E269588AEBFD5307EF4A50507DC8E102`.
+  This local build includes the earlier message-pane reflow. The previous
+  executable and INI remain alongside the install with suffix
+  `.before-slicer20261126-20261126T052845Z.bak`. Fragment reassembly is on:
+  received parts stay visible and a valid complete chain adds a joined copy.
+- The old 16.38-hour run had 2,012 accepted rows, 24,565 corrected and 1,587
+  uncorrectable words. Shortly after installation the new run had five rows,
+  14 corrected and zero uncorrectable words. These unequal, traffic-dependent
+  windows are not a soak pass. No automated URGMSG access, content capture,
+  commit, push, packaging or signing. Follow
+  `docs/DIRECT_RTL_SDR_SOAK_ACCEPTANCE.md` with an operator-authorised
+  reference or known-text test; local-only pages are not failures merely for
+  being absent from a partial reference feed.
+
+## Message panes on resize — 26 November 2026
+
+The monitor and filtered windows formerly retained physical rows wrapped at
+arrival. They now keep bounded, styled logical lines in memory and lay them
+out for each pane's current character width. Resizing does not rerun decoding,
+filters or outputs. A pane scrolled up anchors its first visible text; a pane
+following arrivals remains at the bottom. The installed receiver was not
+restarted or upgraded for this change.
+
+REMOTE x86 and x64 Release builds each passed 44/44 CTest cases without skips.
+`message-pane-reflow` covers retained text, colors, hard breaks, long words,
+scrollback bounds and off-screen GDI rendering. A separate isolated Win32 probe
+linked the actual application objects and exercised main and child `WM_SIZE`
+at 930 → 476 → 930 pixels with distinct synthetic text in both panes and
+independent scroll positions. Reports are under `out/validation-20261126-pane-layout/`.
+No physical traffic was used for layout verification; no release or push.
+
+## Restart recovery and physical acceptance - 25 November 2026
+
+The previously installed Win32 image (`C254AC66…`) could acquire a mock USB
+device but remain running indefinitely without a usable IQ callback or any
+decoded rows. The new direct-USB watchdog reopens the same device after eight
+seconds with no first or subsequent nonempty IQ callback. Quiet, continuously
+arriving IQ is not a stall. The fix also orders driver cancellation and clears
+stale paging framing across a digital midscale gap. Intentional exits stay
+closed; a same-image, no-window watcher restarts the configured main receiver
+after a recognized crash with bounded backoff. It does not own a second radio.
+
+Validation under `out/validation-20261125-receiver`:
+
+| Target | Final full CTest (no skips) | Tested executable SHA-256 |
+| --- | --- | --- |
+| Win32 | 43/43, 187.09 s (`recovery-image-suite-x86.xml`) | `34324FB4AF4440CFB694A5187F52A87CDEEDF6EBA89DFB1E234FDD6567358492` |
+| x64 | 43/43, 162.64 s (`recovery-image-suite-x64.xml`) | `56F6BA32E2E2506629CD27831050ADDEA5B796CD086793E06F456A8CCC627F47` |
+
+The native fixture checks exact text for four FLEX phases and one repaired
+POCSAG row after initial startup, clean reopen and simulated crash recovery.
+It checks both USB stall cases, healthy quiet IQ and no surviving watcher after
+intentional exit. An earlier x64 test produced all 15 rows but failed its
+image-identity assertion (`MainModule.FileName` was unavailable). The test now
+looks up the complete executable path via `Win32_Process` independently of
+runner/target bitness; it does not relax the identity or survivor assertions.
+The focused rerun and both final suites passed; `recovery-acceptance-audit.log`
+records the release audit. This is not a signed or published release.
+
+On UFO8MYCOW the owner's 22:59 Adelaide reopen still ran the older image. It
+then exited through PDW's own confirmation. At **23:10:18 Adelaide** the new
+Win32 receiver started from the same registered installation. Its running path
+and SHA-256 were verified; the prior image was preserved as the non-runnable
+`PDW v5.5.4 2026 Release.exe.before-recovery-20261125T124018Z.bak` (previous
+Win32 SHA-256 in the section below). The upgrade left the INI unchanged and
+the existing sign-in entry points to this installation. No reboot or deliberate
+crash of the physical receiver was performed. The initial physical baseline
+was direct USB, NFM 12,500 Hz, 1.024 Msps IQ / 48 kHz audio, manual 2.0 dB,
+1 ppm, squelch off and audio effects off. The short hardware observation is
+distinct from synthetic text fidelity and from the extended soak gate.
+
+**2.0 dB baseline, 23:10:19-23:14:19 Adelaide:** the 240-second installed-app
+observation produced 238 snapshots, 11,392,512 additional decoded-audio
+samples and **zero accepted display rows**. IQ age never exceeded 16 ms at a
+snapshot; the worker and capture stayed active with no quarantine, drops or
+reset discards. Peak observed queue was one block, maximum decoder lag 16 ms,
+and both corrected and uncorrectable BCH word counts remained zero. This
+reproduced the empty display with a healthy sample path; it did **not**
+reproduce the synthetic USB stall. The 59% shown by Settings was labelled
+audio score, not RF power or an estimate of message completeness. The evidence
+is `recovery-live-20261125T124018Z.json`.
+
+The radio dialog confirmed manual gain 20 (tenths of a dB), NFM, squelch and
+effects off, and the Apply/OK/Cancel controls. No unverified dialog edit was
+saved. PDW and its watcher exited normally. At 23:21:49 Adelaide the same
+installed image reopened with only `RtlGainTenthsDb` changed from 20 to 280;
+the previous INI was byte-verified and retained on the receiver host. All
+other profile bytes, including 12,500 Hz bandwidth and 1 ppm, were preserved.
+28.0 dB was chosen from the earlier measured headroom and driver-level
+decode evidence, not by maximizing the audio meter. No receiver samples,
+pager content, addresses or independent feed payloads were recorded.
+
+**28.0 dB after normal reopen:** the counters-only check began at 23:21:50
+and stopped on the first accepted display row at **23:22:10 Adelaide** (20.47
+seconds; limit 240). At that snapshot the installed app reported one row,
+seven corrected BCH words, zero uncorrectable words, zero queue drops and
+zero reset discards. There was no pause, capture outage or worker quarantine;
+sample age was 0-16 ms at the observed snapshots. The accepted row counter
+advances only when the decoded row is sent to a PDW display pane (`Misc.cpp`).
+Evidence: `recovery-gain28-20261125T125149Z.json`. A final read at 23:23:31
+confirmed the same live receiver was still running and unpaused, with one
+row, 16 corrected words cumulatively, zero uncorrectable words, zero drops
+and zero reset discards. The main window was left open; the second process
+is the recovery watcher, not a second receiver or installation.
+
+These were **different transmissions/time windows**, not a same-IQ gain
+comparison. Keep 28.0 dB as the working setting, not a proven optimum or a
+diagnosis of interference. The four-minute baseline did not establish that a
+page had been transmitted. URGMSG disallows automated access; no reference
+timestamp or known transmitted text was available. The short test verifies
+actual USB-to-display decoding after reopen, **not** reception of every page
+or character-for-character accuracy. For that distinction use an
+operator-authorized, time-stamped, known-text test page on the same channel.
+
+## 12,500 Hz: native application and paging regression
+
+The canonical source is PRJ-008 on REMOTE. The USB receiver and existing Win32
+installation are on UFO8MYCOW. The installed INI was already at 12,500 Hz,
+NFM, squelch off, audio effects off, 1.024 Msps IQ / 48 kHz audio and manual
+**2.0 dB** (stored as 20 tenths), not the earlier 28 dB trial. Both paging
+protocols and inversion were enabled. No gain or private operator settings
+were changed. Standard/Adelaide profiles, missing/invalid INI defaults and
+both receiver filter implementations now default to 12,500 Hz; valid saved
+bandwidths, including 12,000 Hz, retain their original behavior.
+
+- Exact synthetic native reproduction: the same mock USB input produced 5/5
+  known rows with fast callbacks, but only the POCSAG row at nominal pacing on
+  both architectures. The wall-clock FLEX timeout changed a still-active
+  3200-symbol/s payload back to 1600. Servicing radio paging time per 4,410
+  reference audio samples preserves the frame regardless of delivery cadence;
+  wall-clock housekeeping, stalled-source status, and real gap resets remain.
+- Seven consecutive two-bit-correctable POCSAG message words previously
+  expired lock before the final row. They now sustain lock with the exact
+  expected text and exactly seven reported repairs. The former timeout path
+  passed `'X'` as if it were a data bit instead of resetting the decoder.
+- Fixed the idle sample clock restarting on silent callback boundaries, FLEX
+  sync spanning a reset, rejected inverted headers changing polarity, and
+  unused sync-table slots being accepted. Corrected two-bit FLEX frame
+  information now updates the cycle/frame; an unrecoverable word marks it
+  unknown (99/999) rather than reusing the previous frame.
+- Diagnostics preserve the legacy quality score but separately report paging
+  BCH corrected bits/words, uncorrectable words, other flagged checks and
+  affected FLEX payload words per phase. No counter is a character error rate.
+
+The deterministic fixtures cover 116 exact FLEX alphanumeric scenarios across
+8,000/12,000/12,500 Hz (44 at 12,500 Hz), plus the separate jitter and BCH
+checks; 18 clean POCSAG IQ-to-row cases plus the seven-word repair case run at
+12,500 Hz. The native application test uses a mock DLL only, the normal audio
+queue, decoder and output path: four FLEX phases followed by one repaired
+POCSAG row, with fast/nominal/delayed callbacks. The live antenna was not a
+source in these tests. No live pager contents, identifiers, audio or IQ were
+inspected or saved. The earlier physical 8/12 kHz observations are not a
+physical 12,500 Hz soak or a known-transmitter comparison.
+
+Final acceptance evidence in `out/validation-20261125-receiver`:
+
+| Target | Full CTest result | Candidate executable SHA-256 |
+| --- | --- | --- |
+| Win32 | 42/42 passed, 0 skipped, 66.22 s | `C254AC66237F72EB974013604D6657A030F3E677C2F64E323F4E357A116EE8FD` |
+| x64 | 42/42 passed, 0 skipped, 58.00 s | `A30E66FAF11910EE6D3FB3DBC84D7F1685FE429425788D7862B771B61C3B8D22` |
+
+The final reports are `bw12500-acceptance-x86.log`, `bw12500-acceptance-x86.xml`,
+`bw12500-acceptance-x64.log` and `bw12500-acceptance-x64.xml`. Earlier red
+runs are retained as reproductions, not final results. The release audit
+passed (`bw12500-verified-audit.log`); the WinMM and WASAPI device-smoke
+executables built for both targets (`bw12500-verified-device-smoke-build-x86.log`
+and `bw12500-verified-device-smoke-build-x64.log`). Building these programs
+does not exercise a physical input. Both application build markers identify
+the same uncommitted tree based on `53816355d4f3c416e6c357e5d76e15b7af449844`.
+
+**Installed in place on UFO8MYCOW, 25 November 2026:** PDW exited through
+its normal exit confirmation. The executable in the existing registered Win32
+installation was replaced atomically; its installed SHA-256 matches the Win32
+row above. Both builds report version 5.5.4, so use the hash to distinguish
+them. The previous executable was retained as
+`PDW v5.5.4 2026 Release.exe.before-bw12500-20261125T113525Z.bak` and verified
+as `180038DF430FEEDF2FA589D85216EDCC2EE35D7BD380D7883B16F6023E67126A`.
+The INI (including `RtlBandwidthHz=12500`), receiver and runtime DLLs, build
+marker, uninstaller, older backups and Start menu shortcut remained unchanged.
+The shortcut resolves to the upgraded executable. No parallel install or
+second receiver was started; PDW was left closed.
+
+The Windows uninstall records identified one PDW installation. A filename
+search of accessible local files on C: and F: found the installed program and
+a separate 19 November Setup in Downloads, not another installed copy. The
+old Setup matched its supplied SHA-256 manifest and was renamed in place to
+`PDW-v5.5.4-2026-Release-Setup.exe.superseded.bak` to prevent an accidental
+downgrade. Protected directories, caches and recovery stores were not audited.
+
+For physical acceptance at 12,500 Hz, compare before/after deltas for queue
+drops, reset discards, maximum lag, accepted rows, corrected and uncorrectable
+words during confirmed activity. Exact on-air text needs an authorized known
+test page; record only its match result and aggregate counters. An idle window
+or printable characters alone cannot establish an error-free decode.
+
+## Verified decoder corrections - 25 November 2026
+
+Current source authority is REMOTE `C:\CodexWorkSpace\projects\pdw\PDW-source`
+(PRJ-008), exposed as `\\remote\CodexProjects\pdw\PDW-source`. The receiver and
+installed Win32 application are on UFO8MYCOW. The checkout is based on
+`53816355d4f3c416e6c357e5d76e15b7af449844` with uncommitted changes. No commit,
+push, public package, signing or publication was performed in this investigation.
+
+ExpertMesh's low-level native debugging method and its IT references were
+applied without delegation. The investigation isolated these software faults:
+
+- Rejected FLEX sync headers set `flex_bc=89` before outer-word/mode validation.
+  `Flex.cpp` now starts frame processing only after supported, enabled sync is
+  validated. The regression rejected mismatched, unknown and disabled headers.
+- Slowing adaptive DC tracking alone still corrupted biased four-level data.
+  One exact-message fixture produced 858 wrong recovered data bits. The slicer
+  now holds sync-trained thresholds during validated four-level payloads.
+- Noisy edges immediately moved `WatchCtr`, sometimes skipping a symbol.
+  `ResyncSymbolClock` applies a bounded modulo-symbol phase correction after
+  FLEX lock for enhanced direct RTL-SDR/RTL-TCP only. Local input, replay,
+  POCSAG, acquisition, crossover placement and the RTL compatibility path keep
+  their established timing. A synthetic edge-jitter comparison at +/-35% of a
+  symbol produced 675 recovered data-bit errors on the legacy timing and zero
+  on the corrected path. This is synthetic evidence, not measured on-air BER.
+- Earlier corrections include the FLEX 1600-to-3200 crossover, inversion latch,
+  BCH information/ECC parity handling and callback-independent audio scoring.
+  The fixture extractor now accepts trailing comments on closing braces.
+
+The final application code configured and built with VS2022/v143 and pinned
+OpenSSL 3.5.9, curl 8.23.0 and libssh2 1.11.1 on REMOTE. The complete suites
+passed 40/40 for Win32 (43.94 s) and 40/40 for x64 (39.70 s). Both WinMM and
+WASAPI device-smoke targets compiled; they were not physically exercised.
+The subsequently strengthened FLEX fixture passes on both architectures:
+40 IQ phase/data cases, 72 exact alphanumeric cases across all four modes at
+8/12 kHz cutoffs, a +/-35% edge-jitter case and retained local/RTL-TCP paths.
+Release audit and whitespace checks passed. Native UI/Apply interaction,
+physical legacy devices, external services and the installer runtime matrix
+are separate, unverified acceptance items. Passing CTest does not test every
+possible program behaviour or establish a production release.
+
+All evidence remains under ignored `out/validation-20261125-receiver`.
+Application builds are `application-x86` and `application-x64`; full logs are
+`ctest-x86.log` and `ctest-x64.log`. `jitter-comparison.log` and its stderr show
+the failing legacy and passing corrected timing at 30%, 35% and 40% edge
+jitter. `tests/flex_iq_fixture_tests.cpp` uses synthetic content only and
+extracts actual acquisition, BCH and formatting functions at configure time.
+The expanded final results are `flex-final-bandwidth-x86.log` and
+`flex-final-bandwidth-x64.log` (both exit 0).
+
+Live driver-level validation used the installed x86 RTL-SDR Blog V4/R828D DLL,
+148.8125 MHz, 1.024 Msps, 48 kHz audio, manual 28.0 dB and 1 ppm. Only aggregate
+counters were saved; samples were transient and discarded, with no pager text,
+identifiers, IQ or audio written. ADC edge clipping was zero. Three separate
+30-second windows (`live-observe-1/2/3.log`) compare identical samples:
+
+| Window | Legacy timing, 12 kHz: uncorrectable checks | Corrected, 12/8 kHz | Corrected alpha rows / printable characters / error-marked characters |
+| --- | --- | --- | --- |
+| 1 | 19 | 0 / 0 | 0 / 0 / 0 |
+| 2 | 37 | 0 / 0 | 1 / 69 / 0 |
+| 3 | 27 | 0 / 0 | 1 / 6 / 0 |
+
+The legacy path produced no alpha rows in those windows; the corrected
+production functions recovered two printable alpha rows with no error marks.
+Error correction was still used. Printable/no-error-mark counts are not an
+independent transmitted-text comparison and do not guarantee perfect reception.
+The 8 kHz cutoff found one additional header in window 1; both cutoffs recovered
+the same alpha rows. A same-IQ 500/750/1000 Hz centre-offset sweep did not show
+a consistent benefit, so no larger frequency correction is justified.
+
+The 90-to-60 meter movement is not an RF-strength drop: this is an audio
+heuristic, and idle noise can score near 60-70%. Only about 13-20% of spectral
+windows contained strong channel activity in these captures. This supports
+transmission/idle variation as an explanation; it does not prove the antenna,
+cable, multipath or interference are fault-free. The decisive evidenced
+contributor to garbling is the sample-clock behaviour above.
+
+Computer Use was stopped by a physical Escape event and explicitly prohibited
+further desktop control in that turn. Do not bypass it with shell UI automation.
+The owner closed PDW normally. UI restart and observing the installed window
+remain separate from the successful driver-level tests.
+
+### Installed locally in place
+
+The Win32 development build was installed into the existing UFO8MYCOW folder
+`C:\Users\Administrator\AppData\Local\Programs\PDW`, retaining the executable
+name `PDW v5.5.4 2026 Release.exe` and its existing shortcuts. This is a local
+dirty development build, not a signed/public release. The marker honestly
+records the base commit above and `state=dirty`.
+
+- Installed executable SHA-256:
+  `180038DF430FEEDF2FA589D85216EDCC2EE35D7BD380D7883B16F6023E67126A`.
+- Previous executable SHA-256:
+  `05580E1A20268D052A38E86306246AAECAB45F868DA06AA07825514B3EBC9563`.
+- The installed x86 receiver DLL remains unchanged, SHA-256
+  `E14010C2A0DFDE1C85C13D761484509A600FEC4DE6CD2C026C0878DE11155A02`.
+- The existing newer VC runtime 14.51.36247.0 and Win32 architecture marker
+  remain. Dependency inspection found no new third-party runtime imports.
+- Each original executable, `PDW_BUILD_COMMIT.txt` and `PDW.INI` has a verified
+  sibling backup ending `.before-decoder-fix-20261125-205458.bak`. These private
+  host backups stay on UFO8MYCOW and must never enter a package or project share.
+  The first atomic-swap invocation rejected a null backup pathname before
+  changing any installed file; retrying with the verified explicit backup
+  paths succeeded. Final installed hashes matched staged bytes.
+- Receiver settings: 148812500 Hz, 1024000 IQ samples/s, 48000 audio samples/s,
+  manual gain 280 (28.0 dB), correction 1 ppm, NFM cutoff 8000 Hz, enhanced IQ
+  on, Earphone 1 (AudioConfiguration 5), invert on, existing FLEX/POCSAG enabled.
+  Demodulation is NFM; squelch, de-emphasis, speech filter, noise reduction,
+  DC removal, audio gain, audio AGC and limiter are all off. Only allowlisted
+  radio keys changed; byte comparison verified other INI content was retained.
+  Gain was 20 (2.0 dB), correction 0 and cutoff 12500 immediately before this
+  update; the older measured-gain handover below was no longer current.
+
+PDW remains closed. No application UI was launched or controlled during this
+update. The requested processing controls, Apply, diagnostics and existing GUI
+layout corrections are in the installed binary; visual acceptance remains
+unverified. The Setup upgrade-path changes remain source-only and untested at
+runtime; no installer was built or run. Resume permitted desktop control to
+start PDW normally, inspect queue/drops/lag and accepted-row counters without
+exposing traffic, and verify Apply/layout. Do not claim that this outstanding
+in-app soak has already passed based on the direct receiver probe.
+
+## Radio controls, Apply and initial investigation - 25 November 2026
+
+Active work is in the canonical REMOTE `PDW-source` checkout at commit
+`53816355d4f3c416e6c357e5d76e15b7af449844`, with uncommitted changes. The installed
+Win32 application remains on UFO8MYCOW. The current task does not authorise
+commit, push, packaging, signing or publication.
+
+The owner requested demodulation, squelch, de-emphasis, speech filtering,
+noise reduction and audio enhancements, defaulting to NFM and all effects off,
+plus an Apply button. `utils/radio_processing.*` implements bounded streaming
+processing shared by direct RTL-SDR and RTL-TCP. Modes are NFM, WFM mono and
+AM; noise reduction is explicitly a soft noise gate. Detailed ranges and
+defaults are in `docs/SIGNAL_SOURCES.md`. The child dialog edits a draft.
+Parent Apply uses the existing validate/start/save/rollback transaction and
+keeps the dialog open. OK applies and closes; Cancel discards only edits since
+the most recent successful Apply. Existing local/serial/replay paths remain.
+
+The formerly one-line diagnostics label now exposes its complete counters in
+a scrollable/selectable read-only field. The meter tooltip and radio dialog
+call the percentage an audio score, not RF strength or message accuracy.
+Synthetic noise scored about 67.5% in the earlier probe, so the reported
+90-to-60 movement alone cannot establish antenna loss or decoding quality.
+
+A reproducible software defect was isolated independently of live RF:
+the adaptive four-level slicer used a 0.001/sample DC estimate (about 23 ms at
+44.1 kHz). It followed the data's short-term imbalance and corrupted the
+inner/outer phase bit while preserving the legacy sign bit. With synthetic
+four-level FLEX at 1600 symbols/s through the production IQ conditioner,
+48-to-44.1 kHz adapter and extracted production slicer/acquisition/BCH code,
+the old setting produced 165 clean / 9 one-error / 1 two-error / 1
+uncorrectable word out of 176; all 11 affected words were phase B. Changing
+only DC tracking to 0.0001/sample gave 176 clean words and no corrections.
+The audio score stayed 91.096% in both cases, further demonstrating that the
+score does not measure decoder accuracy. The production default now uses
+0.0001 (about 227 ms); internal slicer DC tracking is not the optional audio
+DC-removal effect and does not turn that effect on.
+
+`tests/audio_signal_core_tests.cpp` now exercises actual symbol-duration
+runs at 1600/3200 symbols/s with DC offsets -0.05, 0 and +0.05. It failed on
+the old tracker (11 symbol errors in its first case) and passes with the
+correction. New radio-processing tests cover defaults/bypass, filter
+responses, gain/limiter/AGC/gating, squelch timing, AM/NFM/WFM recovery,
+odd IQ block boundaries and reset/chunk invariance. Component checks passed
+on Win32 and x64. Ignored `out/validation-20261125-receiver` holds the probes
+and `flex-synthetic-{win32,x64}.log`. The FLEX probe's earlier failing
+two-level fixture had an artificial all-one FIW that collided with an EOT
+pattern; fixing that fixture gave 88/88 clean words before changing the
+slicer. Do not report that fixture problem as a live receiver defect.
+
+Full application builds and CTest subsequently passed as recorded above, against pinned OpenSSL
+3.5.9 / curl 8.23.0 / libssh2 1.11.1, using VS2022/v143 on REMOTE. Build-only
+portable Strawberry Perl 5.42.3.1 is under ignored `out/dependency-tools`;
+its official archive SHA-256 is
+`6a081a811781c30aca51dbc036afd93092af91e3297901f02c17043795a10690`.
+The initial dependency jobs were interrupted by PowerShell 5.1 treating
+OpenSSL's normal stderr DEBUG output as a terminating error. The scoped
+`Invoke-VsDevCommand` repair preserves stderr, restores ErrorActionPreference
+and checks the native exit code. Retry logs are `dependencies-*-retry.log`
+and `dependencies-*-retry.stderr.log`. No global runtime, PATH, execution
+policy, proxy, model or security settings were changed.
+
+At the start of this investigation PDW PID 24088 held the receiver and desktop
+control failed with `GetCursorPos: Access is denied`. The owner subsequently
+closed PDW, releasing the receiver. The later physical Escape stop supersedes
+the earlier unlock requests. Driver-level comparisons and the isolated timing
+fault are recorded above; they do not establish installed-UI acceptance.
+
+## External antenna measured gain correction - 25 November 2026
+
+The owner subsequently confirmed that messages still contained garbled or
+missing text. The initial gain reduction below did not establish a fix.
+Source inspection identifies `AudioConfiguration=5` as Earphone 1 (threshold
+7 at 1600 baud), not Custom. No slicer, protocol, filter, driver, or application
+source change has been justified by the available evidence.
+
+With the owner having closed PDW normally, a receive-only probe used the
+installed 32-bit RTL-SDR library on UFO8MYCOW. It identified one RTL-SDR Blog V4
+with an R828D tuner. The driver supports discrete gains; 13.7 dB is not a
+listed step. The matching bundled driver source rounds upwards through its
+gain stages and its gain getter echoes the request, so that getter alone is
+not independent hardware gain verification.
+
+Two eight-second observations at each of 14.4, 19.7, 28.0 and 38.6 dB kept
+148.8125 MHz, 1.024 Msps and 1 ppm fixed. Actual unsigned IQ edge clipping was
+zero in the observations through 28.0 dB; at 38.6 dB its maximum per-read
+fraction was 0.47760% and 0.39406% in the two passes. The first 28.0 dB window
+contained 46/58 reads above the probe's 10 dB activity threshold, with a median
+channel-to-adjacent-noise-density estimate of 17.77 dB. The second contained
+no qualifying activity. These are sequential observations of changing live
+traffic, not matched captures, calibrated RF power, BER, or decoding acceptance.
+
+The installed INI was backed up and hash-verified locally as
+`PDW.INI.before-measured-gain-20261125`. Its sole changed setting is
+`RtlGainTenthsDb=280`; all other values were preserved. 28.0 dB is a measured
+candidate with ADC headroom, not a proven optimal gain or a verified decoding
+fix. Desktop-tool restart failed with the same `GetCursorPos: Access is denied`
+error; the owner was asked to start PDW normally. Receiver restart and decoded
+message quality still need observation. A supported CUA session reset was also
+attempted; its first inventory call failed with the same access-denied error.
+No Windows session, permissions, model/proxy, or security control was changed.
+
+Probe source, x86/x64 builds and aggregate measurements are in ignored
+`out/validation-20261125-receiver`. Synthetic complex-tone FFT checks passed
+on both architectures. The probe retained IQ only in transient memory; no
+audio, decoded content or identifiers were recorded. Windows rejected unsigned
+PowerShell script execution from the share; no execution-policy change was
+made, and the probe was built directly with the installed .NET C# compilers.
+The application executable and receiver library were not changed.
+
+## Initial external antenna gain trial - 25 November 2026
+
+The owner authorised reconfiguration of the existing USB receiver on UFO8MYCOW.
+PDW 5.5.4 was running there; its installed `PDW_BUILD_COMMIT.txt` reports
+`53816355d4f3c416e6c357e5d76e15b7af449844` and `state=clean`.
+The canonical source remains this REMOTE `PDW-source` checkout.
+
+The Radio and Signal Sources dialog accepted a manual-gain change from `197`
+to `137` (configured 19.7 to 13.7 dB). Clicking OK restarted the receiver;
+the UI then reported `RTL-SDR receiver running`, and the saved INI confirmed
+the value. All other INI differences were window geometry/maximisation.
+Frequency remains 148812500 Hz, automatic gain off and enhanced IQ filtering on.
+A byte-verified original INI backup remains beside the host's installed INI as
+`PDW.INI.before-antenna-gain-20261125`; its contents were not copied to REMOTE.
+
+Post-change meter observations showed approximately 1.8-2.3% audio clipping,
+versus roughly 6.3-7.0% before. These were not matched RF captures. Source review
+shows that this meter measures demodulated audio and uses a heuristic quality
+score; it does not measure RF strength or establish tuner overload. The earlier
+assertion that clipping proved excessive RF gain was not justified. Improved
+frame accuracy and optimal gain remain unverified; compare active transmissions
+and decoder error/accepted-row statistics before retaining further adjustments.
+
+Desktop control succeeded after the owner brought the radio dialog forward and
+the agent targeted its screenshot, then used the keyboard. Windows input errors
+subsequently recurred (`GetCursorPos: Access is denied`), so this is not a proven
+permanent control repair. No driver, receiver library or application source was
+changed, and no code build or tests were required for this configuration trial.
 
 ## Active v5.5.4 release task - 19 November 2026
 

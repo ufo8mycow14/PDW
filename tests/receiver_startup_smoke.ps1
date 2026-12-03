@@ -40,6 +40,18 @@ function Wait-FixtureRows($MarkerPath, $LogPath, $ExpectedRows, [int]$PreviousId
     throw "Relaunch did not produce the expected $($ExpectedRows.Count) exact synthetic rows (observed $($rows.Count))."
 }
 
+function Start-FixtureApplication([string]$FilePath, [string]$WorkingDirectory, [string]$Arguments = '') {
+    $psi = [Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $FilePath
+    $psi.WorkingDirectory = $WorkingDirectory
+    if ($Arguments) { $psi.Arguments = $Arguments }
+    # Direct CreateProcessW avoids ShellExecuteEx UNC Attachment Manager modal
+    # prompts when running CTest inside an SMB/UNC workspace checkout.
+    $psi.UseShellExecute = $false
+    $psi.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    return [Diagnostics.Process]::Start($psi)
+}
+
 function Close-Fixture($Application, $ClosePath) {
     $null = $Application.Handle
     [IO.File]::WriteAllText($ClosePath,'close synthetic receiver normally')
@@ -142,9 +154,8 @@ try {
         } else {
             [IO.File]::WriteAllText($ready, 'synthetic device ready')
         }
-        $launch = @{ FilePath = $program; WorkingDirectory = $directory; WindowStyle = 'Hidden'; PassThru = $true }
-        if ($scenario -eq 'delayed-device') { $launch.ArgumentList = '/startup' }
-        $process = Start-Process @launch
+        $startupArgs = if ($scenario -eq 'delayed-device') { '/startup' } else { '' }
+        $process = Start-FixtureApplication -FilePath $program -WorkingDirectory $directory -Arguments $startupArgs
         try {
             if ($FlexFixture) {
                 $expected = @(' SYNTHETIC PAGER A: 12345',' SYNTHETIC PAGER B: 12345',' SYNTHETIC PAGER C: 12345',' SYNTHETIC PAGER D: 12345',' PDW SYNTHETIC TEST')
@@ -170,9 +181,8 @@ try {
                     Close-Fixture $process $closePath
                     $firstId = $process.Id
                     $process.Dispose()
-                    $launch.WorkingDirectory = $root
                     [IO.File]::WriteAllText($lateStall,'simulate stalled transfer after first nonempty callback')
-                    $process = Start-Process @launch
+                    $process = Start-FixtureApplication -FilePath $program -WorkingDirectory $root -Arguments $startupArgs
                     $secondId = Wait-FixtureRows $marker $log ($expected * 2) $firstId
                     if ($secondId -ne $process.Id) { throw 'A clean exit unexpectedly relaunched a competing receiver.' }
                     [IO.File]::WriteAllText($crashPath,'terminate only this synthetic receiver with a crash status')

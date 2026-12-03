@@ -35,7 +35,7 @@ const double COURSE_CLKT_HI=2.02, COURSE_CLKT_LO=.18, FINE_CLKT_HI=1.90,
     FINE_CLKT_LO=.32, FINE_CLKT3200_HI=1.92, FINE_CLKT3200_LO=.34;
 struct TestProfile {
     bool rtlSignalConditionerEnabled=true;
-    bool monitor_mobitex=false, decodepocsag=true, decodeflex=true;
+    bool monitor_mobitex=false, monitor_ermes=false, decodepocsag=true, decodeflex=true;
     bool pocsag_512=true, pocsag_1200=true, pocsag_2400=true, invert=false;
     bool flex_1600=true, flex_3200=true, flex_6400=true, FlexTIME=false;
     bool FlexGroupMode=false, flexFragmentReassemblyEnabled=false, convert_si=false;
@@ -59,6 +59,8 @@ double WatchCtr=0, exc=0;
 bool bMode_IDLE=false;
 int g_modernCaptureKind=3;
 pdw::signal::AdaptiveSlicer g_enhancedAudioSlicer;
+pdw::signal::PagingBasebandFilter g_pagingBasebandFilter;
+pdw::signal::PagingBasebandFilter g_feedBasebandFilter;
 std::uint32_t ActiveAudioSampleRate() { return 44100; }
 void UpdateSigInd(int) {}
 void display_showmo(int) {}
@@ -254,6 +256,7 @@ void ResetFixture(int preset) {
     std::memset(errorsByCount,0,sizeof(errorsByCount));
     headers=rawBitErrors=dataBitErrors=0; receivedWords=0; compareFixture=true;
     setupecc(); SetAudioConfig(preset); flex_reset(); Reset_ATB();
+    g_feedBasebandFilter.Reset();
 }
 void CheckResult(bool requireClean) {
     if (dataBitErrors || rawBitErrors || receivedWords!=expectedWords.size())
@@ -275,12 +278,13 @@ std::vector<unsigned char> Iq(bool four,bool fast,int scenario) {
     const auto symbols=Symbols(four,fast,true);
     std::mt19937 random(555);
     std::uniform_real_distribution<double> edgeJitter(-0.35,0.35);
-    std::normal_distribution<double> noise(0,scenario==1?.01:.000001);
-    const double offset=scenario==2?150:scenario==3?-150:0;
-    const double ppm=scenario==4?50:scenario==5?-50:0;
+    std::normal_distribution<double> noise(0,scenario==1?.01:scenario==10?.12:scenario==12?.03:.000001);
+    const double offset=scenario==2?150:scenario==3?-150:scenario==11?((four&&fast)?-2200:-3000):scenario==12?900:0;
+    const double ppm=scenario==4?50:scenario==5?-50:scenario==11?-550:0;
     const double amplitude=scenario==6?.06:.2;
+    const double adjacentAmp=scenario==12?.35:0.0;
     const double deviation[]={4500,1500,-1500,-4500};
-    std::vector<unsigned char> iq; double angle=0, nextSample=0;
+    std::vector<unsigned char> iq; double angle=0, adjAngle=0, nextSample=0;
     for (size_t s=0;s<symbols.size();++s) {
         nextSample+=(fast&&s>=368?320:640)*(1+ppm*1e-6);
         // Independently displace payload edges while retaining the symbol
@@ -290,16 +294,21 @@ std::vector<unsigned char> Iq(bool four,bool fast,int scenario) {
         while (iq.size()/2<static_cast<size_t>(boundary)) {
             angle+=2*3.14159265358979323846*
                 ((scenario==7?-1:1)*deviation[symbols[s]]+offset)/1024000;
-            iq.push_back(Quantize(amplitude*std::cos(angle)+noise(random)));
-            iq.push_back(Quantize(amplitude*std::sin(angle)+noise(random)));
+            adjAngle+=2*3.14159265358979323846*(12500.0+1200.0*std::sin(iq.size()*0.003))/1024000;
+            iq.push_back(Quantize(amplitude*std::cos(angle)+adjacentAmp*std::cos(adjAngle)+noise(random)));
+            iq.push_back(Quantize(amplitude*std::sin(angle)+adjacentAmp*std::sin(adjAngle)+noise(random)));
         }
     }
     return iq;
 }
 void Feed(const std::vector<float>& audio) {
-    std::vector<char> pcm(audio.size());
-    for (size_t i=0;i<audio.size();++i) {
-        const int v=(std::max)(0,(std::min)(255,static_cast<int>(audio[i]*128+128)));
+    // Mirror the production enhanced-RTL feed: band-limit the reference-
+    // rate discriminator stream before the legacy 8-bit conversion.
+    std::vector<float> filtered(audio);
+    g_feedBasebandFilter.Process(filtered.data(), filtered.size());
+    std::vector<char> pcm(filtered.size());
+    for (size_t i=0;i<filtered.size();++i) {
+        const int v=(std::max)(0,(std::min)(255,static_cast<int>(filtered[i]*128+128)));
         pcm[i]=static_cast<char>(static_cast<unsigned char>(v));
     }
     if (!pcm.empty()) Audio_To_Bits(pcm.data(),static_cast<long>(pcm.size()));
@@ -390,6 +399,122 @@ void CheckStreamBoundaries() {
             iCurrentFrame==static_cast<int>(((~information)>>8)&127), "Correctable FLEX frame information must not repeat a previous cycle/frame");
         else expect(headers==0 && iCurrentCycle==99 && iCurrentFrame==999,"Uncorrectable FLEX information must mark the cycle/frame unknown");
     }
+    // Cross-service message isolation regressions (synthetic data only):
+    {
+        // Case 1: Stale message_buffer / non-zero iMessageIndex left before a multi-address
+        // FLEX-1600 frame must NEVER prepend Service-A text onto Service-B's capcodes.
+        ResetFixture(5); compareFixture=false; messageFixture=true;
+        const std::string staleServiceA="SYNTHETIC SERVICE A PRIOR INCIDENT PAYLOAD WITHOUT SEPARATOR";
+        std::memcpy(message_buffer,staleServiceA.data(),staleServiceA.size());
+        iMessageIndex=static_cast<int>(staleServiceA.size());
+        const std::string cleanServiceB="SYNTHETIC SERVICE B TRANSFER PAYLOAD";
+        std::array<unsigned,88> twoAddrFrame; twoAddrFrame.fill(0x1fffffu);
+        twoAddrFrame[0]=WithChecksum(3u<<10); // asa=1, vsa=3 -> 2 short addresses (words 1..2), vectors at words 3..4
+        twoAddrFrame[1]=32768+1110001;
+        twoAddrFrame[2]=32768+1110002;
+        int w=5;
+        twoAddrFrame[w++]=3u<<11;
+        twoAddrFrame[w]=0;
+        for (int shift=7;shift<=14;shift+=7) twoAddrFrame[w]|=static_cast<unsigned>(cleanServiceB[shift==7?0:1])<<shift;
+        ++w;
+        size_t pos=2;
+        while (pos<cleanServiceB.size()) {
+            twoAddrFrame[w]=0;
+            for (int shift=0;shift<=14;shift+=7)
+                twoAddrFrame[w]|=static_cast<unsigned>(pos<cleanServiceB.size()?cleanServiceB[pos++]:3)<<shift;
+            ++w;
+        }
+        const unsigned sharedVec=WithChecksum((MODE_ALPHA<<4)|(5u<<7)|(static_cast<unsigned>(w-5)<<14));
+        twoAddrFrame[3]=sharedVec;
+        twoAddrFrame[4]=sharedVec;
+        for (int idx=0;idx<88;++idx) phase_A.frame[idx]=static_cast<long>(twoAddrFrame[idx]);
+        phase_A.showframe(1,3);
+        expect(displayedMessages.size()==2 && displayedMessages[0]==cleanServiceB &&
+            displayedMessages[1]==cleanServiceB && iMessageIndex==0 && message_buffer[0]==0,
+            "Stale message buffer must never concatenate onto subsequent multi-address service messages");
+
+        // Case 2: Adjacent messages in the same FLEX frame separated by ETX (0x03) where
+        // Service-A's vector length overshoots into Service-B's words must stop at ETX.
+        ResetFixture(5); compareFixture=false; messageFixture=true;
+        const std::string msgA="SYNTHETIC FIRE DISPATCH END";
+        const std::string msgB="SYNTHETIC AMBULANCE TRANSFER";
+        std::array<unsigned,88> adjFrame; adjFrame.fill(0x1fffffu);
+        adjFrame[0]=WithChecksum(3u<<10);
+        adjFrame[1]=32768+2220001;
+        adjFrame[2]=32768+2220002;
+        int wAStart=5, wCursor=wAStart;
+        adjFrame[wCursor++]=3u<<11;
+        adjFrame[wCursor]=(static_cast<unsigned>(msgA[0])<<7)|(static_cast<unsigned>(msgA[1])<<14);
+        ++wCursor;
+        size_t posA=2;
+        while (posA<msgA.size()) {
+            adjFrame[wCursor]=0;
+            for (int shift=0;shift<=14;shift+=7)
+                adjFrame[wCursor]|=static_cast<unsigned>(posA<msgA.size()?msgA[posA++]:3)<<shift;
+            ++wCursor;
+        }
+        // Ensure explicit ETX terminator word if msgA ended on an exact 3-char boundary
+        adjFrame[wCursor++]=0x03u|(0x03u<<7)|(0x03u<<14);
+        const int wBStart=wCursor;
+        adjFrame[wCursor++]=3u<<11;
+        adjFrame[wCursor]=(static_cast<unsigned>(msgB[0])<<7)|(static_cast<unsigned>(msgB[1])<<14);
+        ++wCursor;
+        size_t posB=2;
+        while (posB<msgB.size()) {
+            adjFrame[wCursor]=0;
+            for (int shift=0;shift<=14;shift+=7)
+                adjFrame[wCursor]|=static_cast<unsigned>(posB<msgB.size()?msgB[posB++]:3)<<shift;
+            ++wCursor;
+        }
+        // Intentionally overshoot Service-A's vector length right across Service-B!
+        adjFrame[3]=WithChecksum((MODE_ALPHA<<4)|(static_cast<unsigned>(wAStart)<<7)|
+            (static_cast<unsigned>(wCursor-wAStart)<<14));
+        adjFrame[4]=WithChecksum((MODE_ALPHA<<4)|(static_cast<unsigned>(wBStart)<<7)|
+            (static_cast<unsigned>(wCursor-wBStart)<<14));
+        for (int idx=0;idx<88;++idx) phase_A.frame[idx]=static_cast<long>(adjFrame[idx]);
+        phase_A.showframe(1,3);
+        expect(displayedMessages.size()==2 && displayedMessages[0]==msgA && displayedMessages[1]==msgB,
+            "Overshooting FLEX alpha vector must terminate cleanly at ETX without cross-service concatenation");
+
+        // Case 3: Frame 1 populates high words of phase_A.frame[], followed by Frame 2 block 0
+        // and an early idle block -> blknum==0 zeroing + vector bounds prevent stale word bleed.
+        ResetFixture(5); compareFixture=false; messageFixture=true;
+        for (int idx=0;idx<88;++idx) phase_A.frame[idx]=0x102030l;
+        std::array<unsigned,88> shortFrame2; shortFrame2.fill(0x1fffffu);
+        const auto cleanF2=MessageFrame(0);
+        for (int idx=0;idx<16;++idx) shortFrame2[idx]=cleanF2[idx];
+        for (int blk=0;blk<3;++blk) {
+            for (int wIdx=0;wIdx<8;++wIdx) {
+                const Word cw=Codeword(shortFrame2[blk*8+wIdx]^0x1fffffu);
+                for (int b=0;b<32;++b) phase_A.block[b*8+wIdx]=static_cast<char>(cw[b]);
+            }
+            flex_blk=11-blk;
+            phase_A.showblock(blk);
+            if (flex_blk==1) break;
+        }
+        expect(displayedMessages.size()==1 && displayedMessages[0]==FixtureText(0),
+            "Block-0 frame zeroing and bNoMoreData vector check prevent prior-frame word bleed");
+
+        // Uncorrectable short address word with low bits in long-address range
+        // must not swallow a valid neighbouring short address in the same frame.
+        ResetFixture(5); compareFixture=false; displayedMessages.clear();
+        std::memset(phase_A.frame,0,sizeof(phase_A.frame));
+        const auto validNeighbor=MessageFrame(1);
+        for (int idx=0;idx<88;++idx) phase_A.frame[idx]=static_cast<long>(validNeighbor[idx]);
+        // Two addresses at slots 1..2, vectors at slots 3..4, message words shifted by +2 (slots 5..)
+        phase_A.frame[0]=static_cast<long>(WithChecksum(3u<<10)); // vsa=3, asa=1 -> 2 addresses
+        phase_A.frame[1]=0x400000l | 0x000123l; // uncorrectable short address landing in < 0x008001!
+        phase_A.frame[2]=static_cast<long>(validNeighbor[1]); // valid short address
+        phase_A.frame[3]=0x400000l | 0x012345l; // uncorrectable vector for slot 1
+        const unsigned origLen=(validNeighbor[2]>>14)&0x7fu;
+        phase_A.frame[4]=static_cast<long>(WithChecksum((MODE_ALPHA<<4)|(5u<<7)|(origLen<<14)));
+        for (int idx=85;idx>=3;--idx) phase_A.frame[idx+2]=static_cast<long>(validNeighbor[idx]);
+        phase='A';
+        phase_A.showframe(1,3);
+        expect(displayedMessages.size()==1 && displayedMessages[0]==FixtureText(1),
+            "Uncorrectable short address must not masquerade as long address and swallow neighbour");
+        messageFixture=false;
+    }
     Require(failures==0,"Stream boundary regressions");
 }
 int main(int argc,char** argv) {
@@ -458,6 +583,38 @@ int main(int argc,char** argv) {
                     "Rate-adapted message must match the transmitted text");
             }
             Require(message==displayedMessages.size(),"Unexpected rate-adapted row");
+            ++messageCases;
+        }
+        for (int impairedScenario : {10, 11, 12})
+        for (bool fast:{false,true}) for (bool four:{false,true}) {
+            std::cout<<"Impaired RF fixture scenario "<<impairedScenario<<" "<<(fast?3200:1600)<<" sps "<<(four?4:2)
+                <<" levels"<<std::endl;
+            ResetFixture(5);
+            pdw::signal::RtlSignalConditioner conditioner(1024000,48000,12500);
+            pdw::signal::DecoderAudioAdapter adapter;
+            std::vector<float> audio,reference;
+            const auto iq=Iq(four,fast,impairedScenario);
+            size_t serviceSamples=0;
+            for (size_t start=0;start<iq.size();start+=32768) {
+                conditioner.ProcessUnsignedIq(iq.data()+start,(std::min)(size_t(32768),iq.size()-start),audio);
+                if (audio.empty()) continue;
+                bool reset=false; adapter.Process(audio.data(),audio.size(),48000,false,reference,reset);
+                if (reset) Reset_ATB();
+                Feed(reference);
+                serviceSamples+=audio.size();
+                while (serviceSamples>=4800) {
+                    serviceSamples-=4800;
+                    if (flex_timer && !--flex_timer && !pocbit) { BaudRate=1600; config_index=INDEX1600; }
+                }
+            }
+            CheckResult(impairedScenario == 10);
+            size_t message=0;
+            for (int phaseIndex=0;phaseIndex<4;++phaseIndex) {
+                if ((phaseIndex%2 && !four) || (phaseIndex>=2 && !fast)) continue;
+                Require(message<displayedMessages.size() && displayedMessages[message++]==FixtureText(phaseIndex),
+                    "Impaired RF fixture must recover the exact text");
+            }
+            Require(message==displayedMessages.size(),"Unexpected impaired-fixture row");
             ++messageCases;
         }
         std::cout<<"BCH exhaustive single/double-bit recovery and triple-bit rejection passed; "<<cases

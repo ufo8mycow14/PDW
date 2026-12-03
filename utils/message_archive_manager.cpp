@@ -7,6 +7,7 @@
 #include <deque>
 #include <map>
 #include <sstream>
+#include <utility>
 
 #include "headers\pdw.h"
 #include "headers/sound_in.h"
@@ -15,6 +16,11 @@
 
 extern PROFILE Profile;
 extern TCHAR szPath[MAX_PATH];
+
+static_assert(pdw::archive::CAPCODE_FILTER_TYPE_FLEX == FLEX_FILTER,
+	"Capcode CSV FLEX type must match the native runtime enum");
+static_assert(pdw::archive::CAPCODE_FILTER_TYPE_POCSAG == POCSAG_FILTER,
+	"Capcode CSV POCSAG type must match the native runtime enum");
 
 namespace
 {
@@ -39,6 +45,30 @@ namespace
 	{
 		InvokeTestHook(MESSAGE_ARCHIVE_TEST_BEFORE_FILTER_PUBLICATION, std::string());
 		PdwSignalDecoderStateGuard guard;
+		Profile.filters.swap(filters);
+	}
+
+	void PublishRuntimeFiltersPreservingHits(FILTERLIST& filters)
+	{
+		InvokeTestHook(MESSAGE_ARCHIVE_TEST_BEFORE_FILTER_PUBLICATION, std::string());
+		PdwSignalDecoderStateGuard guard;
+		std::map<std::pair<long long, int>, const FILTER*> existing;
+		for (FILTERLIST::const_iterator current = Profile.filters.begin();
+			current != Profile.filters.end(); ++current)
+			if (current->directory_id > 0)
+				existing[std::make_pair(current->directory_id, current->type)] = &*current;
+		for (FILTERLIST::iterator replacement = filters.begin();
+			replacement != filters.end(); ++replacement)
+		{
+			std::map<std::pair<long long, int>, const FILTER*>::const_iterator current =
+				existing.find(std::make_pair(replacement->directory_id, replacement->type));
+			if (current == existing.end()) continue;
+			replacement->hitcounter = current->second->hitcounter;
+			std::memcpy(replacement->lasthit_date, current->second->lasthit_date,
+				sizeof(replacement->lasthit_date));
+			std::memcpy(replacement->lasthit_time, current->second->lasthit_time,
+				sizeof(replacement->lasthit_time));
+		}
 		Profile.filters.swap(filters);
 	}
 
@@ -135,6 +165,19 @@ namespace
 	std::string g_lastPurgePath;
 	unsigned int g_lastPurgeRetentionDays = 0;
 	bool g_lastPurgeFailed = false;
+	std::string g_lastSyncedPath;
+	long long g_lastSyncedDataVersion = -1;
+
+	void RecordSyncedDataVersionLocked(const std::string& resolvedPath)
+	{
+		long long version = -1;
+		std::string ignoredError;
+		if (g_archive.ReadDataVersion(version, ignoredError))
+		{
+			g_lastSyncedPath = resolvedPath;
+			g_lastSyncedDataVersion = version;
+		}
+	}
 
 	std::string ResolvePath(const std::string& path)
 	{
@@ -260,6 +303,7 @@ namespace
 			if (!EnsureOpen(resolvedPath, error) ||
 				!g_archive.ListCapcodes(std::string(), entries, error)) return false;
 			ReplaceAliasCache(configuredPath, entries);
+		RecordSyncedDataVersionLocked(resolvedPath);
 		}
 		return true;
 	}
@@ -647,6 +691,8 @@ void MessageArchiveManagerShutdown(void)
 		const std::string noPath;
 		ArchiveOperationGuard operation(noPath);
 		g_archive.Close();
+		g_lastSyncedPath.clear();
+		g_lastSyncedDataVersion = -1;
 	}
 	EnterCriticalSection(&g_state.lock);
 	g_state.queue.clear();
@@ -762,11 +808,12 @@ bool MessageArchiveUpsertCapcode(const pdw::archive::CapcodeEntry& entry,
 	const std::string resolvedPath = ResolveArchivePath(config.path);
 	{
 		ArchiveOperationGuard operation(resolvedPath);
+		pdw::archive::CapcodeEntry committed(entry);
 		if (!EnsureOpen(resolvedPath, error) ||
-			!g_archive.UpsertCapcode(entry, error)) return false;
+			!g_archive.UpsertCapcode(entry, error, &committed.id)) return false;
 		// Keep cache mutation ordered with the database commit and every full
 		// snapshot replacement under the same operation lock.
-		UpsertAliasCache(config.path, entry);
+		UpsertAliasCache(config.path, committed);
 	}
 	// The committed mutation is authoritative. Update the in-memory decoder
 	// snapshot directly so a later full-list timeout cannot turn a successful
@@ -794,6 +841,31 @@ bool MessageArchiveImportCapcodes(
 	FILTERLIST filters;
 	BuildRuntimeFilters(merged, filters);
 	PublishRuntimeFilters(filters);
+	return true;
+}
+
+bool MessageArchiveAddMissingCapcodes(
+	const std::vector<pdw::archive::CapcodeEntry>& imported,
+	pdw::archive::CapcodeAddMissingStats& stats, std::string& error)
+{
+	std::vector<pdw::archive::CapcodeEntry> candidates;
+	pdw::archive::PrepareMissingCapcodeImport(imported, candidates, stats);
+	const ArchiveConfig config = CurrentConfig();
+	const std::string resolvedPath = ResolveArchivePath(config.path);
+	std::vector<pdw::archive::CapcodeEntry> entries;
+	int inserted = 0;
+	{
+		ArchiveOperationGuard operation(resolvedPath);
+		if (!EnsureOpen(resolvedPath, error) ||
+			!g_archive.InsertCapcodesIfMissing(candidates, inserted, error) ||
+			!g_archive.ListCapcodes(std::string(), entries, error)) return false;
+		ReplaceAliasCache(config.path, entries);
+	}
+	stats.added = inserted;
+	stats.skippedExisting += static_cast<int>(candidates.size()) - inserted;
+	FILTERLIST filters;
+	BuildRuntimeFilters(entries, filters);
+	PublishRuntimeFiltersPreservingHits(filters);
 	return true;
 }
 
@@ -843,10 +915,89 @@ bool MessageArchiveReloadRuntimeFilters(std::string& error)
 		if (!EnsureOpen(resolvedPath, error) ||
 			!g_archive.ListCapcodes(std::string(), entries, error)) return false;
 		ReplaceAliasCache(config.path, entries);
+		RecordSyncedDataVersionLocked(resolvedPath);
 	}
 	FILTERLIST filters;
 	BuildRuntimeFilters(entries, filters);
 	PublishRuntimeFilters(filters);
+	return true;
+}
+
+bool MessageArchiveSyncExternalDirectoryChanges(bool persistPendingHits,
+	bool* reloaded)
+{
+	if (reloaded) *reloaded = false;
+	const ArchiveConfig config = CurrentConfig();
+	const std::string nativePath = ResolvePath(config.path);
+	const std::string resolvedPath = ResolveArchivePath(config.path);
+	if (nativePath.empty() || resolvedPath.empty()) return true;
+	if (GetFileAttributesA(nativePath.c_str()) == INVALID_FILE_ATTRIBUTES)
+		return true;
+
+	struct PendingHitState
+	{
+		unsigned int hits;
+		std::string date;
+		std::string time;
+		PendingHitState() : hits(0) {}
+	};
+
+	std::vector<pdw::archive::CapcodeEntry> entries;
+	{
+		ArchiveOperationGuard operation(resolvedPath);
+		std::string error;
+		if (!EnsureOpen(resolvedPath, error)) return false;
+		long long currentVersion = -1;
+		if (!g_archive.ReadDataVersion(currentVersion, error)) return false;
+		if (resolvedPath == g_lastSyncedPath &&
+			currentVersion == g_lastSyncedDataVersion)
+		{
+			return true;
+		}
+		if (!g_archive.ListCapcodes(std::string(), entries, error)) return false;
+
+		if (persistPendingHits)
+		{
+			std::map<long long, PendingHitState> runtimeHits;
+			{
+				PdwSignalDecoderStateGuard guard;
+				for (FILTERLIST::const_iterator filter = Profile.filters.begin();
+					filter != Profile.filters.end(); ++filter)
+				{
+					if (filter->directory_id <= 0) continue;
+					PendingHitState& state = runtimeHits[filter->directory_id];
+					if (filter->hitcounter >= state.hits)
+					{
+						state.hits = filter->hitcounter;
+						state.date = filter->lasthit_date;
+						state.time = filter->lasthit_time;
+					}
+				}
+			}
+			for (std::size_t index = 0; index < entries.size(); ++index)
+			{
+				std::map<long long, PendingHitState>::const_iterator found =
+					runtimeHits.find(entries[index].id);
+				if (found == runtimeHits.end() ||
+					found->second.hits <= entries[index].hitCounter) continue;
+				if (g_archive.UpdateCapcodeRuntimeState(entries[index].id,
+					found->second.hits, found->second.date, found->second.time, error))
+				{
+					entries[index].hitCounter = found->second.hits;
+					entries[index].lastHitDate = found->second.date;
+					entries[index].lastHitTime = found->second.time;
+				}
+			}
+		}
+
+		ReplaceAliasCache(config.path, entries);
+		RecordSyncedDataVersionLocked(resolvedPath);
+	}
+
+	FILTERLIST filters;
+	BuildRuntimeFilters(entries, filters);
+	PublishRuntimeFilters(filters);
+	if (reloaded) *reloaded = true;
 	return true;
 }
 

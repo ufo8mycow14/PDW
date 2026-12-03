@@ -1,5 +1,6 @@
 #ifndef PDW_DECODER_AUDIO_ADAPTER_H
 #define PDW_DECODER_AUDIO_ADAPTER_H
+#include "audio_signal_core.h"
 #include "rtl_signal_conditioner.h"
 #include <algorithm>
 
@@ -25,13 +26,19 @@ public:
 				static_cast<float>((std::min)(rate, ReferenceRate)) * 0.40f);
 		}
 		totalInput_ += count;
-		if (rate == ReferenceRate) { output.assign(samples, samples + count); totalOutput_ += count; return true; }
+		if (rate == ReferenceRate)
+		{
+			output.resize(count);
+			for (std::size_t i = 0; i < count; ++i) output[i] = ClampNormalized(samples[i]);
+			totalOutput_ += count;
+			return true;
+		}
 		input_.resize(count);
-		for (std::size_t i = 0; i < count; ++i) input_[i] = {samples[i], 0.0f};
+		for (std::size_t i = 0; i < count; ++i) input_[i] = {ClampNormalized(samples[i]), 0.0f};
 		resampled_.clear();
 		resampler_.Process(input_.data(), input_.size(), resampled_);
 		output.reserve(resampled_.size());
-		for (const ComplexSample& sample : resampled_) output.push_back(sample.i);
+		for (const ComplexSample& sample : resampled_) output.push_back(ClampNormalized(sample.i));
 		totalOutput_ += output.size();
 		return true;
 	}

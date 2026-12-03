@@ -27,10 +27,10 @@ public:
 
 	void Configure(std::uint32_t inputSampleRate, std::uint32_t outputSampleRate,
 		float cutoffHz, float stopBandAttenuationDb = 60.0f,
-		unsigned int phaseCount = 64);
+		unsigned int phaseCount = 64, float transitionBandwidthHz = 0.0f);
 	void Reset();
 	void Process(const ComplexSample* samples, std::size_t sampleCount,
-		std::vector<ComplexSample>& output);
+		std::vector<ComplexSample>& output, bool realOnly = false);
 
 	std::uint32_t inputSampleRate() const;
 	std::uint32_t outputSampleRate() const;
@@ -47,6 +47,7 @@ private:
 	unsigned int phaseCount_;
 	double inputSamplesPerOutput_;
 	double nextOutputTime_;
+	std::size_t readOffset_;
 	std::uint64_t bufferStartIndex_;
 	std::uint64_t totalInputSamples_;
 	std::vector<float> coefficients_;
@@ -79,13 +80,16 @@ private:
 	std::uint32_t audioSampleRate_;
 	std::uint32_t nfmCutoffHz_;
 	std::uint32_t demodulatorSampleRate_;
+	bool channelFilterEnabled_;
 	PolyphaseFirResampler iqResampler_;
+	PolyphaseFirResampler channelFilter_;
 	PolyphaseFirResampler audioResampler_;
 	ComplexSample previousIq_;
 	bool havePreviousIq_;
 	bool havePendingI_;
 	unsigned char pendingI_;
 	std::vector<ComplexSample> inputScratch_;
+	std::vector<ComplexSample> decimatedIqScratch_;
 	std::vector<ComplexSample> filteredIqScratch_;
 	std::vector<ComplexSample> discriminatorScratch_;
 	std::vector<ComplexSample> resampledAudioScratch_;

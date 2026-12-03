@@ -116,6 +116,11 @@ the user changes configuration.
 - Text and colours…
 - System tray…
 
+Resizing the main window rewraps messages already in the Monitor and Filtered
+panes, as well as new arrivals. Widening it rejoins soft-wrapped lines; explicit
+line breaks and highlights stay intact. A pane at the bottom follows the latest
+message. If you have scrolled up, PDW keeps your place in the retained text.
+
 #### Help
 
 - User guide

@@ -339,6 +339,7 @@
 #include "utils\ini_preservation_core.h"
 #include "utils\local_audio_profile.h"
 #include "utils\audio_capture_core.h"
+#include "utils\usb_sdr_dialog.h"
 
 #include "headers\helper_funcs.h"	// Extra functies van Andreas
 
@@ -476,6 +477,8 @@ COLORREF tmp_misc;
 COLORREF tmp_filterlabel;
 COLORREF tmp_filtermatch;
 COLORREF tmp_biterrors;
+COLORREF tmp_ac_dbi;
+COLORREF tmp_mb_sender;
 
 // Tempory fonts-see gfx.c for other fonts
 HFONT   tmp_hfont=NULL;
@@ -590,6 +593,7 @@ bool WorkerCommandRestricted(UINT command)
 		case IDM_MESSAGE_HISTORY:
 		case IDM_LIVE_DASHBOARD:
 		case IDM_MULTI_CHANNEL:
+		case IDM_USB_SDR_CATALOG:
 			return true;
 		default:
 			return false;
@@ -623,10 +627,12 @@ bool MigrateLegacyFiltersToDirectory()
 	}
 	if (!MessageArchiveMergeLegacyFilters(legacy.filters, error))
 	{
+		if (migrationCopy[0]) DeleteFileA(migrationCopy);
 		const std::string message = "PDW could not migrate the legacy filters into the Capcode Directory. filters.ini was left unchanged.\r\n\r\n" + error;
 		MessageBoxA(ghWnd, message.c_str(), "Legacy Filter Migration", MB_OK | MB_ICONERROR);
 		return false;
 	}
+	if (migrationCopy[0]) DeleteFileA(migrationCopy);
 
 	char archivedPath[MAX_PATH] = {};
 	_snprintf_s(archivedPath, sizeof(archivedPath), _TRUNCATE, "%s.migrated", szFilterPathName);
@@ -974,7 +980,7 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLi
 	SetNewWindowText("");
 
 	Get_Date_Time();
-	sprintf(szDebugStarted, "%s %s", szCurrentDate, szCurrentTime);
+	_snprintf_s(szDebugStarted, sizeof(szDebugStarted), _TRUNCATE, "%s %s", szCurrentDate, szCurrentTime);
 
 	pComPorts = FindComPorts();	// Put all available comports in array pComports
 
@@ -990,12 +996,13 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLi
 	}
 	else if (Profile.audioEnabled && !bCapturing)
 	{
+		const bool unattendedStartup = lpszCmdLine != NULL && strstr(lpszCmdLine, "/startup") != NULL;
 		if (Profile.audioSource != AUDIO_SOURCE_LOCAL)
 		{
 			SignalSourceService();
 			SetTimer(ghWnd, PDW_TIMER, 100, (TIMERPROC) NULL);
 		}
-		else if (Start_Capturing())
+		else if (Start_Capturing_Initial(unattendedStartup))
 		{
 			SetTimer(ghWnd, PDW_TIMER, 100, (TIMERPROC) NULL); // start timer.
 		}
@@ -1087,6 +1094,10 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 			ApplyDeferredWindowTitle();
 			return 0;
 
+		case PDW_DEFERRED_TRAY_RESTORE_MESSAGE:
+			if (bTrayed) SystemTrayWindow(false);
+			return 0;
+
 		case WM_TIMER: // Decode POCSAG/FLEX with comport or sound card.
 		if (wParam == SECOND_TIMER)
 		{
@@ -1108,14 +1119,40 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 				DrawPaneLabels(ghWnd, PANERXQUAL);
 
 				lTime = time(NULL);		// Get current systemtime
-				iSecondsElapsed = difftime(lTime, tStarted);
-
-				if (BlockTimer)
 				{
-                    duplicateCache.Expire(iSecondsElapsed, BlockTimer);
-                    nCount_BlockBuffer[0] = static_cast<int>(duplicateCache.Count());
+					PdwSignalDecoderStateGuard decoderGuard;
+					iSecondsElapsed = difftime(lTime, tStarted);
+					BlockTimer = (Profile.BlockDuplicate >> 4) * 60;
+					if (BlockTimer)
+					{
+						duplicateCache.Expire(iSecondsElapsed, BlockTimer);
+						nCount_BlockBuffer[0] = static_cast<int>(duplicateCache.Count());
+					}
 				}
 				if (hDebugDlg) SendMessage(hDebugDlg, WM_WININICHANGE, 0, 0L);
+				{
+					static unsigned int externalDirectorySyncTicks = 0;
+					if (!bEditFilter && ++externalDirectorySyncTicks >= 5)
+					{
+						externalDirectorySyncTicks = 0;
+						bool pendingHits = false;
+						{
+							PdwSignalDecoderStateGuard decoderGuard;
+							pendingHits = bUpdateFilters;
+						}
+						bool reloadedExternal = false;
+						if (MessageArchiveSyncExternalDirectoryChanges(pendingHits, &reloadedExternal) &&
+							reloadedExternal)
+						{
+							{
+								PdwSignalDecoderStateGuard decoderGuard;
+								bUpdateFilters = false;
+							}
+							if (Pane1.hWnd) InvalidateRect(Pane1.hWnd, NULL, FALSE);
+							if (Pane2.hWnd) InvalidateRect(Pane2.hWnd, NULL, FALSE);
+						}
+					}
+				}
 
 				break;
 
@@ -1123,19 +1160,35 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 
 				if (bMode_IDLE || bEmpty_Frame || Profile.monitor_acars || Profile.monitor_mobitex)
 				{
-					if (bUpdateFilters)
+					bool shouldPersistFilters = false;
+					{
+						PdwSignalDecoderStateGuard decoderGuard;
+						if (bUpdateFilters)
+						{
+							shouldPersistFilters = true;
+							bUpdateFilters = false;
+						}
+					}
+					if (shouldPersistFilters)
 					{
 						std::string filterError;
-						if (MessageArchivePersistRuntimeFilterState(filterError)) bUpdateFilters = false;
+						if (!MessageArchivePersistRuntimeFilterState(filterError))
+						{
+							PdwSignalDecoderStateGuard decoderGuard;
+							bUpdateFilters = true;
+						}
 					}
 				}
 				lTime = time(NULL);
 				recTm = localtime(&lTime);
 
-				if ((recTm->tm_mon == 4) && (recTm->tm_mday == 4)) strcpy(szWindowText[1], "Today is Peter Hunt's birthday :-)");
-				else if ((recTm->tm_mon == 11) && ((recTm->tm_mday == 25) || (recTm->tm_mday == 26))) strcpy(szWindowText[1], "Merry Christmas!");
-				else if ((recTm->tm_mon == 0) && (recTm->tm_mday == 1)) strcpy(szWindowText[1], "Happy New Year!");
+				EnsureWindowTitleLock();
+				EnterCriticalSection(&g_windowTitleLock);
+				if (recTm && (recTm->tm_mon == 4) && (recTm->tm_mday == 4)) strcpy(szWindowText[1], "Today is Peter Hunt's birthday :-)");
+				else if (recTm && (recTm->tm_mon == 11) && ((recTm->tm_mday == 25) || (recTm->tm_mday == 26))) strcpy(szWindowText[1], "Merry Christmas!");
+				else if (recTm && (recTm->tm_mon == 0) && (recTm->tm_mday == 1)) strcpy(szWindowText[1], "Happy New Year!");
 				else strcpy(szWindowText[1], "");
+				LeaveCriticalSection(&g_windowTitleLock);
 
 				if (FindWindow(NULL, "PDW Resolution"))	// Check if there is a "PDW Resolution" dialog
 				{
@@ -1605,7 +1658,9 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 
 				case IDT_TOOLBAR_BTN2:
 				case IDM_COPY_UPPER:
+				PdwPaneDataEnter();
 				g_max_row = min(Pane1.Bottom, Pane1.cyLines);
+				PdwPaneDataLeave();
 
 				if (g_max_row > 0)
 				{
@@ -1618,7 +1673,9 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 
 				case IDT_TOOLBAR_BTN3:
 				case IDM_COPY_LOWER:
+				PdwPaneDataEnter();
 				g_max_row = min(Pane2.Bottom, Pane2.cyLines);
+				PdwPaneDataLeave();
 
 				if (g_max_row > 0)
 				{
@@ -1712,6 +1769,14 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 					const bool settingsSaved = desiredInputStarted && TryWriteSettings();
 					if (desiredInputStarted && settingsSaved)
 					{
+						if (!pdw::multichannel::WorkerActive())
+						{
+							if (Profile.audioEnabled && !Profile.comPortEnabled &&
+								(Profile.audioSource == AUDIO_SOURCE_RTL_TCP || Profile.audioSource == AUDIO_SOURCE_RTL_SDR))
+								ArmReceiverRecovery(0);
+							else
+								DisarmReceiverRecovery();
+						}
 						if (Profile.comPortEnabled || Profile.audioEnabled)
 							SetTimer(ghWnd, PDW_TIMER, 100, (TIMERPROC) NULL);
 						if (Profile.comPortEnabled && Profile.comPortRS232 &&
@@ -1885,6 +1950,10 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 									 hWnd, (DLGPROC) SignalSourceDlgProc, 0L);
 				break;
 
+				case IDM_USB_SDR_CATALOG:
+					ShowUsbSdrCatalogDialog(hWnd, Profile.rtlReceiverId, NULL);
+				break;
+
 				case IDM_PUBLISHING:
 					GoModalDialogBoxParam(ghInstance, MAKEINTRESOURCE(PUBLISHING_DLGBOX),
 									 hWnd, (DLGPROC) PublishingDlgProc, 0L);
@@ -1966,15 +2035,25 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 
 				case IDM_KEYBOARD_SHORTCUTS:
 					MessageBoxA(hWnd,
-						"Ctrl+,    Open or focus Settings\n"
-						"Ctrl+F    Open Capcode Directory and filters\n"
-						"Ctrl+C    Copy selected decoded text\n"
-						"Ctrl+D    Clear monitor\n"
-						"Alt+Shift+R    Record signal\n"
-						"Alt+Shift+P    Play recording\n"
-						"F11       Switch focused pane\n"
-						"F12       Diagnostics\n"
-						"F1        User guide",
+						"Ctrl+,          Open or focus Settings (Ctrl+F inside Settings searches)\n"
+						"Ctrl+F          Open Capcode Directory and filters\n"
+						"Ctrl+R          Reload Capcode Directory runtime rules\n"
+						"Ctrl+G          General behaviour options\n"
+						"Ctrl+O          Decoder options\n"
+						"Ctrl+S          Legacy audio / serial interface setup\n"
+						"Ctrl+M          Email delivery settings\n"
+						"Ctrl+T          System tray options\n"
+						"Ctrl+C / Ctrl+U Copy selected text / copy upper monitor pane\n"
+						"Ctrl+P          Print copied text\n"
+						"Ctrl+D          Clear monitor or filter pane\n"
+						"Alt+L           Monitor logfile settings\n"
+						"Alt+S           Decoder statistics\n"
+						"Alt+F           Monitor font\n"
+						"Alt+Shift+R     Start or stop signal recording\n"
+						"Alt+Shift+P     Play signal recording\n"
+						"F11             Switch focused monitor pane\n"
+						"F12             Diagnostics\n"
+						"F1              User guide",
 						"PDW Keyboard Shortcuts", MB_OK | MB_ICONINFORMATION);
 				break;
 
@@ -2047,7 +2126,10 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 
 		if (hCurrentHWND != ghWnd) // Don't scroll if not inside Pane1/Pane2
 		{
-			OnMouseWheel(wParam, LOWORD(lParam), HIWORD(lParam), g_rect);
+			RECT winRect = {};
+			GetWindowRect(ghWnd, &winRect);
+			OnMouseWheel(wParam, static_cast<int>(static_cast<short>(LOWORD(lParam))),
+				static_cast<int>(static_cast<short>(HIWORD(lParam))), winRect);
 		}
 		break;
 
@@ -2260,19 +2342,22 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 			// height and therefore cannot overlap icon labels during a relayout.
 			TB_AutoSize(hToolbar);
 			statusHeight = PdwStatusBarHeight(hWnd);
-			g_yNew -= TOOLBAR_SIZE+WIN_DIVIDER_SIZE+statusHeight; // Allow space for command and status bars
+			g_yNew -= TOOLBAR_SIZE + TITLE_BAR_SIZE + 2 + WIN_DIVIDER_SIZE + statusHeight; // Allow space for command bar, pane1 title bar, divider and status bar
+			if (g_yNew < 2 * static_cast<int>(cyChar)) g_yNew = 2 * static_cast<int>(cyChar);
 
 			// The following code sets pane1 to n% percent of main win client area.
-			pane1Pos    = TOOLBAR_SIZE+1;
+			pane1Pos    = TOOLBAR_SIZE + TITLE_BAR_SIZE + 2;
 			pane1Height = (g_yNew * Profile.percent) / 100;
 			pane1Height /= cyChar;	// Divide by character height to get number of lines (without 'rest')
 			pane1Height *= cyChar;	// Multiply by character height again
+			if (pane1Height < static_cast<int>(cyChar)) pane1Height = static_cast<int>(cyChar);
 			MoveWindow(Pane1.hWnd, 0, pane1Pos, g_xNew, pane1Height, TRUE);
 
 			// The following code sets pane2 to n% percent of main win client area,
 			// it also allows for toolbar space and dividing space between both panes.
-			pane2Pos = TOOLBAR_SIZE+pane1Height+WIN_DIVIDER_SIZE+1;
-			pane2Height = (g_yNew - pane1Height)-2;
+			pane2Pos = pane1Pos + pane1Height + WIN_DIVIDER_SIZE;
+			pane2Height = (g_yNew - pane1Height) - 2;
+			if (pane2Height < static_cast<int>(cyChar)) pane2Height = static_cast<int>(cyChar);
 			MoveWindow(Pane2.hWnd, 0, pane2Pos, g_xNew, pane2Height, TRUE);
 
 			GetWindowRect(Pane1.hWnd, &g_rect);
@@ -2283,9 +2368,6 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 			Profile.ySize = g_rect.bottom - g_rect.top;
 
 			SetWindowPaneSize(WINDOW_SIZE);	// PH: Set Max_X_Client / iMaxWidth / NewLinePoint
-
-			SendMessage(Pane1.hWnd, WM_VSCROLL, SB_BOTTOM, 0L);
-			SendMessage(Pane2.hWnd, WM_VSCROLL, SB_BOTTOM, 0L);
 
 			GetClientRect(hWnd, &g_rect);
 			PdwStatusBarResize(hStatusBar, g_rect.right - g_rect.left,
@@ -2395,6 +2477,11 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 
 		case WM_CLOSE:
 
+		if (!ConfigurationRestoreCompleted() && !ConfigurationRestoreNeedsRecovery() && SettingsCenterWindow())
+		{
+			SettingsCenterClose();
+			if (SettingsCenterWindow()) break;
+		}
 		if (Profile.confirmExit && !ConfigurationRestoreCompleted() && !ConfigurationRestoreNeedsRecovery())
 		{
 			if (MessageBox(ghWnd, "Exit PDW - Sure?", "PDW Exit",
@@ -2418,6 +2505,8 @@ void ChangeDataMode(HWND hWnd, int mode)
 	Profile.monitor_mobitex = false;
 	Profile.monitor_ermes   = false;
 
+	EnsureWindowTitleLock();
+	EnterCriticalSection(&g_windowTitleLock);
 	switch (mode)
 	{
 		default:
@@ -2441,6 +2530,7 @@ void ChangeDataMode(HWND hWnd, int mode)
 			strcpy(szWindowText[2], "ERMES...");
 		break;
 	}
+	LeaveCriticalSection(&g_windowTitleLock);
 	set_menu_items();
 	Reset_ATB();            // Reset audio input variables.
 	pd_reset_all();         // Reset serial port variables.
@@ -2523,8 +2613,7 @@ LRESULT FAR PASCAL Pane1WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 	RECT  rect;
 	RECT  parent_rect;
 	RECT  client_rect;
-	int   scrollSize, scroll_amt, scroll_chars;
-	int   iVscrollInc, iPosition;
+	int   iPosition;
 	static int iLastPosition=0;
 
 	switch (uMsg)
@@ -2537,138 +2626,57 @@ LRESULT FAR PASCAL Pane1WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 		break;
 
 		case WM_SIZE:
-
-		if (wParam != SIZE_MINIMIZED)
+		if (wParam != SIZE_MINIMIZED && cyChar && LOWORD(lParam))
 		{
-			Pane1.cxClient = LOWORD(lParam);
-			Pane1.cyClient = HIWORD(lParam);
-
-			GetClientRect(GetParent(hWnd), &parent_rect);
-			GetWindowRect(hWnd, &rect);
-
-			// Keep client area at a minimum of one line!.
-			if (Pane1.iHscrollMax) scrollSize = GetSystemMetrics(SM_CYHSCROLL);
-			else                   scrollSize = 0;
-
-			if (Pane1.cyClient < (cyChar + scrollSize))
+			if (HIWORD(lParam) < cyChar)
 			{
-				pane1Height = 2 * GetSystemMetrics(SM_CYFRAME) + cyChar + scrollSize + 1;
-				pane1Pos = TOOLBAR_SIZE;
-
+				GetClientRect(GetParent(hWnd), &parent_rect);
+				pane1Height = 2 * GetSystemMetrics(SM_CYFRAME) + cyChar + 1;
+				pane1Pos = TOOLBAR_SIZE + TITLE_BAR_SIZE + 2;
 				MoveWindow(hWnd, 0, pane1Pos, parent_rect.right, pane1Height, TRUE);
-
 				GetWindowRect(hWnd, &rect);
 				pane1Top = rect.top;
-
-				GetClientRect(hWnd, &client_rect);
-				Pane1.cxClient = client_rect.right;
-				Pane1.cyClient = client_rect.bottom;
 			}
-
-			iVscrollInc = Pane2.iVscrollMax - Pane2.iVscrollPos;
-			iVscrollInc = max (-(Pane2.iVscrollPos),
-			min(iVscrollInc, Pane2.iVscrollMax - Pane2.iVscrollPos));
-
-			if (iVscrollInc)
-			{
-				Pane2.iVscrollPos += iVscrollInc;
-				scroll_amt = cyChar * iVscrollInc;
-			
-				// Scroll pane 2.
-				ScrollWindow  (Pane2.hWnd, 0, -scroll_amt, NULL, NULL);
-				SetScrollRange(Pane2.hWnd, SB_VERT, 0, Pane2.iVscrollMax, FALSE);
-				SetScrollPos  (Pane2.hWnd, SB_VERT, Pane2.iVscrollPos, TRUE);
-				UpdateWindow  (Pane2.hWnd);
-			}
-
-			Pane1.cyLines = Pane1.cyClient / cyChar;
-			Pane1.iVscrollMax = max(0, Pane1.Bottom - Pane1.cyLines);
-
-			if (select_on && selected && (&Pane1 == select_pane))
-			{
-				iSelectionStartRow -= (Pane1.iVscrollMax-Pane1.iVscrollPos);	// also scroll selection
-				iSelectionEndRow   -= (Pane1.iVscrollMax-Pane1.iVscrollPos);
-
-				InvertSelection();
-			}
-			Pane1.iVscrollPos = min(Pane1.iVscrollPos, Pane1.iVscrollMax);
-
-			iVscrollInc = Pane1.iVscrollMax - Pane1.iVscrollPos;
-			iVscrollInc = max (-(Pane1.iVscrollPos),
-			min(iVscrollInc, Pane1.iVscrollMax - Pane1.iVscrollPos));
-
-			if (iVscrollInc)
-			{
-				Pane1.iVscrollPos += iVscrollInc;
-				scroll_amt = cyChar * iVscrollInc;
-
-				// Scroll pane1
-				ScrollWindow  (Pane1.hWnd, 0, -scroll_amt, NULL, NULL);
-				SetScrollRange(Pane1.hWnd, SB_VERT, 0, Pane1.iVscrollMax, FALSE);
-				SetScrollPos  (Pane1.hWnd, SB_VERT, Pane1.iVscrollPos, TRUE);
-				UpdateWindow  (Pane1.hWnd);
-			}
-
-			scroll_chars = (iMaxWidth - Pane1.cxClient);
-			scroll_chars = scroll_chars / (signed int)(cxChar);
-			Pane1.iHscrollMax = max(0, scroll_chars + 2);
-			Pane1.iHscrollPos = min(Pane1.iHscrollPos, Pane1.iHscrollMax);
-
-			// is User adjusting win x size beyond endof max text line and scroll
-			// position not 0, then adjust pane1 label fields to new text position.
-			if (PL1_SCount)
-			{
-				PL1_SCount=0;
-				PL1_SCount =- (Pane1.iHscrollPos * cxChar);
-				DrawPaneLabels(ghWnd, PANE1);
-			}
-
-			if (Pane1.Bottom)
-			{
-				SetScrollRange(hWnd, SB_HORZ, 0, Pane1.iHscrollMax, FALSE);
-				SetScrollPos  (hWnd, SB_HORZ, Pane1.iHscrollPos, TRUE);
-			}
-
-			rect.top    = 0;
-			rect.bottom = Pane1.cyClient;
-			rect.left   = 0;
-			rect.right  = Pane1.cxClient;
-
-			InvalidateRect(hWnd, &rect, TRUE);
-
-			UpdateWindow(hWnd);
+			GetClientRect(hWnd, &client_rect);
+			PdwResizeMessagePane(&Pane1, client_rect.right, client_rect.bottom);
 		}
 		break;
 
 		case WM_LBUTTONDOWN:
+		{
+			if (select_on && selected) InvertSelection();
 
-		if (select_on && selected) InvertSelection();
+			const int mouseX = max(0, static_cast<int>(static_cast<short>(LOWORD(lParam))));
+			const int mouseY = max(0, static_cast<int>(static_cast<short>(HIWORD(lParam))));
+			const unsigned int maxRow = Pane1.cyLines > 0 ? Pane1.cyLines - 1 : 0;
+			iSelectionStartCol = cxChar > 0 ? min(static_cast<unsigned int>(LINE_SIZE - 1), static_cast<unsigned int>(mouseX) / cxChar) : 0;
+			iSelectionEndCol   = iSelectionStartCol;
+			iSelectionStartRow = cyChar > 0 ? min(maxRow, static_cast<unsigned int>(mouseY) / cyChar) : 0;
+			iSelectionEndRow   = iSelectionStartRow;
 
-		// get the new start position
-		iSelectionStartCol = LOWORD(lParam) / cxChar;
-		iSelectionEndCol   = iSelectionStartCol;
-		iSelectionStartRow = HIWORD(lParam) / cyChar;
-		iSelectionEndRow   = iSelectionStartRow;
-
-		SetCapture(hWnd);
-		select_on   = 1;
-		selecting   = 1;
-		selected    = 0;
-		select_pane = &Pane1;
-
+			SetCapture(hWnd);
+			select_on   = 1;
+			selecting   = 1;
+			selected    = 0;
+			select_pane = &Pane1;
+		}
 		break;
 
 		case WM_MOUSEMOVE:
 
 		if (select_on && selecting)
 		{
-			if ((iSelectionEndCol != (LOWORD(lParam) / cxChar)) ||
-				(iSelectionEndRow != (HIWORD(lParam) / cyChar)))
+			const int mouseX = max(0, static_cast<int>(static_cast<short>(LOWORD(lParam))));
+			const int mouseY = max(0, static_cast<int>(static_cast<short>(HIWORD(lParam))));
+			const unsigned int maxRow = Pane1.cyLines > 0 ? Pane1.cyLines - 1 : 0;
+			const unsigned int nextCol = cxChar > 0 ? min(static_cast<unsigned int>(LINE_SIZE - 1), static_cast<unsigned int>(mouseX) / cxChar) : 0;
+			const unsigned int nextRow = cyChar > 0 ? min(maxRow, static_cast<unsigned int>(mouseY) / cyChar) : 0;
+			if ((iSelectionEndCol != nextCol) || (iSelectionEndRow != nextRow))
 			{
 				if (selected) InvertSelection();
 
-				iSelectionEndCol = LOWORD(lParam) / cxChar;
-				iSelectionEndRow = HIWORD(lParam) / cyChar;
+				iSelectionEndCol = nextCol;
+				iSelectionEndRow = nextRow;
 
 				InvertSelection();
 				selected = 1;
@@ -2684,30 +2692,41 @@ LRESULT FAR PASCAL Pane1WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 		break;
 
 		case WM_LBUTTONUP:
-
-		if (iMouseClick && (iLastPosition == (LOWORD(lParam)*HIWORD(lParam))))
 		{
-			bLBUTTONDBLCLK=true;
+			static POINT lastClickPt = { -1000, -1000 };
+			const int mouseX = max(0, static_cast<int>(static_cast<short>(LOWORD(lParam))));
+			const int mouseY = max(0, static_cast<int>(static_cast<short>(HIWORD(lParam))));
+			const int dx = abs(mouseX - lastClickPt.x);
+			const int dy = abs(mouseY - lastClickPt.y);
+
+			if (iMouseClick && dx <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 &&
+				dy <= GetSystemMetrics(SM_CYDOUBLECLK) / 2)
+			{
+				bLBUTTONDBLCLK=true;
+			}
+			else
+			{
+				iMouseClick=SetTimer(ghWnd, CLICK_TIMER, GetDoubleClickTime(), (TIMERPROC) NULL); // start click timer
+				lastClickPt.x = mouseX;
+				lastClickPt.y = mouseY;
+			}
+
+			if (bLBUTTONDBLCLK)
+			{
+				const unsigned int maxRow = Pane1.cyLines > 0 ? Pane1.cyLines - 1 : 0;
+				iPosition = cxChar > 0 ? static_cast<int>(min(static_cast<unsigned int>(LINE_SIZE - 1), static_cast<unsigned int>(mouseX) / cxChar)) : 0;
+				const int clickRow = cyChar > 0 ? static_cast<int>(min(maxRow, static_cast<unsigned int>(mouseY) / cyChar)) : 0;
+				lastClickPt.x = -1000;
+				lastClickPt.y = -1000;
+
+				SelectByDoubleClick(hWnd, &Pane1, iPosition, clickRow);
+				GoogleMaps(iPosition);
+
+				bLBUTTONDBLCLK=false;
+			}
+			ReleaseCapture();
+			selecting = 0;
 		}
-		else
-		{
-			iMouseClick=SetTimer(ghWnd, CLICK_TIMER, GetDoubleClickTime(), (TIMERPROC) NULL); // start click timer
-			iLastPosition=LOWORD(lParam)*HIWORD(lParam);
-		}
-
-		if (bLBUTTONDBLCLK)
-		{
-			iPosition = LOWORD(lParam) / cxChar;
-			iLastPosition=0;
-
-			SelectByDoubleClick(hWnd, &Pane1, iPosition, HIWORD(lParam) / cyChar);
-			GoogleMaps(iPosition);
-
-			bLBUTTONDBLCLK=false;
-		}
-		ReleaseCapture();
-		selecting = 0;
-
 		break;
 
 		case WM_PAINT:
@@ -2734,8 +2753,7 @@ LRESULT FAR PASCAL Pane1WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 
 LRESULT FAR PASCAL Pane2WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
-	RECT rect;
-	int  scroll_chars, iPosition;
+	int iPosition;
 	static int iLastPosition=0;
 
 	switch (uMsg)
@@ -2748,88 +2766,45 @@ LRESULT FAR PASCAL Pane2WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 		break;
 
 		case WM_SIZE:
-
 		if (wParam != SIZE_MINIMIZED)
-		{
-			Pane2.cxClient = LOWORD(lParam);
-			Pane2.cyClient = HIWORD(lParam);
-
-			Pane2.cyLines = Pane2.cyClient / cyChar;
-
-				Pane2.iVscrollMax = max(0, Pane2.Bottom  - Pane2.cyLines);
-				if (select_on && selected && (&Pane2 == select_pane))
-				{
-					iSelectionStartRow -= (Pane2.iVscrollMax-Pane2.iVscrollPos);	// also scroll selection
-					iSelectionEndRow   -= (Pane2.iVscrollMax-Pane2.iVscrollPos);
-
-					InvertSelection();
-				}
-				Pane2.iVscrollPos = min(Pane2.iVscrollPos, Pane2.iVscrollMax);
-
-			SetScrollRange(hWnd, SB_VERT, 0, Pane2.iVscrollMax, FALSE);
-			SetScrollPos  (hWnd, SB_VERT, Pane2.iVscrollPos, TRUE);
-
-			scroll_chars = (iMaxWidth - Pane2.cxClient);
-			scroll_chars = scroll_chars / (signed int)(cxChar);
-			Pane2.iHscrollMax = max (0, scroll_chars + 2);
-			Pane2.iHscrollPos = min (Pane2.iHscrollPos, Pane2.iHscrollMax);
-
-			// is User adjusting win x size beyond endof max text line and scroll position not 0,
-			// then adjust pane2 label fields to new text position.
-
-			if (PL2_SCount)
-			{
-				PL2_SCount=0;
-				PL2_SCount = -(Pane2.iHscrollPos * cxChar);
-				DrawPaneLabels(ghWnd, PANE2);
-			}
-
-			if (Pane2.Bottom)
-			{
-				SetScrollRange(hWnd, SB_HORZ, 0, Pane2.iHscrollMax, FALSE);
-				SetScrollPos  (hWnd, SB_HORZ, Pane2.iHscrollPos, TRUE);
-			}
-
-			rect.top    = 0;
-			rect.bottom = Pane2.cyClient;
-			rect.left   = 0;
-			rect.right  = Pane2.cxClient;
-
-			InvalidateRect(hWnd, &rect, TRUE);
-
-			UpdateWindow(hWnd);
-		}
+			PdwResizeMessagePane(&Pane2, LOWORD(lParam), HIWORD(lParam));
 		break;
 
 		case WM_LBUTTONDOWN:
+		{
+			if (select_on && selected) InvertSelection();
 
-		if (select_on && selected) InvertSelection();
+			const int mouseX = max(0, static_cast<int>(static_cast<short>(LOWORD(lParam))));
+			const int mouseY = max(0, static_cast<int>(static_cast<short>(HIWORD(lParam))));
+			const unsigned int maxRow = Pane2.cyLines > 0 ? Pane2.cyLines - 1 : 0;
+			iSelectionStartCol = cxChar > 0 ? min(static_cast<unsigned int>(LINE_SIZE - 1), static_cast<unsigned int>(mouseX) / cxChar) : 0;
+			iSelectionEndCol   = iSelectionStartCol;
+			iSelectionStartRow = cyChar > 0 ? min(maxRow, static_cast<unsigned int>(mouseY) / cyChar) : 0;
+			iSelectionEndRow   = iSelectionStartRow;
 
-		// get the new start position
-		iSelectionStartCol = LOWORD(lParam) / cxChar;
-		iSelectionEndCol   = iSelectionStartCol;
-		iSelectionStartRow = HIWORD(lParam) / cyChar;
-		iSelectionEndRow   = iSelectionStartRow;
-
-		SetCapture(hWnd);
-		select_on = 1;
-		selecting = 1;
-		selected  = 0;
-		select_pane = &Pane2;
-
+			SetCapture(hWnd);
+			select_on = 1;
+			selecting = 1;
+			selected  = 0;
+			select_pane = &Pane2;
+		}
 		break;
 
 		case WM_MOUSEMOVE:
 
 		if (select_on && selecting)
 		{
-			if ((iSelectionEndCol != (LOWORD(lParam) / cxChar)) ||
-				(iSelectionEndRow != (HIWORD(lParam) / cyChar)))
+			const int mouseX = max(0, static_cast<int>(static_cast<short>(LOWORD(lParam))));
+			const int mouseY = max(0, static_cast<int>(static_cast<short>(HIWORD(lParam))));
+			const unsigned int maxRow = Pane2.cyLines > 0 ? Pane2.cyLines - 1 : 0;
+			const unsigned int nextCol = cxChar > 0 ? min(static_cast<unsigned int>(LINE_SIZE - 1), static_cast<unsigned int>(mouseX) / cxChar) : 0;
+			const unsigned int nextRow = cyChar > 0 ? min(maxRow, static_cast<unsigned int>(mouseY) / cyChar) : 0;
+			if ((iSelectionEndCol != nextCol) || (iSelectionEndRow != nextRow))
 			{
 				if (selected) InvertSelection();
 
-				iSelectionEndCol = LOWORD(lParam) / cxChar;
-				iSelectionEndRow = HIWORD(lParam) / cyChar;
+				iSelectionEndCol = nextCol;
+				iSelectionEndRow = nextRow;
 
 				InvertSelection();
 				selected = 1;
@@ -2845,30 +2820,41 @@ LRESULT FAR PASCAL Pane2WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 		break;
 
 		case WM_LBUTTONUP:
-
-		if (iMouseClick && (iLastPosition == (LOWORD(lParam)*HIWORD(lParam))))
 		{
-			bLBUTTONDBLCLK=true;
+			static POINT lastClickPt2 = { -1000, -1000 };
+			const int mouseX = max(0, static_cast<int>(static_cast<short>(LOWORD(lParam))));
+			const int mouseY = max(0, static_cast<int>(static_cast<short>(HIWORD(lParam))));
+			const int dx = abs(mouseX - lastClickPt2.x);
+			const int dy = abs(mouseY - lastClickPt2.y);
+
+			if (iMouseClick && dx <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 &&
+				dy <= GetSystemMetrics(SM_CYDOUBLECLK) / 2)
+			{
+				bLBUTTONDBLCLK=true;
+			}
+			else
+			{
+				iMouseClick=SetTimer(ghWnd, CLICK_TIMER, GetDoubleClickTime(), (TIMERPROC) NULL); // start click timer
+				lastClickPt2.x = mouseX;
+				lastClickPt2.y = mouseY;
+			}
+
+			if (bLBUTTONDBLCLK)
+			{
+				const unsigned int maxRow = Pane2.cyLines > 0 ? Pane2.cyLines - 1 : 0;
+				iPosition = cxChar > 0 ? static_cast<int>(min(static_cast<unsigned int>(LINE_SIZE - 1), static_cast<unsigned int>(mouseX) / cxChar)) : 0;
+				const int clickRow = cyChar > 0 ? static_cast<int>(min(maxRow, static_cast<unsigned int>(mouseY) / cyChar)) : 0;
+				lastClickPt2.x = -1000;
+				lastClickPt2.y = -1000;
+
+				// Select text below double mouse click
+				SelectByDoubleClick(hWnd, &Pane2, iPosition, clickRow);
+
+				bLBUTTONDBLCLK=false;
+			}
+			ReleaseCapture();
+			selecting = 0;
 		}
-		else
-		{
-			iMouseClick=SetTimer(ghWnd, CLICK_TIMER, GetDoubleClickTime(), (TIMERPROC) NULL); // start click timer
-			iLastPosition=LOWORD(lParam)*HIWORD(lParam);
-		}
-
-		if (bLBUTTONDBLCLK)
-		{
-			iPosition = LOWORD(lParam) / cxChar;
-			iLastPosition=0;
-
-			// Select text below double mouse click
-			SelectByDoubleClick(hWnd, &Pane2, iPosition, HIWORD(lParam) / cyChar);
-
-			bLBUTTONDBLCLK=false;
-		}
-		ReleaseCapture();
-		selecting = 0;
-
 		break;
 
 		case WM_PAINT:
@@ -2939,8 +2925,6 @@ void SaveClipToDisk(char *fname)
 
 	if (!(lpClipBuffer = (LPTSTR) GlobalLock(hClipBuffer)))
 	{
-		GlobalFree(hClipBuffer);
-
 		MessageBox(ghWnd,"Could not lock Clipboard Memory!", "PDW Clipboard",MB_ICONWARNING);
 		CloseClipboard();
 		return;
@@ -2986,8 +2970,6 @@ void PrintClip(void)
 
 	if (!(lpClipBuffer = (LPTSTR) GlobalLock(hClipBuffer)))
 	{
-		GlobalFree(hClipBuffer);
-
 		MessageBox(ghWnd,"Could not lock Clipboard Memory!", "PDW Clipboard",MB_ICONWARNING);
 		CloseClipboard();
 		return;
@@ -3023,8 +3005,8 @@ void CopyToClipboard(PaneStruct *pane, UINT min_col, UINT max_col, UINT min_row,
 	if (max_col > (UINT)LINE_SIZE) max_col = (UINT)LINE_SIZE;
 	if (min_col > max_col) min_col = max_col;
 	PdwPaneDataEnter();
-	const UINT rowsAvailable = pane->buff_lines > (UINT)pane->iVscrollPos ?
-		pane->buff_lines - (UINT)pane->iVscrollPos : 0;
+	const UINT rowsAvailable = pane->Bottom > (UINT)pane->iVscrollPos ?
+		pane->Bottom - (UINT)pane->iVscrollPos : 0;
 	if (rowsAvailable == 0)
 	{
 		PdwPaneDataLeave();
@@ -3047,7 +3029,6 @@ void CopyToClipboard(PaneStruct *pane, UINT min_col, UINT max_col, UINT min_row,
 	if (!(lpClipBuffer = (LPTSTR) GlobalLock(hClipBuffer)))
 	{
 		GlobalFree(hClipBuffer);
-
 		MessageBox(ghWnd,"Could not lock Clipboard Memory!", "PDW Clipboard",MB_ICONWARNING);
 		CloseClipboard();
 		return;
@@ -3056,8 +3037,8 @@ void CopyToClipboard(PaneStruct *pane, UINT min_col, UINT max_col, UINT min_row,
 	*lpClipBuffer = '\0';
 	PdwPaneDataEnter();
 	pchar = pane->buff_char;
-	const UINT currentRowsAvailable = pane->buff_lines > (UINT)pane->iVscrollPos ?
-		pane->buff_lines - (UINT)pane->iVscrollPos : 0;
+	const UINT currentRowsAvailable = pane->Bottom > (UINT)pane->iVscrollPos ?
+		pane->Bottom - (UINT)pane->iVscrollPos : 0;
 	if (!pchar || currentRowsAvailable == 0)
 	{
 		PdwPaneDataLeave();
@@ -3075,7 +3056,8 @@ void CopyToClipboard(PaneStruct *pane, UINT min_col, UINT max_col, UINT min_row,
 		line_no = pane->iVscrollPos + index;
 		offset  = line_no * (LINE_SIZE+1);
 
-		for (xx = min_col; xx <= max_col; xx++)
+		const size_t length = strnlen_s(pchar + offset, LINE_SIZE);
+		for (xx = min_col; xx <= max_col && xx < length; xx++)
 		{
 			if (pchar[offset + xx]) *lpClipBuffer++ = pchar[offset + xx];
 			else break;
@@ -3131,7 +3113,7 @@ void PanePaint(PaneStruct *pane)
 	// The line at Bottom is still being assembled by the decoder. Paint only
 	// rows committed by display_line so a UI refresh can never expose a partial
 	// worker-owned row.
-	iPaintEnd = min(pane->Bottom - 1,
+	iPaintEnd = min(static_cast<int>(pane->Bottom) - 1,
 		verticalPosition + ps.rcPaint.bottom / cyChar);
 	PdwPaneDataLeave();
 
@@ -3145,7 +3127,7 @@ void PanePaint(PaneStruct *pane)
 	{
 		bool lineAvailable = false;
 		PdwPaneDataEnter();
-		if (i >= 0 && i < static_cast<int>(pane->buff_lines) &&
+		if (i >= 0 && i < static_cast<int>(pane->Bottom) &&
 			pane->buff_char && pane->buff_color)
 		{
 			memcpy(lineChars, &pane->buff_char[i*(LINE_SIZE+1)], sizeof(lineChars));
@@ -3270,7 +3252,11 @@ void PaneHScroll(PaneStruct *pane, WPARAM wParam)
 {
 	int iHscrollInc;
 	int scroll_amt;
+	int newHscrollPos = 0;
 
+	PdwPaneDataEnter();
+	const int curHscrollPos = pane->iHscrollPos;
+	const int curHscrollMax = pane->iHscrollMax;
 	switch (LOWORD(wParam))
 	{
 		case SB_LINEUP :
@@ -3290,7 +3276,7 @@ void PaneHScroll(PaneStruct *pane, WPARAM wParam)
 		break;
 
 		case SB_THUMBTRACK :
-			iHscrollInc = HIWORD(wParam) - pane->iHscrollPos;
+			iHscrollInc = HIWORD(wParam) - curHscrollPos;
 		break;
 
 		default :
@@ -3298,7 +3284,13 @@ void PaneHScroll(PaneStruct *pane, WPARAM wParam)
 		break;
 	}
 
-	iHscrollInc = max(-(pane->iHscrollPos), min(iHscrollInc, pane->iHscrollMax - pane->iHscrollPos));
+	iHscrollInc = max(-curHscrollPos, min(iHscrollInc, curHscrollMax - curHscrollPos));
+	if (iHscrollInc != 0)
+	{
+		pane->iHscrollPos = curHscrollPos + iHscrollInc;
+		newHscrollPos = pane->iHscrollPos;
+	}
+	PdwPaneDataLeave();
 
 	if (iHscrollInc != 0)
 	{
@@ -3308,7 +3300,6 @@ void PaneHScroll(PaneStruct *pane, WPARAM wParam)
 		}
 
 		scroll_amt = cxChar * iHscrollInc;
-		pane->iHscrollPos += iHscrollInc;
 
 		if (pane == &Pane1)	// Scroll labels above pane1
 		{
@@ -3322,14 +3313,22 @@ void PaneHScroll(PaneStruct *pane, WPARAM wParam)
 		}
 
 		ScrollWindow (pane->hWnd, -scroll_amt, 0, NULL, NULL);
-		SetScrollPos (pane->hWnd, SB_HORZ, pane->iHscrollPos, TRUE);
+		SetScrollPos (pane->hWnd, SB_HORZ, newHscrollPos, TRUE);
 
 		if (select_on && selected && (pane == select_pane))
 		{
-			iSelectionStartCol -= iHscrollInc;	// also scroll selection
-			iSelectionEndCol   -= iHscrollInc;
-
-			InvertSelection();
+			const int startCol = static_cast<int>(iSelectionStartCol) - iHscrollInc;
+			const int endCol = static_cast<int>(iSelectionEndCol) - iHscrollInc;
+			if ((startCol < 0 && endCol < 0) || (startCol >= LINE_SIZE && endCol >= LINE_SIZE))
+			{
+				select_on = selected = selecting = 0;
+			}
+			else
+			{
+				iSelectionStartCol = static_cast<unsigned int>(max(0, min(LINE_SIZE - 1, startCol)));
+				iSelectionEndCol   = static_cast<unsigned int>(max(0, min(LINE_SIZE - 1, endCol)));
+				InvertSelection();
+			}
 		}
 	}
 	return;
@@ -3340,19 +3339,27 @@ void PaneVScroll(PaneStruct *pane, WPARAM wParam, LPARAM lParam)
 {
 	int iVscrollInc;
 	int scroll_amt;
+	int newVscrollPos = 0;
+	int curVscrollMax = 0;
+	unsigned int curCyLines = 1;
 
 	int nLines = LOWORD(lParam);
 
 	if (!nLines) nLines=1;
 
+	PdwPaneDataEnter();
+	const int curVscrollPos = pane->iVscrollPos;
+	curVscrollMax = pane->iVscrollMax;
+	curCyLines = pane->cyLines > 0 ? pane->cyLines : 1;
+
 	switch (LOWORD(wParam))
 	{
 		case SB_TOP :
-			iVscrollInc = -(pane->iVscrollPos);
+			iVscrollInc = -curVscrollPos;
 		break;
 
 		case SB_BOTTOM :
-			iVscrollInc = pane->iVscrollMax - pane->iVscrollPos;
+			iVscrollInc = curVscrollMax - curVscrollPos;
 		break;
 
 		case SB_LINEUP :
@@ -3364,15 +3371,15 @@ void PaneVScroll(PaneStruct *pane, WPARAM wParam, LPARAM lParam)
 		break;
 
 		case SB_PAGEUP :
-			iVscrollInc = min(-1, -(signed int)(pane->cyLines));
+			iVscrollInc = min(-1, -static_cast<int>(curCyLines));
 		break;
 
 		case SB_PAGEDOWN :
-			iVscrollInc = max(1, pane->cyLines);
+			iVscrollInc = max(1, static_cast<int>(curCyLines));
 		break;
 
 		case SB_THUMBTRACK :
-			iVscrollInc = HIWORD(wParam) - pane->iVscrollPos;
+			iVscrollInc = HIWORD(wParam) - curVscrollPos;
 		break;
 
 		default :
@@ -3380,24 +3387,38 @@ void PaneVScroll(PaneStruct *pane, WPARAM wParam, LPARAM lParam)
 		break;
 	}
 
-	iVscrollInc = max(-(pane->iVscrollPos), min(iVscrollInc, pane->iVscrollMax - pane->iVscrollPos));
+	iVscrollInc = max(-curVscrollPos, min(iVscrollInc, curVscrollMax - curVscrollPos));
+	if (iVscrollInc != 0)
+	{
+		pane->iVscrollPos = curVscrollPos + iVscrollInc;
+		newVscrollPos = pane->iVscrollPos;
+	}
+	PdwPaneDataLeave();
 
 	if (iVscrollInc != 0)
 	{
 		if (select_on && selected && (pane == select_pane)) InvertSelection();
 
-		pane->iVscrollPos += iVscrollInc;
 		scroll_amt = cyChar * iVscrollInc;
 		ScrollWindow (pane->hWnd, 0, -scroll_amt, NULL, NULL);
-		SetScrollRange (pane->hWnd, SB_VERT, 0, pane->iVscrollMax, FALSE);
-		SetScrollPos (pane->hWnd, SB_VERT, pane->iVscrollPos, TRUE);
+		SetScrollRange (pane->hWnd, SB_VERT, 0, curVscrollMax, FALSE);
+		SetScrollPos (pane->hWnd, SB_VERT, newVscrollPos, TRUE);
 
 		if (select_on && selected && (pane == select_pane))
 		{
-			iSelectionStartRow -= iVscrollInc;	// also scroll selection
-			iSelectionEndRow   -= iVscrollInc;
-
-			InvertSelection();
+			const int maxRow = static_cast<int>(curCyLines) - 1;
+			const int startRow = static_cast<int>(iSelectionStartRow) - iVscrollInc;
+			const int endRow = static_cast<int>(iSelectionEndRow) - iVscrollInc;
+			if ((startRow < 0 && endRow < 0) || (startRow > maxRow && endRow > maxRow))
+			{
+				select_on = selected = selecting = 0;
+			}
+			else
+			{
+				iSelectionStartRow = static_cast<unsigned int>(max(0, min(maxRow, startRow)));
+				iSelectionEndRow   = static_cast<unsigned int>(max(0, min(maxRow, endRow)));
+				InvertSelection();
+			}
 		}
 	}
 	return;
@@ -3798,76 +3819,82 @@ BOOL FAR PASCAL LogFileDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPara
 			break;
 
 			case IDOK:
-
-			Profile.logfile_enabled  = IsDlgButtonChecked(hDlg, IDC_LOGFILEEN);
-			Profile.logfile_use_date = IsDlgButtonChecked(hDlg, IDC_LOGFILEDATE);
-
-			GetDlgItemText(hDlg, IDC_LOGFILE, szFileLog, MAX_FILE_LEN+1);
-
-			if (!FileExists(szLogPathName)) CreateDirectory(szLogPathName, NULL);
-
-			// Check if filename is acceptable
-			if (!Profile.logfile_use_date)
 			{
-				if (!szFileLog[0])
-				{
-					MessageBox(hDlg,"You haven't entered a file name!","PDW Logfile",MB_ICONERROR);
-					SetFocus(GetDlgItem(hDlg, IDC_LOGFILE));
-					return (FALSE);
-				}
-				else if (Need_Ext(szFileLog) && strlen(szFileLog) + 4 < sizeof(szFileLog))
-					strcat(szFileLog,".log");
+				const int newLogEnabled = IsDlgButtonChecked(hDlg, IDC_LOGFILEEN);
+				const int newLogUseDate = IsDlgButtonChecked(hDlg, IDC_LOGFILEDATE);
 
-				if (stricmp(szFileLog, Profile.filterfile) == 0)
-				{
-					SetDlgItemText(hDlg, IDC_LOGFILE, "");
-					sprintf(tmp_message, "Logfile can't be same as Filterfile!\n( %s )", szFileLog);
-					MessageBox(hDlg, tmp_message, "PDW Logfile",MB_ICONERROR);
-					SendDlgItemMessage(hDlg,  IDC_LOGFILE, EM_SETSEL, 0, -1);
-					SetFocus(GetDlgItem(hDlg, IDC_LOGFILE));
-					return (FALSE);
-				}
+				GetDlgItemText(hDlg, IDC_LOGFILE, szFileLog, MAX_FILE_LEN+1);
 
-				if (strstr(szFileLog, "\\") != 0)
+				if (!FileExists(szLogPathName)) CreateDirectory(szLogPathName, NULL);
+
+				// Check if filename is acceptable
+				if (!newLogUseDate)
 				{
-					if (szFileLog[1] == ':')
+					if (!szFileLog[0])
 					{
-						strcpy(temp_logfile, szFileLog); // Full path
+						MessageBox(hDlg,"You haven't entered a file name!","PDW Logfile",MB_ICONERROR);
+						SetFocus(GetDlgItem(hDlg, IDC_LOGFILE));
+						return (FALSE);
 					}
-					else sprintf(temp_logfile, "%s\\%s", szPath, szFileLog);
-				}
-				else sprintf(temp_logfile, "%s\\%s", szLogPathName, szFileLog);
+					else if (Need_Ext(szFileLog) && strlen(szFileLog) + 4 < sizeof(szFileLog))
+						strcat(szFileLog,".log");
 
-				if (!(pFileLog = fopen(temp_logfile, "a")))
-				{
-					sprintf(tmp_message, "Error opening logfile!\n( %s )", szFileLog);
-					MessageBox(hDlg, tmp_message, "PDW Logfile",MB_ICONERROR);
-					SetFocus(GetDlgItem(hDlg, IDC_LOGFILE));
-					return (FALSE);
-				}
-				else
-				{
-					strcpy(Profile.logfile, szFileLog);
+					if (stricmp(szFileLog, Profile.filterfile) == 0)
+					{
+						SetDlgItemText(hDlg, IDC_LOGFILE, "");
+						sprintf(tmp_message, "Logfile can't be same as Filterfile!\n( %s )", szFileLog);
+						MessageBox(hDlg, tmp_message, "PDW Logfile",MB_ICONERROR);
+						SendDlgItemMessage(hDlg,  IDC_LOGFILE, EM_SETSEL, 0, -1);
+						SetFocus(GetDlgItem(hDlg, IDC_LOGFILE));
+						return (FALSE);
+					}
+
+					if (strstr(szFileLog, "\\") != 0)
+					{
+						if (szFileLog[1] == ':')
+						{
+							strcpy(temp_logfile, szFileLog); // Full path
+						}
+						else _snprintf_s(temp_logfile, sizeof(temp_logfile), _TRUNCATE, "%s\\%s", szPath, szFileLog);
+					}
+					else _snprintf_s(temp_logfile, sizeof(temp_logfile), _TRUNCATE, "%s\\%s", szLogPathName, szFileLog);
+
+					if (!(pFileLog = fopen(temp_logfile, "a")))
+					{
+						sprintf(tmp_message, "Error opening logfile!\n( %s )", szFileLog);
+						MessageBox(hDlg, tmp_message, "PDW Logfile",MB_ICONERROR);
+						SetFocus(GetDlgItem(hDlg, IDC_LOGFILE));
+						return (FALSE);
+					}
 					fclose(pFileLog);
 				}
+
+				{
+					PdwSignalDecoderStateGuard decoderGuard;
+					if (pLogFile)
+					{
+						fclose(pLogFile);
+						pLogFile = NULL;
+					}
+					Profile.logfile_enabled = newLogEnabled;
+					Profile.logfile_use_date = newLogUseDate;
+					strcpy(Profile.logfile, newLogUseDate ? "" : szFileLog);
+					strcpy(Profile.ColLogfile, "");
+					if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+1)) strcat(Profile.ColLogfile, "1");
+					if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+2)) strcat(Profile.ColLogfile, "2");
+					if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+3)) strcat(Profile.ColLogfile, "3");
+					if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+4)) strcat(Profile.ColLogfile, "4");
+					if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+5)) strcat(Profile.ColLogfile, "5");
+					if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+6)) strcat(Profile.ColLogfile, "6");
+					if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+7)) strcat(Profile.ColLogfile, "7");
+				}
+
+				// Update profile
+				WriteSettings();
+
+				EndDialog(hDlg, TRUE);
+				return (TRUE);
 			}
-			else strcpy(Profile.logfile, "");
-
-			strcpy(Profile.ColLogfile, "");
-
-			if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+1)) strcat(Profile.ColLogfile, "1");
-			if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+2)) strcat(Profile.ColLogfile, "2");
-			if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+3)) strcat(Profile.ColLogfile, "3");
-			if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+4)) strcat(Profile.ColLogfile, "4");
-			if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+5)) strcat(Profile.ColLogfile, "5");
-			if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+6)) strcat(Profile.ColLogfile, "6");
-			if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+7)) strcat(Profile.ColLogfile, "7");
-
-			// Update profile
-			WriteSettings();
-
-			EndDialog(hDlg, TRUE);
-			return (TRUE);
 
 			case IDCANCEL:
 
@@ -3936,25 +3963,26 @@ BOOL FAR PASCAL CustomAudioDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM l
 		switch (LOWORD(wParam))
 		{
 			case IDOK:
+			{
+				PdwSignalDecoderStateGuard decoderGuard;
+				Profile.audioThreshold[INDEX512]  = SendDlgItemMessage(hDlg, IDC_THRESHOLD512,  CB_GETCURSEL, 0, 0L);
+				Profile.audioThreshold[INDEX1200] = SendDlgItemMessage(hDlg, IDC_THRESHOLD1200, CB_GETCURSEL, 0, 0L);
+				Profile.audioThreshold[INDEX1600] = SendDlgItemMessage(hDlg, IDC_THRESHOLD1600, CB_GETCURSEL, 0, 0L);
+				Profile.audioThreshold[INDEX2400] = SendDlgItemMessage(hDlg, IDC_THRESHOLD2400, CB_GETCURSEL, 0, 0L);
 
-			Profile.audioThreshold[INDEX512]  = SendDlgItemMessage(hDlg, IDC_THRESHOLD512,  CB_GETCURSEL, 0, 0L);
-			Profile.audioThreshold[INDEX1200] = SendDlgItemMessage(hDlg, IDC_THRESHOLD1200, CB_GETCURSEL, 0, 0L);
-			Profile.audioThreshold[INDEX1600] = SendDlgItemMessage(hDlg, IDC_THRESHOLD1600, CB_GETCURSEL, 0, 0L);
-			Profile.audioThreshold[INDEX2400] = SendDlgItemMessage(hDlg, IDC_THRESHOLD2400, CB_GETCURSEL, 0, 0L);
+				Profile.audioResync[INDEX512]  = SendDlgItemMessage(hDlg, IDC_RESYNC512,  CB_GETCURSEL, 0, 0L);
+				Profile.audioResync[INDEX1200] = SendDlgItemMessage(hDlg, IDC_RESYNC1200, CB_GETCURSEL, 0, 0L);
+				Profile.audioResync[INDEX1600] = SendDlgItemMessage(hDlg, IDC_RESYNC1600, CB_GETCURSEL, 0, 0L);
+				Profile.audioResync[INDEX2400] = SendDlgItemMessage(hDlg, IDC_RESYNC2400, CB_GETCURSEL, 0, 0L);
 
-			Profile.audioResync[INDEX512]  = SendDlgItemMessage(hDlg, IDC_RESYNC512,  CB_GETCURSEL, 0, 0L);
-			Profile.audioResync[INDEX1200] = SendDlgItemMessage(hDlg, IDC_RESYNC1200, CB_GETCURSEL, 0, 0L);
-			Profile.audioResync[INDEX1600] = SendDlgItemMessage(hDlg, IDC_RESYNC1600, CB_GETCURSEL, 0, 0L);
-			Profile.audioResync[INDEX2400] = SendDlgItemMessage(hDlg, IDC_RESYNC2400, CB_GETCURSEL, 0, 0L);
+				Profile.audioCentering[INDEX512]  = SendDlgItemMessage(hDlg, IDC_CENTERING512,  CB_GETCURSEL, 0, 0L);
+				Profile.audioCentering[INDEX1200] = SendDlgItemMessage(hDlg, IDC_CENTERING1200, CB_GETCURSEL, 0, 0L);
+				Profile.audioCentering[INDEX1600] = SendDlgItemMessage(hDlg, IDC_CENTERING1600, CB_GETCURSEL, 0, 0L);
+				Profile.audioCentering[INDEX2400] = SendDlgItemMessage(hDlg, IDC_CENTERING2400, CB_GETCURSEL, 0, 0L);
 
-			Profile.audioCentering[INDEX512]  = SendDlgItemMessage(hDlg, IDC_CENTERING512,  CB_GETCURSEL, 0, 0L);
-			Profile.audioCentering[INDEX1200] = SendDlgItemMessage(hDlg, IDC_CENTERING1200, CB_GETCURSEL, 0, 0L);
-			Profile.audioCentering[INDEX1600] = SendDlgItemMessage(hDlg, IDC_CENTERING1600, CB_GETCURSEL, 0, 0L);
-			Profile.audioCentering[INDEX2400] = SendDlgItemMessage(hDlg, IDC_CENTERING2400, CB_GETCURSEL, 0, 0L);
-
-			// Update audio configuration.
-			SetAudioConfig(Profile.audioConfig);
-
+				// Update audio configuration.
+				SetAudioConfig(Profile.audioConfig);
+			}
 			EndDialog(hDlg, TRUE);
 			return (TRUE);
 
@@ -4163,9 +4191,6 @@ BOOL FAR PASCAL SetupDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
 		if (!more_audio) EnableWindow(GetDlgItem(hDlg, IDC_AUDIODEVICES), false);
 		EnableWindow(GetDlgItem(hDlg, IDC_AUDIO_BIND),
 			audio_devices > 0 && Profile.audioEnabled && !Profile.comPortEnabled);
-
-		value = GetWindowLong(GetDlgItem(hDlg, IDC_AUDIODEVICES), GWL_STYLE) - CBS_DROPDOWNLIST;
-		SetWindowLong(GetDlgItem(hDlg, IDC_AUDIODEVICES), GWL_STYLE, value | ES_READONLY);
 
 		CheckDlgButton(hDlg, IDC_COMENABLE,   Profile.comPortEnabled);
 		CheckDlgButton(hDlg, IDC_AUDIOENABLE, Profile.audioEnabled);
@@ -4568,9 +4593,10 @@ BOOL NEAR SelectFont(HWND hDlg)
 		Profile.fontInfo.lfPitchAndFamily	= tmp_logfont.lfPitchAndFamily;
 		strcpy(Profile.fontInfo.lfFaceName,tmp_logfont.lfFaceName);
 
-		DeleteObject(hfont);
-		hfont = CreateFontIndirect(&Profile.fontInfo);
-		SelectObject(hDC, hfont);
+		HFONT newFont = CreateFontIndirect(&Profile.fontInfo);
+		HGDIOBJ oldFont = SelectObject(hDC, newFont);
+		if (hfont) DeleteObject(hfont);
+		hfont = newFont;
 		GetTextMetrics(hDC, &tm);
 
 		cxChar = tm.tmAveCharWidth;
@@ -4579,12 +4605,13 @@ BOOL NEAR SelectFont(HWND hDlg)
 
 		SetWindowPaneSize(WINDOW_SIZE);	// PH: Set Max_X_Client / iMaxWidth / NewLinePoint
 		
+		SelectObject(hDC, oldFont);
 		ReleaseDC(hDlg, hDC);
 
-		GetWindowRect(Pane1.hWnd, &rect);
+		GetClientRect(Pane1.hWnd, &rect);
 		SendMessage(Pane1.hWnd, WM_SIZE, SIZENORMAL, (LPARAM) MAKELONG(rect.right - rect.left, rect.bottom - rect.top));
 
-		GetWindowRect(Pane2.hWnd, &rect);
+		GetClientRect(Pane2.hWnd, &rect);
 		SendMessage(Pane2.hWnd, WM_SIZE, SIZENORMAL, (LPARAM) MAKELONG(rect.right - rect.left, rect.bottom - rect.top));
 
 		DrawTitleBarGfx(ghWnd);		// Redraw pane1/pane2 title bars
@@ -4814,7 +4841,6 @@ BOOL FAR PASCAL ColorsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam
 				tmp_biterrors	= RGB(rgbColor[LTGRAY][0], rgbColor[LTGRAY][1], rgbColor[LTGRAY][2]);
 				tmp_filtermatch	= RGB(rgbColor[LTGREEN][0],rgbColor[LTGREEN][1],rgbColor[LTGREEN][2]);
 				tmp_filterlabel	= RGB(rgbColor[LTBLUE][0], rgbColor[LTBLUE][1], rgbColor[LTBLUE][2]);
-				tmp_misc		= RGB(rgbColor[LTCYAN][0], rgbColor[LTCYAN][1], rgbColor[LTCYAN][2]);
 
 				DeleteObject(hboxbr);
 				hboxbr = CreateSolidBrush(tmp_background);
@@ -4998,9 +5024,12 @@ BOOL FAR PASCAL ACARSColorsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM l
 		if (!CenterWindow(hDlg)) return (FALSE);
 
 		tmp_address		= Profile.color_ac_message_nr;
-		tmp_misc		= Profile.color_ac_dbi;
+		tmp_timestamp	= Profile.color_timestamp;
+		tmp_ac_dbi		= Profile.color_ac_dbi;
 		tmp_modetypebit	= Profile.color_modetypebit;
 		tmp_misc		= Profile.color_misc;
+		tmp_message		= Profile.color_message;
+		tmp_biterrors	= Profile.color_biterrors;
 		tmp_background	= Profile.color_background;
 		tmp_filtermatch	= Profile.color_filtermatch;
 		tmp_filterlabel	= Profile.color_filterlabel[0];
@@ -5079,12 +5108,12 @@ BOOL FAR PASCAL ACARSColorsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM l
 
 			case IDC_AC_COLORDBI:
 			lstrcpy(szCenterOpenDlgMsg, TEXT("ACARS DBI"));
-			cc.rgbResult = tmp_misc;
+			cc.rgbResult = tmp_ac_dbi;
 
 			if(ChooseColor(&cc))
 			{
 				hDC = GetDC(hDlg);
-				tmp_misc = GetNearestColor(hDC, cc.rgbResult);
+				tmp_ac_dbi = GetNearestColor(hDC, cc.rgbResult);
 				ReleaseDC(hDlg, hDC);
 				InvalidateRect(hColorWnd, NULL, TRUE);
 			}
@@ -5191,7 +5220,7 @@ BOOL FAR PASCAL ACARSColorsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM l
 				tmp_timestamp	= RGB(rgbColor[LTBLUE][0],
 										rgbColor[LTBLUE][1],
 										rgbColor[LTBLUE][2]);
-				tmp_misc		= RGB(rgbColor[RED][0], 
+				tmp_ac_dbi		= RGB(rgbColor[RED][0], 
 										rgbColor[RED][1],
 										rgbColor[RED][2]);
 				tmp_modetypebit	= RGB(rgbColor[RED][0],
@@ -5226,7 +5255,7 @@ BOOL FAR PASCAL ACARSColorsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM l
 
 			Profile.color_ac_message_nr	= tmp_address;
 			Profile.color_timestamp		= tmp_timestamp;
-			Profile.color_ac_dbi		= tmp_misc;
+			Profile.color_ac_dbi		= tmp_ac_dbi;
 			Profile.color_modetypebit	= tmp_modetypebit;
 			Profile.color_misc			= tmp_misc;
 			Profile.color_message		= tmp_message;
@@ -5298,7 +5327,7 @@ LRESULT FAR PASCAL ACARSColorWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM
 		TextOut(hDC, 0, 0, "   MO5A", 7);
 		SetTextColor(hDC, tmp_timestamp);
 		TextOut(hDC, 0, 0, "  18:37:34 06/04/01", 19);
-		SetTextColor(hDC, tmp_misc);
+		SetTextColor(hDC, tmp_ac_dbi);
 		TextOut(hDC, 0, 0, "  2", 3);
 		SetTextColor(hDC, tmp_modetypebit);
 		TextOut(hDC, 0, 0, "  R", 3);
@@ -5398,7 +5427,7 @@ BOOL FAR PASCAL MOBITEXColorsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 
 		tmp_address		= Profile.color_address;
 		tmp_timestamp	= Profile.color_timestamp;
-		tmp_misc		= Profile.color_misc;
+		tmp_mb_sender	= Profile.color_mb_sender;
 		tmp_modetypebit	= Profile.color_modetypebit;
 		tmp_message		= Profile.color_message;
 		tmp_misc		= Profile.color_misc;
@@ -5496,12 +5525,12 @@ BOOL FAR PASCAL MOBITEXColorsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 
 			case IDC_MB_COLORSENDER :
 			lstrcpy(szCenterOpenDlgMsg, TEXT("Mobitex Sender"));
-			cc.rgbResult = tmp_misc;
+			cc.rgbResult = tmp_mb_sender;
 
 			if(ChooseColor(&cc))
 			{
 				hDC = GetDC(hDlg);
-				tmp_misc = GetNearestColor(hDC, cc.rgbResult);
+				tmp_mb_sender = GetNearestColor(hDC, cc.rgbResult);
 				ReleaseDC(hDlg, hDC);
 				InvalidateRect(hColorWnd, NULL, TRUE);
 			}
@@ -5595,7 +5624,7 @@ BOOL FAR PASCAL MOBITEXColorsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 				tmp_timestamp	= RGB(rgbColor[LTBLUE][0],
 										rgbColor[LTBLUE][1],
 										rgbColor[LTBLUE][2]);
-				tmp_misc		= RGB(rgbColor[RED][0],
+				tmp_mb_sender	= RGB(rgbColor[RED][0],
 										rgbColor[RED][1],
 										rgbColor[RED][2]);
 				tmp_modetypebit	= RGB(rgbColor[WHITE][0], 
@@ -5634,7 +5663,7 @@ BOOL FAR PASCAL MOBITEXColorsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 
 			Profile.color_address		= tmp_address;
 			Profile.color_timestamp		= tmp_timestamp;
-			Profile.color_misc			= tmp_misc;
+			Profile.color_mb_sender		= tmp_mb_sender;
 			Profile.color_modetypebit	= tmp_modetypebit;
 			Profile.color_message		= tmp_message;
 			Profile.color_misc			= tmp_misc;
@@ -5706,7 +5735,7 @@ LRESULT FAR PASCAL MOBITEXColorWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPAR
 		TextOut(hDC, 0, 0, "  <ALL> ", 8);
 		SetTextColor(hDC, tmp_timestamp);
 		TextOut(hDC, 0, 0, " 13:06:46 12-04-08", 18);
-		SetTextColor(hDC, tmp_misc);
+		SetTextColor(hDC, tmp_mb_sender);
 		TextOut(hDC, 0, 0, " NETWORK", 8);
 		SetTextColor(hDC, tmp_modetypebit);
 		TextOut(hDC, 0, 0, "  MPAK  8000", 12);
@@ -5719,7 +5748,7 @@ LRESULT FAR PASCAL MOBITEXColorWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPAR
 		TextOut(hDC, 0, 0, " 4361264", 8);
 		SetTextColor(hDC, tmp_timestamp);
 		TextOut(hDC, 0, 0, " 13:06:45 12-04-08", 18);
-		SetTextColor(hDC, tmp_misc);
+		SetTextColor(hDC, tmp_mb_sender);
 		TextOut(hDC, 0, 0, " NETWORK", 8);
 		SetTextColor(hDC, tmp_modetypebit);
 		TextOut(hDC, 0, 0, "  MPAK  8000", 12);
@@ -5732,7 +5761,7 @@ LRESULT FAR PASCAL MOBITEXColorWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPAR
 		TextOut(hDC, 0, 0, " 4360490", 8);
 		SetTextColor(hDC, tmp_timestamp);
 		TextOut(hDC, 0, 0, " 13:06:47 12-04-08", 18);
-		SetTextColor(hDC, tmp_misc);
+		SetTextColor(hDC, tmp_mb_sender);
 		TextOut(hDC, 0, 0, " 4300073", 8);
 		SetTextColor(hDC, tmp_modetypebit);
 		TextOut(hDC, 0, 0, " HPDATA 8000", 12);
@@ -5749,7 +5778,7 @@ LRESULT FAR PASCAL MOBITEXColorWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPAR
 		TextOut(hDC, 0, 0, " 4361264", 8);
 		SetTextColor(hDC, tmp_timestamp);
 		TextOut(hDC, 0, 0, " 13:06:48 12-04-08", 18);
-		SetTextColor(hDC, tmp_misc);
+		SetTextColor(hDC, tmp_mb_sender);
 		TextOut(hDC, 0, 0, " 4300073", 8);
 		SetTextColor(hDC, tmp_modetypebit);
 		TextOut(hDC, 0, 0, "  TEXT  8000", 12);
@@ -5766,7 +5795,7 @@ LRESULT FAR PASCAL MOBITEXColorWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPAR
 		TextOut(hDC, 0, 0, " 4360507", 8);
 		SetTextColor(hDC, tmp_timestamp);
 		TextOut(hDC, 0, 0, " 13:06:49 12-04-08", 18);
-		SetTextColor(hDC, tmp_misc);
+		SetTextColor(hDC, tmp_mb_sender);
 		TextOut(hDC, 0, 0, " 4300073", 8);
 		SetTextColor(hDC, tmp_modetypebit);
 		TextOut(hDC, 0, 0, "  DATA  8000", 12);
@@ -6441,68 +6470,70 @@ BOOL FAR PASCAL OptionsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPara
 			break;
 
 			case IDOK:
-
-			Profile.decodepocsag       = IsDlgButtonChecked(hDlg, IDC_DECODEPOCSAG);
-			Profile.pocsag_512         = IsDlgButtonChecked(hDlg, IDC_POCSAG_512);
-			Profile.pocsag_1200        = IsDlgButtonChecked(hDlg, IDC_POCSAG_1200);
-			Profile.pocsag_2400        = IsDlgButtonChecked(hDlg, IDC_POCSAG_2400);
-			Profile.pocsag_showboth    = IsDlgButtonChecked(hDlg, IDC_POCSAG_BOTH);
-			Profile.pocsag_fnu         = IsDlgButtonChecked(hDlg, IDC_POCSAG_FNU);
-			Profile.decodeflex         = IsDlgButtonChecked(hDlg, IDC_DECODEFLEX);
-			Profile.flex_1600          = IsDlgButtonChecked(hDlg, IDC_FLEX_1600);
-			Profile.flex_3200          = IsDlgButtonChecked(hDlg, IDC_FLEX_3200);
-			Profile.flex_6400          = IsDlgButtonChecked(hDlg, IDC_FLEX_6400);
-			Profile.showinstr          = IsDlgButtonChecked(hDlg, IDC_SHOWINSTR);
-			Profile.convert_si         = IsDlgButtonChecked(hDlg, IDC_CONVERT_SI);
-			Profile.FlexTIME           = IsDlgButtonChecked(hDlg, IDC_FLEXTIME);
-			Profile.show_cfs           = IsDlgButtonChecked(hDlg, IDC_SHOW_CFS);
-			Profile.show_rejectblocked = IsDlgButtonChecked(hDlg, IDC_SHOW_REJECTBLOCKED);
-			Profile.acars_parity_check = IsDlgButtonChecked(hDlg, IDC_ACARS_PC_YES);
-
-			if (!Profile.decodeflex || !Profile.decodepocsag)
 			{
-				if (!Profile.monitor_acars)
+				PdwSignalDecoderStateGuard decoderGuard;
+				Profile.decodepocsag       = IsDlgButtonChecked(hDlg, IDC_DECODEPOCSAG);
+				Profile.pocsag_512         = IsDlgButtonChecked(hDlg, IDC_POCSAG_512);
+				Profile.pocsag_1200        = IsDlgButtonChecked(hDlg, IDC_POCSAG_1200);
+				Profile.pocsag_2400        = IsDlgButtonChecked(hDlg, IDC_POCSAG_2400);
+				Profile.pocsag_showboth    = IsDlgButtonChecked(hDlg, IDC_POCSAG_BOTH);
+				Profile.pocsag_fnu         = IsDlgButtonChecked(hDlg, IDC_POCSAG_FNU);
+				Profile.decodeflex         = IsDlgButtonChecked(hDlg, IDC_DECODEFLEX);
+				Profile.flex_1600          = IsDlgButtonChecked(hDlg, IDC_FLEX_1600);
+				Profile.flex_3200          = IsDlgButtonChecked(hDlg, IDC_FLEX_3200);
+				Profile.flex_6400          = IsDlgButtonChecked(hDlg, IDC_FLEX_6400);
+				Profile.showinstr          = IsDlgButtonChecked(hDlg, IDC_SHOWINSTR);
+				Profile.convert_si         = IsDlgButtonChecked(hDlg, IDC_CONVERT_SI);
+				Profile.FlexTIME           = IsDlgButtonChecked(hDlg, IDC_FLEXTIME);
+				Profile.show_cfs           = IsDlgButtonChecked(hDlg, IDC_SHOW_CFS);
+				Profile.show_rejectblocked = IsDlgButtonChecked(hDlg, IDC_SHOW_REJECTBLOCKED);
+				Profile.acars_parity_check = IsDlgButtonChecked(hDlg, IDC_ACARS_PC_YES);
+
+				if (!Profile.decodeflex || !Profile.decodepocsag)
 				{
-					pd_reset_all();         // see decode.cpp.
-					Reset_ATB();            // see sound_in.cpp.
+					if (!Profile.monitor_acars)
+					{
+						pd_reset_all();         // see decode.cpp.
+						Reset_ATB();            // see sound_in.cpp.
+					}
 				}
-			}
 
-			// Mobitex options from here
-			mb.cfs    = IsDlgButtonChecked(hDlg, IDC_MB_USEFRSYNC);
-			mb.bitscr = IsDlgButtonChecked(hDlg, IDC_MB_BITSCRAMBLER);
-			mb.ramnet = IsDlgButtonChecked(hDlg, IDC_MB_RAMNET);
+				// Mobitex options from here
+				mb.cfs    = IsDlgButtonChecked(hDlg, IDC_MB_USEFRSYNC);
+				mb.bitscr = IsDlgButtonChecked(hDlg, IDC_MB_BITSCRAMBLER);
+				mb.ramnet = IsDlgButtonChecked(hDlg, IDC_MB_RAMNET);
 
-			mb.show  = IsDlgButtonChecked(hDlg, IDC_MB_SHOWMPAK)   ? MOBITEX_SHOW_MPAK   : 0;
-			mb.show += IsDlgButtonChecked(hDlg, IDC_MB_SHOWTEXT)   ? MOBITEX_SHOW_TEXT   : 0;
-			mb.show += IsDlgButtonChecked(hDlg, IDC_MB_SHOWHPDATA) ? MOBITEX_SHOW_HPDATA : 0;
-			mb.show += IsDlgButtonChecked(hDlg, IDC_MB_SHOWDATA)   ? MOBITEX_SHOW_DATA   : 0;
-			mb.show += IsDlgButtonChecked(hDlg, IDC_MB_SHOWHPID)   ? MOBITEX_SHOW_HPID   : 0;
-			mb.show += IsDlgButtonChecked(hDlg, IDC_MB_SHOWSWEEP)  ? MOBITEX_SHOW_SWEEP  : 0;
-			mb.show += IsDlgButtonChecked(hDlg, IDC_MB_VERBOSE)    ? MOBITEX_VERBOSE     : 0;
+				mb.show  = IsDlgButtonChecked(hDlg, IDC_MB_SHOWMPAK)   ? MOBITEX_SHOW_MPAK   : 0;
+				mb.show += IsDlgButtonChecked(hDlg, IDC_MB_SHOWTEXT)   ? MOBITEX_SHOW_TEXT   : 0;
+				mb.show += IsDlgButtonChecked(hDlg, IDC_MB_SHOWHPDATA) ? MOBITEX_SHOW_HPDATA : 0;
+				mb.show += IsDlgButtonChecked(hDlg, IDC_MB_SHOWDATA)   ? MOBITEX_SHOW_DATA   : 0;
+				mb.show += IsDlgButtonChecked(hDlg, IDC_MB_SHOWHPID)   ? MOBITEX_SHOW_HPID   : 0;
+				mb.show += IsDlgButtonChecked(hDlg, IDC_MB_SHOWSWEEP)  ? MOBITEX_SHOW_SWEEP  : 0;
+				mb.show += IsDlgButtonChecked(hDlg, IDC_MB_VERBOSE)    ? MOBITEX_VERBOSE     : 0;
 
-			state = SendDlgItemMessage(hDlg, IDC_MB_BITSYNC, CB_GETCURSEL, 0, 0L);
+				state = SendDlgItemMessage(hDlg, IDC_MB_BITSYNC, CB_GETCURSEL, 0, 0L);
 
-			if (state == CB_ERR)
-			{
-				mb.bitsync = 0xCCCC;
+				if (state == CB_ERR)
+				{
+					mb.bitsync = 0xCCCC;
+				}
+				else
+				{
+					if (state > 0) mb.bitsync = 0x3333;                         
+					else		   mb.bitsync = 0xCCCC;
+				}
+				mb.bitsync_rev = ~mb.bitsync;
+	 			
+				len = GetDlgItemText(hDlg, IDC_MB_FRSYNC,(LPSTR) tbuf, 5);
+				if (len > 1)
+				{
+					sscanf(tbuf, "%04X", &mb.frsync);
+					mb.frsync_rev = ~mb.frsync;
+				}
+	                  
+				len = GetDlgItemText(hDlg, IDC_MB_MIN_MSG, (LPSTR) tbuf, 3);
+				if (len) sscanf(tbuf, "%d", &mb.min_msg_len);
 			}
-			else
-			{
-				if (state > 0) mb.bitsync = 0x3333;                         
-				else		   mb.bitsync = 0xCCCC;
-			}
-			mb.bitsync_rev = ~mb.bitsync;
- 			
-			len = GetDlgItemText(hDlg, IDC_MB_FRSYNC,(LPSTR) tbuf, 5);
-			if (len > 1)
-			{
-				sscanf(tbuf, "%04X", &mb.frsync);
-				mb.frsync_rev = ~mb.frsync;
-			}
-                  
-			len = GetDlgItemText(hDlg, IDC_MB_MIN_MSG, (LPSTR) tbuf, 3);
-			if (len) sscanf(tbuf, "%d", &mb.min_msg_len);
 
 			WriteSettings();
 
@@ -6653,33 +6684,35 @@ BOOL FAR PASCAL GeneralOptionsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARA
 					return (FALSE);
 				}
 			}
-			Profile.confirmExit		= IsDlgButtonChecked(hDlg, IDC_CONFIRMEXIT);
-			Profile.MonthNumber		= IsDlgButtonChecked(hDlg, IDC_MONTHNUMBER);
-			Profile.BlockDuplicate	= IsDlgButtonChecked(hDlg, IDC_BLOCKDUPLICATE);
-			if (Profile.BlockDuplicate)
+			if (IsDlgButtonChecked(hDlg, IDC_BLOCKDUPLICATE) &&
+				SendDlgItemMessage(hDlg, IDC_BLOCKDUPOPTION, CB_GETCURSEL, 0, 0L) == 2 &&
+				(GetDlgItemInt(hDlg, IDC_BLOCKDUPTIMER, NULL, FALSE) << 4) == 0)
 			{
-				if (SendDlgItemMessage(hDlg, IDC_BLOCKDUPOPTION, CB_GETCURSEL, 0, 0L) == 2)
-				{
-					if ((GetDlgItemInt(hDlg, IDC_BLOCKDUPTIMER, NULL, FALSE) << 4) == 0)
-					{
-						MessageBox(hDlg, "0 is not a valid value!", "PDW Block Duplicate Timer", MB_ICONERROR);
-						SendDlgItemMessage(hDlg,  IDC_BLOCKDUPTIMER, EM_SETSEL, 0, -1);
-						SetFocus(GetDlgItem(hDlg, IDC_BLOCKDUPTIMER));
-						return (FALSE);
-					}
-				}
-				int duplicateOption = (int)SendDlgItemMessage(hDlg, IDC_BLOCKDUPOPTION,
-					CB_GETCURSEL, 0, 0L);
-				if (duplicateOption == CB_ERR) duplicateOption = 0;
-				Profile.BlockDuplicate += duplicateOption;
-				Profile.BlockDuplicate += IsDlgButtonChecked(hDlg, IDC_BLOCKEDTXT) ? 4 : 0;
-				Profile.BlockDuplicate += GetDlgItemInt(hDlg, IDC_BLOCKDUPTIMER, NULL, FALSE) << 4;
+				MessageBox(hDlg, "0 is not a valid value!", "PDW Block Duplicate Timer", MB_ICONERROR);
+				SendDlgItemMessage(hDlg,  IDC_BLOCKDUPTIMER, EM_SETSEL, 0, -1);
+				SetFocus(GetDlgItem(hDlg, IDC_BLOCKDUPTIMER));
+				return (FALSE);
 			}
-			Profile.Linefeed	= IsDlgButtonChecked(hDlg, IDC_LINEFEEDS);
-			Profile.Separator	= IsDlgButtonChecked(hDlg, IDC_SEPARATOR);
-			Profile.DateFormat	= SendDlgItemMessage(hDlg, IDC_DATEFORMAT, CB_GETCURSEL, 0, 0L);
-                              
-			GetDlgItemText(hDlg, IDC_LOGFILEPATH, (LPTSTR)Profile.LogfilePath, sizeof(Profile.LogfilePath) - 1);
+			{
+				PdwSignalDecoderStateGuard decoderGuard;
+				Profile.confirmExit		= IsDlgButtonChecked(hDlg, IDC_CONFIRMEXIT);
+				Profile.MonthNumber		= IsDlgButtonChecked(hDlg, IDC_MONTHNUMBER);
+				Profile.BlockDuplicate	= IsDlgButtonChecked(hDlg, IDC_BLOCKDUPLICATE);
+				if (Profile.BlockDuplicate)
+				{
+					int duplicateOption = (int)SendDlgItemMessage(hDlg, IDC_BLOCKDUPOPTION,
+						CB_GETCURSEL, 0, 0L);
+					if (duplicateOption == CB_ERR) duplicateOption = 0;
+					Profile.BlockDuplicate += duplicateOption;
+					Profile.BlockDuplicate += IsDlgButtonChecked(hDlg, IDC_BLOCKEDTXT) ? 4 : 0;
+					Profile.BlockDuplicate += GetDlgItemInt(hDlg, IDC_BLOCKDUPTIMER, NULL, FALSE) << 4;
+				}
+				Profile.Linefeed	= IsDlgButtonChecked(hDlg, IDC_LINEFEEDS);
+				Profile.Separator	= IsDlgButtonChecked(hDlg, IDC_SEPARATOR);
+				Profile.DateFormat	= SendDlgItemMessage(hDlg, IDC_DATEFORMAT, CB_GETCURSEL, 0, 0L);
+	                              
+				GetDlgItemText(hDlg, IDC_LOGFILEPATH, (LPTSTR)Profile.LogfilePath, sizeof(Profile.LogfilePath));
+			}
 
 			WriteSettings();
 
@@ -6809,7 +6842,11 @@ BOOL FAR PASCAL ScreenOptionsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 
 			case IDOK:
 
-			for (i=1; i<7; i++)
+			if (Profile.monitor_mobitex)    mode=1;
+			else if (Profile.monitor_acars) mode=2;
+			else                            mode=0;
+
+			for (i=1; i<=7; i++)
 			{
 				cursel = SendDlgItemMessage(hDlg, IDC_SCREEN_COLUMN+i, CB_GETCURSEL, 0, 0L);
 
@@ -6826,38 +6863,49 @@ BOOL FAR PASCAL ScreenOptionsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 				}
 				lastsel = cursel;
 
-				for (j=i+1; i<7&&j<7; j++)
+				for (j=i+1; j<=7; j++)
 				{
 					nextsel = SendDlgItemMessage(hDlg, IDC_SCREEN_COLUMN+j, CB_GETCURSEL, 0, 0L);
 
 					if (cursel == nextsel)
 					{
-						sprintf(tbuf, "Item '%s' has been selected more than once!", columns[j]);
+						sprintf(tbuf, "Item '%s' has been selected more than once!",
+							(cursel >= 0 && cursel < 8) ? columns[cursel][mode] : "-");
 						MessageBox(hDlg, tbuf, "PDW Screen Options", MB_ICONERROR);
 						SetFocus(GetDlgItem(hDlg, IDC_SCREEN_COLUMN+j));
 						return (FALSE);
 					}
 				}
 			}
-			for (i=1; i<=7; i++)	// i = column
+			if (lastsel != 7)
 			{
-				Profile.ScreenColumns[i-1] = SendDlgItemMessage(hDlg, IDC_SCREEN_COLUMN+i, CB_GETCURSEL, 0, 0L);
+				strcpy(tbuf, "The last column always has to be 'message'!");
+				MessageBox(hDlg, tbuf, "PDW Screen Options", MB_ICONERROR);
+				SetFocus(GetDlgItem(hDlg, IDC_SCREEN_COLUMN+7));
+				return (FALSE);
 			}
-			SetMessageItemPositionsWidth();
-			DrawTitleBarGfx(ghWnd);		// Draw pane1/pane2 title bars
+			{
+				PdwSignalDecoderStateGuard decoderGuard;
+				for (i=1; i<=7; i++)	// i = column
+				{
+					Profile.ScreenColumns[i-1] = SendDlgItemMessage(hDlg, IDC_SCREEN_COLUMN+i, CB_GETCURSEL, 0, 0L);
+				}
+				SetMessageItemPositionsWidth();
 
-			Profile.FlexGroupMode = IsDlgButtonChecked(hDlg, IDC_FLEXGROUPMODE);
-			if (Profile.FlexGroupMode)
-			{
-				Profile.FlexGroupMode += IsDlgButtonChecked(hDlg, IDC_FGM_LOGGING) ? FLEXGROUPMODE_LOGGING : 0;
-				Profile.FlexGroupMode += IsDlgButtonChecked(hDlg, IDC_FGM_COMBINE) ? FLEXGROUPMODE_COMBINE : 0;
-				Profile.FlexGroupMode += IsDlgButtonChecked(hDlg, IDC_FGM_HIDEGROUPCODES) ? FLEXGROUPMODE_HIDEGROUPCODES : 0;
+				Profile.FlexGroupMode = IsDlgButtonChecked(hDlg, IDC_FLEXGROUPMODE);
+				if (Profile.FlexGroupMode)
+				{
+					Profile.FlexGroupMode += IsDlgButtonChecked(hDlg, IDC_FGM_LOGGING) ? FLEXGROUPMODE_LOGGING : 0;
+					Profile.FlexGroupMode += IsDlgButtonChecked(hDlg, IDC_FGM_COMBINE) ? FLEXGROUPMODE_COMBINE : 0;
+					Profile.FlexGroupMode += IsDlgButtonChecked(hDlg, IDC_FGM_HIDEGROUPCODES) ? FLEXGROUPMODE_HIDEGROUPCODES : 0;
+				}
+				Profile.flexFragmentReassemblyEnabled = IsDlgButtonChecked(hDlg, IDC_FLEX_REASSEMBLY);
+				if (!Profile.flexFragmentReassemblyEnabled || Profile.FlexGroupMode)
+				{
+					flex_fragment_reassembly_reset();
+				}
 			}
-			Profile.flexFragmentReassemblyEnabled = IsDlgButtonChecked(hDlg, IDC_FLEX_REASSEMBLY);
-			if (!Profile.flexFragmentReassemblyEnabled || Profile.FlexGroupMode)
-			{
-				flex_fragment_reassembly_reset();
-			}
+			DrawTitleBarGfx(ghWnd);		// Draw pane1/pane2 title bars
 
 			WriteSettings();
 
@@ -6913,6 +6961,7 @@ static bool ReplacePaneStorage(PaneStruct *pane, int requestedLines, int fallbac
 	pane->buff_char = newCharacters;
 	pane->buff_color = newColors;
 	pane->buff_lines = static_cast<unsigned int>(lines);
+	PdwResetPaneHistory(pane);
 	pane->Bottom = 0;
 	for (int index = 0; index < lines; ++index)
 	{
@@ -6926,6 +6975,12 @@ static bool ReplacePaneStorage(PaneStruct *pane, int requestedLines, int fallbac
 	pane->iHscrollPos = 0;
 	pane->iHscrollMax = 0;
 	PdwPaneDataLeave();
+
+	if (select_pane == pane)
+	{
+		select_on = selected = selecting = 0;
+		if (pane->hWnd && GetCapture() == pane->hWnd) ReleaseCapture();
+	}
 
 	if (oldCharacters) free(oldCharacters);
 	if (oldColors) free(oldColors);
@@ -6951,10 +7006,10 @@ BOOL FAR PASCAL ScrollDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam
 		case WM_INITDIALOG:
 		if (!CenterWindow(hDlg)) return (FALSE);
 
-		SendDlgItemMessage(hDlg, IDC_SCROLLPANE1, EM_LIMITTEXT, 4, 0L);
+		SendDlgItemMessage(hDlg, IDC_SCROLLPANE1, EM_LIMITTEXT, 6, 0L);
 		SetDlgItemInt(hDlg, IDC_SCROLLPANE1, pane1_size, FALSE);
 
-		SendDlgItemMessage(hDlg, IDC_SCROLLPANE2, EM_LIMITTEXT, 4, 0L);
+		SendDlgItemMessage(hDlg, IDC_SCROLLPANE2, EM_LIMITTEXT, 6, 0L);
 		SetDlgItemInt(hDlg, IDC_SCROLLPANE2, pane2_size, FALSE);
 
 		SendDlgItemMessage(hDlg, IDC_SCROLLSPEED, CB_ADDSTRING, 0, (LPARAM) (LPSTR) "1 Line");
@@ -7003,9 +7058,9 @@ BOOL FAR PASCAL ScrollDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam
 
 			value = GetDlgItemInt(hDlg, IDC_SCROLLPANE1, &errTrans, FALSE);
 
-			if (value < PANE1_SIZE)
+			if (!errTrans || value < PANE1_SIZE || value > 100000)
 			{
-				sprintf(tbuf, "Message scrollback minimum is %d!", PANE1_SIZE);
+				sprintf(tbuf, "Message scrollback must be between %d and 100000!", PANE1_SIZE);
 				MessageBox(hDlg, tbuf, "PDW Scrollback", MB_ICONERROR);
 				SendDlgItemMessage(hDlg,  IDC_SCROLLPANE1, EM_SETSEL, 0, -1);
 				SetFocus(GetDlgItem(hDlg, IDC_SCROLLPANE1));
@@ -7028,9 +7083,9 @@ BOOL FAR PASCAL ScrollDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam
 			}
 			value = GetDlgItemInt(hDlg, IDC_SCROLLPANE2, &errTrans, FALSE);
 
-			if (value < PANE2_SIZE)
+			if (!errTrans || value < PANE2_SIZE || value > 100000)
 			{
-				sprintf(tbuf, "Message scrollback minimum is %d!", PANE2_SIZE);
+				sprintf(tbuf, "Message scrollback must be between %d and 100000!", PANE2_SIZE);
 				MessageBox(hDlg, tbuf, "PDW Scrollback",MB_ICONERROR);
 				SendDlgItemMessage(hDlg,  IDC_SCROLLPANE2, EM_SETSEL, 0, -1);
 				SetFocus(GetDlgItem(hDlg, IDC_SCROLLPANE2));
@@ -8118,27 +8173,6 @@ BOOL FAR PASCAL FilterOptionsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 			}
 			else strcpy(Profile.filterfile, "");
 
-			strcpy(Profile.ColFilterfile, "");
-
-			if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+1)) strcat(Profile.ColFilterfile, "1");
-			if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+2)) strcat(Profile.ColFilterfile, "2");
-			if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+3)) strcat(Profile.ColFilterfile, "3");
-			if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+4)) strcat(Profile.ColFilterfile, "4");
-			if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+5)) strcat(Profile.ColFilterfile, "5");
-			if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+6)) strcat(Profile.ColFilterfile, "6");
-			if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+7)) strcat(Profile.ColFilterfile, "7");
-
-			Profile.filterfile_enabled  = state;
-			Profile.filterfile_use_date = date_state;
-
-			Profile.showtone		   = IsDlgButtonChecked(hDlg, IDC_FILTERTONE);		 // Show Tone-Only
-			Profile.shownumeric		   = IsDlgButtonChecked(hDlg, IDC_FILTERNUMERIC);	 // Show Numeric
-			Profile.showmisc		   = IsDlgButtonChecked(hDlg, IDC_FILTERBINARYHEX); // Show FLEX Binary/Hex data
-			Profile.filterbeep		   = IsDlgButtonChecked(hDlg, IDC_FILTERBEEP);		 // Enable filterbeep
-			Profile.filterwindowonly   = IsDlgButtonChecked(hDlg, IDC_FILTERWINDOWONLY);// Show filtered messages only in filterwindow
-			Profile.FilterWindowColors = IsDlgButtonChecked(hDlg, IDC_FILTERSCOLORS);	// Show label colors in filterwindow
-			Profile.FilterWindowExtra  = IsDlgButtonChecked(hDlg, IDC_FILTERSEXTRA);	// Show CMD/DESC/SEP/etc in filterwindow
-
 			// Command file stuff
 			GetDlgItemText(hDlg, IDC_FILTERCMDFILE, szFileCmd, MAX_FILE_LEN+1);
 
@@ -8151,19 +8185,45 @@ BOOL FAR PASCAL FilterOptionsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 				return (FALSE);
 			}
 
-			// Enable filter command file?
-			Profile.filter_cmd_file_enabled = cmd_state;
-			strcpy(Profile.filter_cmd, szFileCmd);
-
 			// Get filter Command args
 			GetDlgItemText(hDlg, IDC_FILTERCMDARGS, szCmdArgs, MAX_FILE_LEN+1);
 
-			strcpy(Profile.filter_cmd_args, szCmdArgs);
+			{
+				PdwSignalDecoderStateGuard decoderGuard;
+				if (pFilterFile)
+				{
+					fclose(pFilterFile);
+					pFilterFile = NULL;
+				}
+				strcpy(Profile.ColFilterfile, "");
+				if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+1)) strcat(Profile.ColFilterfile, "1");
+				if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+2)) strcat(Profile.ColFilterfile, "2");
+				if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+3)) strcat(Profile.ColFilterfile, "3");
+				if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+4)) strcat(Profile.ColFilterfile, "4");
+				if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+5)) strcat(Profile.ColFilterfile, "5");
+				if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+6)) strcat(Profile.ColFilterfile, "6");
+				if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+7)) strcat(Profile.ColFilterfile, "7");
 
-			Profile.LabelLog = IsDlgButtonChecked(hDlg, IDC_LABELLOG);
+				Profile.filterfile_enabled  = state;
+				Profile.filterfile_use_date = date_state;
 
-			Profile.LabelNewline = IsDlgButtonChecked(hDlg, IDC_LABELNEWLINE);
-			Profile.filter_default_type = SendDlgItemMessage(hDlg, IDC_FILTERDEFTYPE, CB_GETCURSEL, 0, 0L);
+				Profile.showtone		   = IsDlgButtonChecked(hDlg, IDC_FILTERTONE);		 // Show Tone-Only
+				Profile.shownumeric		   = IsDlgButtonChecked(hDlg, IDC_FILTERNUMERIC);	 // Show Numeric
+				Profile.showmisc		   = IsDlgButtonChecked(hDlg, IDC_FILTERBINARYHEX); // Show FLEX Binary/Hex data
+				Profile.filterbeep		   = IsDlgButtonChecked(hDlg, IDC_FILTERBEEP);		 // Enable filterbeep
+				Profile.filterwindowonly   = IsDlgButtonChecked(hDlg, IDC_FILTERWINDOWONLY);// Show filtered messages only in filterwindow
+				Profile.FilterWindowColors = IsDlgButtonChecked(hDlg, IDC_FILTERSCOLORS);	// Show label colors in filterwindow
+				Profile.FilterWindowExtra  = IsDlgButtonChecked(hDlg, IDC_FILTERSEXTRA);	// Show CMD/DESC/SEP/etc in filterwindow
+
+				// Enable filter command file?
+				Profile.filter_cmd_file_enabled = cmd_state;
+				strcpy(Profile.filter_cmd, szFileCmd);
+				strcpy(Profile.filter_cmd_args, szCmdArgs);
+
+				Profile.LabelLog = IsDlgButtonChecked(hDlg, IDC_LABELLOG);
+				Profile.LabelNewline = IsDlgButtonChecked(hDlg, IDC_LABELNEWLINE);
+				Profile.filter_default_type = SendDlgItemMessage(hDlg, IDC_FILTERDEFTYPE, CB_GETCURSEL, 0, 0L);
+			}
 
 			WriteSettings();
 
@@ -9816,6 +9876,7 @@ char *GetTestMail(int nLine)
 BOOL FAR PASCAL MailDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
 	static int nOldOptions ;
+	static PROFILE savedMailProfile = {};
 	int i;
 
 	switch (uMsg)
@@ -9823,6 +9884,7 @@ BOOL FAR PASCAL MailDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
 		case WM_INITDIALOG:
 
 		if (!CenterWindow(hDlg)) return (FALSE);
+		savedMailProfile = SnapshotProfile(Profile);
 
 		CheckDlgButton(hDlg, IDC_SMTP, Profile.SMTP) ;
 
@@ -9887,6 +9949,20 @@ BOOL FAR PASCAL MailDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
 				return (TRUE);
 
 			case IDCANCEL:
+				strcpy(Profile.szMailHost, savedMailProfile.szMailHost);
+				strcpy(Profile.szMailHeloDomain, savedMailProfile.szMailHeloDomain);
+				strcpy(Profile.szMailTo, savedMailProfile.szMailTo);
+				strcpy(Profile.szMailFrom, savedMailProfile.szMailFrom);
+				strcpy(Profile.szMailUser, savedMailProfile.szMailUser);
+				strcpy(Profile.szMailPassword, savedMailProfile.szMailPassword);
+				Profile.iMailPort = savedMailProfile.iMailPort;
+				Profile.nMailOptions = savedMailProfile.nMailOptions;
+				Profile.SMTP = savedMailProfile.SMTP;
+				Profile.ssl = savedMailProfile.ssl;
+				MailInit(Profile.szMailHost, Profile.szMailHeloDomain, Profile.szMailFrom,
+					Profile.szMailTo, Profile.szMailUser, Profile.szMailPassword,
+					Profile.iMailPort, Profile.nMailOptions);
+				SecureZeroMemory(savedMailProfile.szMailPassword, sizeof(savedMailProfile.szMailPassword));
 				EndDialog(hDlg, TRUE);
 				return (TRUE);
 
@@ -10362,6 +10438,7 @@ BOOL GetPrivateProfileSettings(LPCTSTR lpszAppTitle, LPCTSTR lpszIniPathName, PP
 	Profile.maximize_tmp		= Profile.maximize_flg;
 
 	pProfile->lang_mi_index		= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("LangIndex"), Profile.lang_mi_index, lpszIniPathName);
+	if (pProfile->lang_mi_index < 0 || pProfile->lang_mi_index > 9) pProfile->lang_mi_index = 0;
 	pProfile->confirmExit		= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("ConfirmExit"), Profile.confirmExit, lpszIniPathName);
 	pProfile->filterbeep		= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("FilterBeep"), Profile.filterbeep, lpszIniPathName);
 	pProfile->filterwindowonly	= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("FilterWindowOnly"), Profile.filterwindowonly, lpszIniPathName);
@@ -10404,6 +10481,8 @@ BOOL GetPrivateProfileSettings(LPCTSTR lpszAppTitle, LPCTSTR lpszIniPathName, PP
 	pProfile->fourlevel			= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("4LevelInterface"), Profile.fourlevel, lpszIniPathName);
 	pProfile->invert			= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("InvertData"), Profile.invert, lpszIniPathName);
 	pProfile->percent			= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("Percent"), Profile.percent, lpszIniPathName);
+	if (pProfile->percent < 10) pProfile->percent = 10;
+	if (pProfile->percent > 90) pProfile->percent = 90;
 	pProfile->comPortEnabled	= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("ComPortEnabled"), Profile.comPortEnabled, lpszIniPathName);
 	pProfile->comPortRS232		= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("ComPortRS232"), pProfile->comPortRS232, lpszIniPathName);
 
@@ -10562,8 +10641,14 @@ BOOL GetPrivateProfileSettings(LPCTSTR lpszAppTitle, LPCTSTR lpszIniPathName, PP
 
 	GetPrivateProfileString(lpszAppTitle, TEXT("EditFile"), "", pProfile->edit_save_file, MAX_FILE_LEN, lpszIniPathName);
 	pProfile->pane1_size		= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("Pane1Size"), pProfile->pane1_size, lpszIniPathName);
+	if (pProfile->pane1_size < PANE1_SIZE) pProfile->pane1_size = PANE1_SIZE;
+	if (pProfile->pane1_size > 100000) pProfile->pane1_size = 100000;
 	pProfile->pane2_size		= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("Pane2Size"), pProfile->pane2_size, lpszIniPathName);
+	if (pProfile->pane2_size < PANE2_SIZE) pProfile->pane2_size = PANE2_SIZE;
+	if (pProfile->pane2_size > 100000) pProfile->pane2_size = 100000;
 	pProfile->ScrollSpeed		= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("ScrollSpeed"), pProfile->ScrollSpeed, lpszIniPathName);
+	if (pProfile->ScrollSpeed != 0 && pProfile->ScrollSpeed != 1 && pProfile->ScrollSpeed != 5 && pProfile->ScrollSpeed != 10)
+		pProfile->ScrollSpeed = 5;
 
 	pProfile->ScreenColumns[0]	= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("ScreenCol1"), 1, lpszIniPathName);
 	pProfile->ScreenColumns[1]	= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("ScreenCol2"), 2, lpszIniPathName);
@@ -11470,8 +11555,11 @@ bool TryWriteSettings()
 		pdw::audio_profile::SettingsTransactionOutcome settingsOutcome =
 			pdw::audio_profile::SETTINGS_TRANSACTION_NOT_COMMITTED;
 		if (!generatedSettings.empty())
+		{
 			settingsOutcome = pdw::ini::WriteMergedSettingsFile(
 				szIniPathName, generatedSettings, error);
+			SecureZeroMemory(&generatedSettings[0], generatedSettings.size());
+		}
 		if (!pdw::audio_profile::SettingsTransactionCommitted(settingsOutcome))
 		{
 			std::string debug = "PDW settings save was not applied: " +
@@ -12011,6 +12099,13 @@ void OnMouseWheel(WPARAM wParam, int x, int y, RECT g_rect)
 		p.y = y;
 
 		hScrollWND   = WindowFromPoint(p);
+		if (hScrollWND != Pane1.hWnd && hScrollWND != Pane2.hWnd)
+		{
+			if (hCurrentHWND == Pane1.hWnd || hCurrentHWND == Pane2.hWnd)
+				hScrollWND = hCurrentHWND;
+			else
+				return;
+		}
 		bScrollingUp = ((short)HIWORD(wParam) > 0);
 
 		if (Profile.ScrollSpeed)
@@ -12477,12 +12572,12 @@ void SystemTrayWindow(bool bHideWindow)
 	}
 	else if (bTrayed)	// PH: Restore PDW-window from systemtray
 	{
+		Profile.minimize_flg=0;
+		bTrayed=false;
+
 		ShowWindow(ghWnd, Profile.maximize_flg ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
 		SetForegroundWindow(ghWnd);
 		SetFocus(ghWnd);
-
-		Profile.minimize_flg=0;
-		bTrayed=false;
 	}
 }
 
@@ -12528,6 +12623,8 @@ void SetNewWindowText(char *text)
 		if (used < destinationSize-1)
 			strncat(destination, value, destinationSize-1-used);
 	};
+	EnsureWindowTitleLock();
+	EnterCriticalSection(&g_windowTitleLock);
 	appendWindowText(title, sizeof(title), szWindowText[0]);
 
 	if (text && text[0]) appendWindowText(title, sizeof(title), text);
@@ -12543,6 +12640,7 @@ void SetNewWindowText(char *text)
 		}
 		strcpy(szWindowText[5], "");
 	}
+	LeaveCriticalSection(&g_windowTitleLock);
 	if (ghWnd && GetWindowThreadProcessId(ghWnd, NULL) != GetCurrentThreadId())
 	{
 		QueueDeferredWindowTitle(title);
@@ -12661,7 +12759,8 @@ void SelectByDoubleClick(HWND hWnd, PaneStruct *pane, int iPosition, int StartRo
 	const int offset = line_no * (LINE_SIZE + 1);
 	char *pchar = pane->buff_char;
 	if (pchar && iPosition >= 0 && iPosition < LINE_SIZE &&
-		line_no >= 0 && line_no < static_cast<int>(pane->buff_lines) &&
+		line_no >= 0 && line_no < static_cast<int>(pane->Bottom) &&
+		static_cast<size_t>(iPosition) < strnlen_s(pchar + offset, LINE_SIZE) &&
 		pchar[offset + iPosition] > 32)	// If user clicked on a character bigger than ASCII(32)
 	{
 		if ((GetKeyState(VK_SHIFT) & 0x80) && (StartRow == iLastRow))
@@ -12707,7 +12806,7 @@ void GoogleMaps(int iPosition)
 	bool lineAvailable = false;
 	PdwPaneDataEnter();
 	const int line_no = Pane1.iVscrollPos + iSelectionStartRow;
-	if (Pane1.buff_char && line_no >= 0 && line_no < static_cast<int>(Pane1.buff_lines))
+	if (Pane1.buff_char && line_no >= 0 && line_no < static_cast<int>(Pane1.Bottom))
 	{
 		memcpy(line, &Pane1.buff_char[line_no * (LINE_SIZE + 1)], LINE_SIZE);
 		line[LINE_SIZE] = '\0';
@@ -12753,11 +12852,11 @@ void GoogleMaps(int iPosition)
 		{
 			if (i < 4)
 			{
-				if (!isdigit(line[xx])) return;
+				if (!isdigit(static_cast<unsigned char>(line[xx]))) return;
 			}
 			else if (i < 6)
 			{
-				if (isdigit(line[xx])) return;
+				if (isdigit(static_cast<unsigned char>(line[xx]))) return;
 			}
 
 			if (line[xx]) szString[i] = line[xx];

@@ -92,7 +92,7 @@ public:
 	bool AppendSequenced(GatewayEvent event, long long& committedSequence, std::string& error);
 	void SetCancellation(const std::function<bool()>& cancelled);
 	bool EnforceRetention(const RetentionPolicy& policy, int& removed,
-		std::string& error);
+		std::string& error, bool* overMaximum = NULL);
 	bool GetStatistics(StoreStatistics& statistics, std::string& error);
 	bool Checkpoint(std::string& error);
 	const std::string& Path() const;

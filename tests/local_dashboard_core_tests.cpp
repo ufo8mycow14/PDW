@@ -77,7 +77,6 @@ int main()
 	int received = 0;
 	while ((received = recv(client, buffer, sizeof(buffer), 0)) > 0) response.append(buffer, received);
 	closesocket(client);
-	WSACleanup();
 	Expect(response.find("HTTP/1.1 200 OK") == 0 &&
 		response.find("\"local_only\":true") != std::string::npos,
 		"health endpoint confirms loopback-only listener");
@@ -92,6 +91,22 @@ int main()
 	closesocket(client);
 	Expect(response.find("HTTP/1.1 403 Forbidden") == 0,
 		"live dashboard rejects a DNS-rebinding Host header");
+
+	client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+	Expect(client != INVALID_SOCKET && connect(client, reinterpret_cast<sockaddr*>(&endpoint),
+		sizeof(endpoint)) == 0, "oversized-header client connects through loopback");
+	std::string oversized = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Padding: ";
+	oversized.append(9000, 'A');
+	oversized += "\r\n\r\n";
+	Expect(send(client, oversized.data(), static_cast<int>(oversized.size()), 0) ==
+		static_cast<int>(oversized.size()), "oversized header request sends");
+	response.clear();
+	while ((received = recv(client, buffer, sizeof(buffer), 0)) > 0) response.append(buffer, received);
+	closesocket(client);
+	WSACleanup();
+	Expect(response.find("HTTP/1.1 431 Request Header Fields Too Large") == 0,
+		"live dashboard delivers HTTP 431 without TCP reset when headers exceed 8 KiB");
+
 	server.Stop();
 	Expect(!server.IsRunning(), "dashboard listener stops cleanly");
 	std::cout << "Local dashboard core tests passed\n";

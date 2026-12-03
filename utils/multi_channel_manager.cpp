@@ -191,11 +191,10 @@ bool SaveChannels(const std::vector<ChannelConfig>& channels, std::string& error
 			return false;
 		}
 	}
-	if (!WritePrivateProfileStringA(NULL, NULL, NULL, szIniPathName))
-	{
-		error = "Windows could not flush the guarded channel configuration.";
-		return false;
-	}
+	// WritePrivateProfileStringA(NULL, NULL, NULL, file) flushes the INI cache
+	// and always returns FALSE by Win32 specification; LoadChannels() below
+	// verifies that the flushed disk contents match the requested channels.
+	(void)WritePrivateProfileStringA(NULL, NULL, NULL, szIniPathName);
 	const std::vector<ChannelConfig> persisted = LoadChannels();
 	for (unsigned int index = 0; index < MAX_CHANNELS; ++index)
 		if (!SameChannel(channels[index], persisted[index]))
@@ -364,6 +363,9 @@ bool ConfigureWorkerFromCommandLine(const char* commandLine)
 	Profile.stat_file_enabled = 0;
 	Profile.filter_cmd_file_enabled = 0;
 	Profile.filterbeep = 0;
+	Profile.gatewayOutboxEnabled = 0;
+	Profile.BlockDuplicate &= ~0x04;
+	Profile.FlexTIME = 0;
 	for (FILTERLIST::iterator filter = Profile.filters.begin(); filter != Profile.filters.end(); ++filter)
 	{
 		filter->cmd_enabled = 0;

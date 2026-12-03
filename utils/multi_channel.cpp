@@ -7,6 +7,7 @@
 
 #include "headers\pdw.h"
 #include "headers\resource.h"
+#include "headers\ui_theme.h"
 #include "multi_channel_manager.h"
 
 namespace
@@ -30,7 +31,7 @@ namespace
 		LVCOLUMNA item = {};
 		item.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
 		item.iSubItem = column;
-		item.cx = width;
+		item.cx = PdwWindowScale(list, width);
 		item.pszText = const_cast<char*>(text);
 		ListView_InsertColumn(list, column, &item);
 	}
@@ -109,6 +110,7 @@ BOOL FAR PASCAL MultiChannelDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM 
 		{
 			state = new DialogState();
 			SetWindowLongPtr(hDlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
+			CenterWindow(hDlg);
 			HWND list = GetDlgItem(hDlg, IDC_MULTI_LIST);
 			ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
 			AddColumn(list, 0, "Slot", 38); AddColumn(list, 1, "On", 34);
@@ -125,6 +127,11 @@ BOOL FAR PASCAL MultiChannelDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM 
 			if (state && reinterpret_cast<LPNMHDR>(lParam)->idFrom == IDC_MULTI_LIST &&
 				reinterpret_cast<LPNMHDR>(lParam)->code == LVN_ITEMCHANGED)
 			{
+				const NMLISTVIEW* item = reinterpret_cast<const NMLISTVIEW*>(lParam);
+				if ((item->uChanged & LVIF_STATE) == 0 ||
+					((item->uNewState ^ item->uOldState) & LVIS_SELECTED) == 0 ||
+					(item->uNewState & LVIS_SELECTED) == 0)
+					return TRUE;
 				const int selectedIndex = ListView_GetNextItem(GetDlgItem(hDlg, IDC_MULTI_LIST), -1, LVNI_SELECTED);
 				if (selectedIndex >= 0 && selectedIndex < 4 && selectedIndex != state->selectedIndex)
 				{

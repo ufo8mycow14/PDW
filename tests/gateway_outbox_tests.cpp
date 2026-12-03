@@ -382,6 +382,30 @@ namespace
 
 		const std::string impossible = "Z:\\PDW-SYNTHETIC-MISSING\\gateway.sqlite3";
 		Expect(!store.Open(impossible, error), "unwritable or missing path fails independently");
+
+		const std::string hashPath = TempPath("chan#1");
+		RemoveDatabase(hashPath);
+		Expect(store.Open(hashPath, error), "outbox with # in path opens");
+		long long committedSeq = 0;
+		Expect(store.AppendSequenced(SyntheticEvent(10, "FLEX", "SYNTHETIC HASH PATH"), committedSeq, error),
+			"append succeeds on # path");
+		long long roLast = 0;
+		Expect(pdw::gateway::VerifyGatewayReadOnlyAccess(hashPath, roLast, error) && roLast == 1,
+			"VerifyGatewayReadOnlyAccess handles literal # in Windows path");
+		sqlite3* activeReader = NULL;
+		Expect(sqlite3_open_v2(hashPath.c_str(), &activeReader, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK,
+			"concurrent reader opens # path");
+		sqlite3_stmt* holdStmt = NULL;
+		Expect(sqlite3_prepare_v2(activeReader, "SELECT receiver_sequence FROM gateway_events;", -1, &holdStmt, NULL) == SQLITE_OK &&
+			sqlite3_step(holdStmt) == SQLITE_ROW, "reader holds active WAL snapshot");
+		bool overMax = true;
+		Expect(store.Checkpoint(error), "Checkpoint falls back to PASSIVE without failing while reader holds snapshot");
+		Expect(store.EnforceRetention(policy, removed, error, &overMax) && !overMax,
+			"EnforceRetention succeeds without false overMaximum while reader holds snapshot");
+		sqlite3_finalize(holdStmt);
+		sqlite3_close_v2(activeReader);
+		store.Close();
+		RemoveDatabase(hashPath);
 	}
 
 	void ConfigureManager(const std::string& path, bool enabled)

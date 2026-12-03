@@ -47,12 +47,18 @@ float ClampCutoff(float cutoffHz, std::uint32_t inputSampleRate,
 }
 
 unsigned int EstimateTapCount(std::uint32_t inputSampleRate,
-	std::uint32_t outputSampleRate, float cutoffHz, float attenuationDb)
+	std::uint32_t outputSampleRate, float cutoffHz, float attenuationDb,
+	float transitionBandwidthHz = 0.0f)
 {
 	const double stopBandEdge = 0.5 * static_cast<double>((std::min)(
 		inputSampleRate, outputSampleRate));
-	const double transitionHz = (std::max)(100.0,
+	double transitionHz = (std::max)(100.0,
 		stopBandEdge - static_cast<double>(cutoffHz));
+	if (transitionBandwidthHz > 0.0f)
+	{
+		transitionHz = (std::max)(100.0, (std::min)(transitionHz,
+			static_cast<double>(transitionBandwidthHz)));
+	}
 	const double estimate = (static_cast<double>(attenuationDb) - 8.0) *
 		static_cast<double>(inputSampleRate) / (14.36 * transitionHz);
 	unsigned int taps = static_cast<unsigned int>(std::ceil((std::max)(31.0, estimate)));
@@ -76,14 +82,15 @@ std::uint32_t ChooseDemodulatorRate(std::uint32_t iqSampleRate,
 PolyphaseFirResampler::PolyphaseFirResampler()
 	: inputSampleRate_(1), outputSampleRate_(1), tapCount_(31),
 	  halfTapCount_(15), phaseCount_(64), inputSamplesPerOutput_(1.0),
-	  nextOutputTime_(0.0), bufferStartIndex_(0), totalInputSamples_(0)
+	  nextOutputTime_(0.0), readOffset_(0), bufferStartIndex_(0), totalInputSamples_(0)
 {
 	BuildPhaseBank(0.45f, 60.0f);
 }
 
 void PolyphaseFirResampler::Configure(std::uint32_t inputSampleRate,
 	std::uint32_t outputSampleRate, float cutoffHz,
-	float stopBandAttenuationDb, unsigned int phaseCount)
+	float stopBandAttenuationDb, unsigned int phaseCount,
+	float transitionBandwidthHz)
 {
 	inputSampleRate_ = inputSampleRate ? inputSampleRate : 1;
 	outputSampleRate_ = outputSampleRate ? outputSampleRate : inputSampleRate_;
@@ -93,7 +100,7 @@ void PolyphaseFirResampler::Configure(std::uint32_t inputSampleRate,
 		(std::min)(stopBandAttenuationDb, 100.0f));
 	cutoffHz = ClampCutoff(cutoffHz, inputSampleRate_, outputSampleRate_);
 	tapCount_ = EstimateTapCount(inputSampleRate_, outputSampleRate_, cutoffHz,
-		stopBandAttenuationDb);
+		stopBandAttenuationDb, transitionBandwidthHz);
 	halfTapCount_ = tapCount_ / 2;
 	inputSamplesPerOutput_ = static_cast<double>(inputSampleRate_) /
 		static_cast<double>(outputSampleRate_);
@@ -151,21 +158,29 @@ void PolyphaseFirResampler::BuildPhaseBank(float cutoffHz,
 void PolyphaseFirResampler::Reset()
 {
 	nextOutputTime_ = 0.0;
+	readOffset_ = 0;
 	bufferStartIndex_ = 0;
 	totalInputSamples_ = 0;
 	buffer_.clear();
 }
 
 void PolyphaseFirResampler::Process(const ComplexSample* samples,
-	std::size_t sampleCount, std::vector<ComplexSample>& output)
+	std::size_t sampleCount, std::vector<ComplexSample>& output, bool realOnly)
 {
 	if (!samples || sampleCount == 0) return;
-	if (buffer_.empty()) bufferStartIndex_ = totalInputSamples_;
+	if (readOffset_ == buffer_.size())
+	{
+		buffer_.clear();
+		readOffset_ = 0;
+		bufferStartIndex_ = totalInputSamples_;
+	}
 	buffer_.insert(buffer_.end(), samples, samples + sampleCount);
 	totalInputSamples_ += sampleCount;
 
+	const std::size_t activeSamples = buffer_.size() - readOffset_;
+	if (activeSamples == 0) return;
 	const std::int64_t lastAvailableIndex = static_cast<std::int64_t>(
-		bufferStartIndex_ + buffer_.size() - 1);
+		bufferStartIndex_ + activeSamples - 1);
 	for (;;)
 	{
 		std::int64_t centerIndex = static_cast<std::int64_t>(
@@ -185,13 +200,10 @@ void PolyphaseFirResampler::Process(const ComplexSample* samples,
 				lastAvailableIndex) break;
 		}
 
-		double sumI = 0.0;
-		double sumQ = 0.0;
+		float sumI = 0.0f;
+		float sumQ = 0.0f;
 		const std::size_t coefficientBase = static_cast<std::size_t>(phase) *
 			tapCount_;
-		// The look-ahead check above already bounds the last tap. Clip the
-		// leading zero-padding once, keeping the original accumulation order,
-		// instead of doing three 64-bit bounds checks for every multiply.
 		const std::int64_t firstSampleOffset = centerIndex -
 			static_cast<std::int64_t>(halfTapCount_) -
 			static_cast<std::int64_t>(bufferStartIndex_);
@@ -200,17 +212,57 @@ void PolyphaseFirResampler::Process(const ComplexSample* samples,
 			(std::max)(std::int64_t(0), -firstSampleOffset)));
 		if (firstTap < tapCount_)
 		{
-			const ComplexSample* sample = &buffer_[static_cast<std::size_t>(firstSampleOffset + firstTap)];
+			const ComplexSample* sample = &buffer_[readOffset_ +
+				static_cast<std::size_t>(firstSampleOffset + firstTap)];
 			const float* coefficient = &coefficients_[coefficientBase + firstTap];
-			for (unsigned int tap = firstTap; tap < tapCount_; ++tap, ++sample, ++coefficient)
+			const unsigned int count = tapCount_ - firstTap;
+			unsigned int idx = 0;
+			if (realOnly)
 			{
-				sumI += static_cast<double>(sample->i) * *coefficient;
-				sumQ += static_cast<double>(sample->q) * *coefficient;
+				float i0 = 0.0f, i1 = 0.0f, i2 = 0.0f, i3 = 0.0f;
+				for (; idx + 4 <= count; idx += 4)
+				{
+					i0 += sample[idx].i * coefficient[idx];
+					i1 += sample[idx + 1].i * coefficient[idx + 1];
+					i2 += sample[idx + 2].i * coefficient[idx + 2];
+					i3 += sample[idx + 3].i * coefficient[idx + 3];
+				}
+				sumI = (i0 + i1) + (i2 + i3);
+				for (; idx < count; ++idx)
+					sumI += sample[idx].i * coefficient[idx];
+			}
+			else
+			{
+				float i0 = 0.0f, i1 = 0.0f, i2 = 0.0f, i3 = 0.0f;
+				float q0 = 0.0f, q1 = 0.0f, q2 = 0.0f, q3 = 0.0f;
+				for (; idx + 4 <= count; idx += 4)
+				{
+					const float c0 = coefficient[idx];
+					const float c1 = coefficient[idx + 1];
+					const float c2 = coefficient[idx + 2];
+					const float c3 = coefficient[idx + 3];
+					i0 += sample[idx].i * c0;
+					q0 += sample[idx].q * c0;
+					i1 += sample[idx + 1].i * c1;
+					q1 += sample[idx + 1].q * c1;
+					i2 += sample[idx + 2].i * c2;
+					q2 += sample[idx + 2].q * c2;
+					i3 += sample[idx + 3].i * c3;
+					q3 += sample[idx + 3].q * c3;
+				}
+				sumI = (i0 + i1) + (i2 + i3);
+				sumQ = (q0 + q1) + (q2 + q3);
+				for (; idx < count; ++idx)
+				{
+					const float c = coefficient[idx];
+					sumI += sample[idx].i * c;
+					sumQ += sample[idx].q * c;
+				}
 			}
 		}
 		ComplexSample filtered;
-		filtered.i = static_cast<float>(sumI);
-		filtered.q = static_cast<float>(sumQ);
+		filtered.i = sumI;
+		filtered.q = sumQ;
 		output.push_back(filtered);
 		nextOutputTime_ += inputSamplesPerOutput_;
 	}
@@ -223,10 +275,21 @@ void PolyphaseFirResampler::Process(const ComplexSample* samples,
 	{
 		const std::uint64_t removable = static_cast<std::uint64_t>(earliestNeeded) -
 			bufferStartIndex_;
+		const std::size_t currentActive = buffer_.size() - readOffset_;
 		const std::size_t removeCount = static_cast<std::size_t>((std::min)(
-			removable, static_cast<std::uint64_t>(buffer_.size())));
-		buffer_.erase(buffer_.begin(), buffer_.begin() + removeCount);
+			removable, static_cast<std::uint64_t>(currentActive)));
+		readOffset_ += removeCount;
 		bufferStartIndex_ += removeCount;
+		if (readOffset_ == buffer_.size())
+		{
+			buffer_.clear();
+			readOffset_ = 0;
+		}
+		else if (readOffset_ >= 4096 && readOffset_ * 2 >= buffer_.size())
+		{
+			buffer_.erase(buffer_.begin(), buffer_.begin() + readOffset_);
+			readOffset_ = 0;
+		}
 	}
 }
 
@@ -252,7 +315,7 @@ unsigned int PolyphaseFirResampler::phaseCount() const
 
 RtlSignalConditioner::RtlSignalConditioner()
 	: iqSampleRate_(1024000), audioSampleRate_(48000), nfmCutoffHz_(DefaultNfmBandwidthHz),
-	  demodulatorSampleRate_(96000), havePreviousIq_(false)
+	  demodulatorSampleRate_(96000), channelFilterEnabled_(false), havePreviousIq_(false)
 {
 	previousIq_.i = 0.0f;
 	previousIq_.q = 0.0f;
@@ -263,7 +326,7 @@ RtlSignalConditioner::RtlSignalConditioner(std::uint32_t iqSampleRate,
 	std::uint32_t audioSampleRate, std::uint32_t nfmCutoffHz)
 	: iqSampleRate_(iqSampleRate), audioSampleRate_(audioSampleRate),
 	  nfmCutoffHz_(nfmCutoffHz), demodulatorSampleRate_(96000),
-	  havePreviousIq_(false)
+	  channelFilterEnabled_(false), havePreviousIq_(false)
 {
 	previousIq_.i = 0.0f;
 	previousIq_.q = 0.0f;
@@ -289,6 +352,26 @@ void RtlSignalConditioner::Configure(std::uint32_t iqSampleRate,
 	const float iqCutoff = (std::min)(static_cast<float>(nfmCutoffHz_),
 		static_cast<float>(demodulatorSampleRate_) * 0.40f);
 	iqResampler_.Configure(iqSampleRate_, demodulatorSampleRate_, iqCutoff);
+
+	// The decimation stage rejects aliases around demodulatorSampleRate_, but
+	// its transition band extends to 0.5 * demodulatorSampleRate_ (48 kHz).
+	// Apply a steep linear-phase complex channel filter at the intermediate
+	// rate before the non-linear atan2 discriminator so adjacent-channel energy
+	// and wideband RF noise cannot trigger FM threshold phase clicks.
+	channelFilterEnabled_ = processing_.demodulation != RADIO_WFM &&
+		demodulatorSampleRate_ >= 32000;
+	if (channelFilterEnabled_)
+	{
+		const float desiredCutoff = processing_.demodulation == RADIO_AM
+			? static_cast<float>(nfmCutoffHz_)
+			: (std::max)(6800.0f, static_cast<float>(nfmCutoffHz_) * 0.60f);
+		const float channelCutoff = (std::min)(desiredCutoff,
+			static_cast<float>(demodulatorSampleRate_) * 0.40f);
+		const float channelTransition = (std::max)(2000.0f,
+			(std::min)(4000.0f, channelCutoff * 0.48f));
+		channelFilter_.Configure(demodulatorSampleRate_, demodulatorSampleRate_,
+			channelCutoff, 60.0f, 8, channelTransition);
+	}
 	const std::uint32_t limitingAudioRate = (std::min)(demodulatorSampleRate_,
 		audioSampleRate_);
 	const float audioCutoff = (std::min)(processing_.demodulation == RADIO_WFM
@@ -303,6 +386,7 @@ void RtlSignalConditioner::Configure(std::uint32_t iqSampleRate,
 void RtlSignalConditioner::Reset()
 {
 	iqResampler_.Reset();
+	channelFilter_.Reset();
 	audioResampler_.Reset();
 	previousIq_.i = 0.0f;
 	previousIq_.q = 0.0f;
@@ -320,73 +404,128 @@ void RtlSignalConditioner::ProcessUnsignedIq(const unsigned char* iqBytes,
 	audio.clear();
 	if (!iqBytes || !byteCount) return;
 
-	inputScratch_.clear();
-	inputScratch_.reserve(byteCount / 2);
-	for (std::size_t byte = 0; byte < byteCount;)
+	struct ByteLut
 	{
-		if (!havePendingI_) { pendingI_ = iqBytes[byte++]; havePendingI_ = true; }
-		if (byte == byteCount) break;
-		ComplexSample sample;
-		sample.i = (static_cast<int>(pendingI_) - 127.5f) / 128.0f;
-		sample.q = (static_cast<int>(iqBytes[byte++]) - 127.5f) / 128.0f;
+		float values[256];
+		ByteLut()
+		{
+			for (int index = 0; index < 256; ++index)
+				values[index] = (static_cast<float>(index) - 127.5f) * (1.0f / 128.0f);
+		}
+	};
+	static const ByteLut kByteLut;
+
+	const std::size_t totalBytesWithPending = byteCount + (havePendingI_ ? 1u : 0u);
+	const std::size_t pairCount = totalBytesWithPending / 2u;
+	inputScratch_.resize(pairCount);
+	std::size_t byte = 0;
+	std::size_t outPair = 0;
+	if (havePendingI_ && byte < byteCount)
+	{
+		inputScratch_[outPair].i = kByteLut.values[pendingI_];
+		inputScratch_[outPair].q = kByteLut.values[iqBytes[byte++]];
+		++outPair;
 		havePendingI_ = false;
-		inputScratch_.push_back(sample);
+	}
+	const std::size_t remainingPairs = (byteCount - byte) / 2u;
+	if (remainingPairs > 0)
+	{
+		ComplexSample* dst = &inputScratch_[outPair];
+		const unsigned char* src = iqBytes + byte;
+		for (std::size_t index = 0; index < remainingPairs; ++index)
+		{
+			dst[index].i = kByteLut.values[src[index * 2]];
+			dst[index].q = kByteLut.values[src[index * 2 + 1]];
+		}
+		byte += remainingPairs * 2u;
+	}
+	if (byte < byteCount)
+	{
+		pendingI_ = iqBytes[byte];
+		havePendingI_ = true;
 	}
 	if (inputScratch_.empty()) return;
 
-	filteredIqScratch_.clear();
-	filteredIqScratch_.reserve(static_cast<std::size_t>(inputScratch_.size()) *
-		demodulatorSampleRate_ / iqSampleRate_ + 2);
-	iqResampler_.Process(&inputScratch_[0], inputScratch_.size(), filteredIqScratch_);
+	if (channelFilterEnabled_)
+	{
+		decimatedIqScratch_.clear();
+		decimatedIqScratch_.reserve(static_cast<std::size_t>(inputScratch_.size()) *
+			demodulatorSampleRate_ / iqSampleRate_ + 2);
+		iqResampler_.Process(&inputScratch_[0], inputScratch_.size(), decimatedIqScratch_);
+		if (decimatedIqScratch_.empty()) return;
+		filteredIqScratch_.clear();
+		filteredIqScratch_.reserve(decimatedIqScratch_.size());
+		channelFilter_.Process(&decimatedIqScratch_[0], decimatedIqScratch_.size(),
+			filteredIqScratch_);
+	}
+	else
+	{
+		filteredIqScratch_.clear();
+		filteredIqScratch_.reserve(static_cast<std::size_t>(inputScratch_.size()) *
+			demodulatorSampleRate_ / iqSampleRate_ + 2);
+		iqResampler_.Process(&inputScratch_[0], inputScratch_.size(), filteredIqScratch_);
+	}
 	if (filteredIqScratch_.empty()) return;
 
-	discriminatorScratch_.clear();
-	discriminatorScratch_.reserve(filteredIqScratch_.size());
-	for (std::vector<ComplexSample>::const_iterator sample = filteredIqScratch_.begin();
-		sample != filteredIqScratch_.end(); ++sample)
+	const std::size_t iqCount = filteredIqScratch_.size();
+	const std::size_t demodCount = havePreviousIq_ ? iqCount : (iqCount - 1u);
+	if (demodCount == 0)
 	{
-		const bool gateOpen = squelch_.Observe(sample->i, sample->q);
+		previousIq_ = filteredIqScratch_[0];
+		havePreviousIq_ = true;
+		return;
+	}
+	discriminatorScratch_.resize(demodCount);
+	const bool isAm = processing_.demodulation == RADIO_AM;
+	const bool squelchEnabled = processing_.squelchEnabled;
+	// Express discriminator output as a fraction of the configured NFM cutoff.
+	const float discriminatorScale = static_cast<float>(
+		static_cast<double>(demodulatorSampleRate_) /
+		(2.0 * PI * static_cast<double>(nfmCutoffHz_)));
+	const float amAlpha = isAm
+		? (1.0f - std::exp(-2.0f * static_cast<float>(PI) * 20.0f /
+			static_cast<float>(demodulatorSampleRate_)))
+		: 0.0f;
+
+	std::size_t writeIndex = 0;
+	for (std::size_t index = 0; index < iqCount; ++index)
+	{
+		const ComplexSample current = filteredIqScratch_[index];
+		const bool gateOpen = squelchEnabled ? squelch_.Observe(current.i, current.q) : true;
 		if (havePreviousIq_)
 		{
-			const float cross = previousIq_.i * sample->q - previousIq_.q * sample->i;
-			const float dot = previousIq_.i * sample->i + previousIq_.q * sample->q;
 			ComplexSample demodulated;
-			// Express discriminator output as a fraction of the configured NFM
-			// cutoff. Unlike the legacy per-IQ-sample phase value, this keeps
-			// decoder level stable when the operator changes the IQ sample rate.
-			const double frequencyScale = static_cast<double>(demodulatorSampleRate_) /
-				(2.0 * static_cast<double>(nfmCutoffHz_));
-			demodulated.i = static_cast<float>(
-				std::atan2(cross, dot) / PI * frequencyScale);
-			if (processing_.demodulation == RADIO_AM)
+			if (isAm)
 			{
-				const float envelope = std::sqrt(sample->i * sample->i + sample->q * sample->q);
-				const float alpha = 1.0f - std::exp(-2.0f * static_cast<float>(PI) * 20.0f /
-					static_cast<float>(demodulatorSampleRate_));
-				amCarrier_ += alpha * (envelope - amCarrier_);
+				const float envelope = std::sqrt(current.i * current.i + current.q * current.q);
+				amCarrier_ += amAlpha * (envelope - amCarrier_);
 				demodulated.i = envelope - amCarrier_;
 			}
-			// Carry gate timing through the same resampler as the audio.
-			demodulated.q = processing_.squelchEnabled && gateOpen ? 1.0f : 0.0f;
-			discriminatorScratch_.push_back(demodulated);
+			else
+			{
+				const float cross = previousIq_.i * current.q - previousIq_.q * current.i;
+				const float dot = previousIq_.i * current.i + previousIq_.q * current.q;
+				demodulated.i = std::atan2f(cross, dot) * discriminatorScale;
+			}
+			demodulated.q = squelchEnabled && gateOpen ? 1.0f : 0.0f;
+			discriminatorScratch_[writeIndex++] = demodulated;
 		}
-		previousIq_ = *sample;
+		previousIq_ = current;
 		havePreviousIq_ = true;
 	}
-	if (discriminatorScratch_.empty()) return;
 
 	resampledAudioScratch_.clear();
 	resampledAudioScratch_.reserve(static_cast<std::size_t>(discriminatorScratch_.size()) *
 		audioSampleRate_ / demodulatorSampleRate_ + 2);
 	audioResampler_.Process(&discriminatorScratch_[0], discriminatorScratch_.size(),
-		resampledAudioScratch_);
-	audio.reserve(resampledAudioScratch_.size());
-	for (std::vector<ComplexSample>::const_iterator sample = resampledAudioScratch_.begin();
-		sample != resampledAudioScratch_.end(); ++sample)
-		audio.push_back(ClampNormalized(sample->i));
+		resampledAudioScratch_, !squelchEnabled);
+	const std::size_t outCount = resampledAudioScratch_.size();
+	audio.resize(outCount);
+	for (std::size_t index = 0; index < outCount; ++index)
+		audio[index] = ClampNormalized(resampledAudioScratch_[index].i);
 	audioProcessor_.Process(audio);
-	if (processing_.squelchEnabled)
-		for (std::size_t index = 0; index < audio.size(); ++index)
+	if (squelchEnabled)
+		for (std::size_t index = 0; index < outCount; ++index)
 			if (resampledAudioScratch_[index].q < 0.5f) audio[index] = 0.0f;
 }
 

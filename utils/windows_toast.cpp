@@ -146,7 +146,17 @@ bool WindowsToast::Initialize(std::string& error)
 {
 	error.clear();
 	if (state_->initialized) return true;
-	state_->module = LoadLibraryW(L"runtimeobject.dll");
+	state_->module = LoadLibraryExW(L"runtimeobject.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+	if (!state_->module && GetLastError() == ERROR_INVALID_PARAMETER)
+	{
+		wchar_t systemDir[MAX_PATH] = {};
+		const UINT len = GetSystemDirectoryW(systemDir, _countof(systemDir));
+		if (len > 0 && len + 19 < _countof(systemDir))
+		{
+			wcscat_s(systemDir, _countof(systemDir), L"\\runtimeobject.dll");
+			state_->module = LoadLibraryW(systemDir);
+		}
+	}
 	if (!state_->module)
 	{
 		error = "Windows notifications are not available on this Windows version.";

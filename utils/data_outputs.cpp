@@ -401,6 +401,7 @@ namespace
 			const bool success = secretReady &&
 				g_mysql.Open(config.mysqlDsn, config.mysqlUsername, password, config.mysqlTable, error) &&
 				g_mysql.Write(event, error);
+			if (task.test) g_mysql.Close();
 			WipeString(password);
 			SetAdapterStatus(TARGET_MYSQL, success, success ? "MySQL ODBC message stored." : "MySQL ODBC: " + error);
 		}

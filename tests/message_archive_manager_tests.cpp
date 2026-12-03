@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
 #include <thread>
@@ -294,8 +295,9 @@ int main()
 	const std::string capcodesJson = MessageArchiveBuildCapcodesJson(std::string());
 	Expect(capcodesJson.find("\"filter_enabled\":false") != std::string::npos &&
 		capcodesJson.find("\"output_routing_configured\":true") != std::string::npos &&
-		capcodesJson.find("\"output_routes\":") != std::string::npos,
-		"capcode API exposes the new filter and output-routing state additively");
+		capcodesJson.find("\"output_routes\":") != std::string::npos &&
+		capcodesJson.find("\"id\":0") == std::string::npos,
+		"capcode API exposes committed non-zero IDs and output-routing state");
 
 	pdw::publishing::PublishEvent event;
 	event.id = "queued-event-1";
@@ -459,6 +461,199 @@ int main()
 		Profile.filters.size() == 1 && Profile.filters[0].hitcounter == 9 &&
 		Profile.filters[0].output_routing_configured == 0 && Profile.filters[0].smtp == 1,
 		"configuration restore preserves legacy routing while reloading directory rules immediately");
+	{
+		std::vector<pdw::archive::CapcodeEntry> beforeMissing;
+		Expect(MessageArchiveListCapcodes(std::string(), beforeMissing, error) &&
+			beforeMissing.size() == 1 && beforeMissing[0].protocol == "POCSAG",
+			"capture the existing rule before missing-only import");
+		const pdw::archive::CapcodeEntry originalPocsag = beforeMissing[0];
+		pdw::archive::CapcodeEntry dormantAny;
+		dormantAny.protocol.clear();
+		dormantAny.address = "7654321";
+		dormantAny.displayName = "Existing dormant Any rule";
+		dormantAny.enabled = false;
+		dormantAny.filterType = 0;
+		Expect(MessageArchiveUpsertCapcode(dormantAny, error),
+			"insert dormant Any-protocol collision fixture");
+		pdw::archive::CapcodeEntry activeAny;
+		activeAny.protocol.clear();
+		activeAny.address = "8765432";
+		activeAny.displayName = "Existing active Any rule";
+		activeAny.filterType = 0;
+		Expect(MessageArchiveUpsertCapcode(activeAny, error),
+			"insert active Any-protocol runtime fixture");
+		std::vector<pdw::archive::CapcodeEntry> beforeReload;
+		Expect(MessageArchiveListCapcodes(std::string(), beforeReload, error),
+			"read Any-protocol runtime fixture IDs");
+		long long activeAnyId = 0;
+		for (std::vector<pdw::archive::CapcodeEntry>::const_iterator item = beforeReload.begin();
+			item != beforeReload.end(); ++item)
+			if (item->address == activeAny.address && item->protocol.empty()) activeAnyId = item->id;
+		Expect(activeAnyId > 0 && MessageArchiveReloadRuntimeFilters(error),
+			"publish the active Any-protocol runtime fixture");
+		for (std::vector<FILTER>::iterator filter = Profile.filters.begin();
+			filter != Profile.filters.end(); ++filter)
+		{
+			if (filter->directory_id == originalPocsag.id)
+			{
+				filter->hitcounter = 14;
+				std::strcpy(filter->lasthit_date, "27-11-26");
+				std::strcpy(filter->lasthit_time, "10:45:00");
+			}
+			else if (filter->directory_id == activeAnyId)
+			{
+				filter->hitcounter = 20 + filter->type;
+				std::strcpy(filter->lasthit_date, "27-11-26");
+				char time[16] = {};
+				snprintf(time, sizeof(time), "10:45:%02d", filter->type);
+				std::strcpy(filter->lasthit_time, time);
+			}
+		}
+		std::vector<pdw::archive::CapcodeEntry> candidates;
+		pdw::archive::CapcodeEntry existing;
+		existing.protocol = "POCSAG";
+		existing.address = "1110001";
+		existing.displayName = "Feed must not replace this";
+		existing.filterType = POCSAG_FILTER;
+		candidates.push_back(existing);
+		pdw::archive::CapcodeEntry sameAddressFlex(existing);
+		sameAddressFlex.protocol = "FLEX";
+		sameAddressFlex.filterType = FLEX_FILTER;
+		candidates.push_back(sameAddressFlex);
+		pdw::archive::CapcodeEntry longFlex(sameAddressFlex);
+		longFlex.address = "123456789";
+		candidates.push_back(longFlex);
+		pdw::archive::CapcodeEntry anyCollision(existing);
+		anyCollision.address = "7654321";
+		candidates.push_back(anyCollision);
+		pdw::archive::CapcodeEntry invalid(sameAddressFlex);
+		invalid.address = "12345-7";
+		candidates.push_back(invalid);
+		pdw::archive::CapcodeAddMissingStats stats;
+		Expect(MessageArchiveAddMissingCapcodes(candidates, stats, error) &&
+			stats.added == 2 && stats.skippedExisting == 2 &&
+			stats.skippedUnsupported == 1,
+			"missing-only import inserts only supported new protocol/address pairs");
+		std::vector<pdw::archive::CapcodeEntry> afterImport;
+		Expect(MessageArchiveListCapcodes(std::string(), afterImport, error) &&
+			afterImport.size() == 5,
+			"missing-only import preserves dormant Any rule and adds FLEX rows");
+		const pdw::archive::CapcodeEntry* preserved = NULL;
+		const pdw::archive::CapcodeEntry* insertedFlex = NULL;
+		const pdw::archive::CapcodeEntry* insertedLongFlex = NULL;
+		for (std::vector<pdw::archive::CapcodeEntry>::const_iterator item = afterImport.begin();
+			item != afterImport.end(); ++item)
+		{
+			if (item->protocol == "POCSAG") preserved = &*item;
+			else if (item->address == "1110001") insertedFlex = &*item;
+			else if (item->address == "123456789") insertedLongFlex = &*item;
+		}
+		Expect(preserved != NULL,
+			"missing-only import retains the original POCSAG directory rule");
+		Expect(preserved->id == originalPocsag.id &&
+			preserved->displayName == originalPocsag.displayName &&
+			preserved->agency == originalPocsag.agency &&
+			preserved->notes == originalPocsag.notes,
+			"missing-only import leaves existing display metadata untouched");
+		Expect(preserved->hitCounter == originalPocsag.hitCounter &&
+			preserved->lastHitDate == originalPocsag.lastHitDate &&
+			preserved->lastHitTime == originalPocsag.lastHitTime,
+			"missing-only import leaves existing persisted hit statistics untouched");
+		Expect(insertedFlex && insertedLongFlex &&
+			insertedFlex->outputRoutingConfigured && insertedFlex->outputRoutes == 0 &&
+			insertedFlex->filterEnabled && !insertedFlex->reject &&
+			!insertedFlex->separateFileEnabled &&
+			insertedLongFlex->protocol == "FLEX" &&
+			Profile.filters.size() == 8,
+			"missing-only import publishes clean local-only POCSAG/FLEX runtime filters");
+		bool retainedRuntimeHit = false;
+		std::map<int, unsigned int> retainedAnyHits;
+		for (std::vector<FILTER>::const_iterator filter = Profile.filters.begin();
+			filter != Profile.filters.end(); ++filter)
+		{
+			if (filter->directory_id == preserved->id)
+				retainedRuntimeHit = filter->hitcounter == 14 &&
+					std::strcmp(filter->lasthit_date, "27-11-26") == 0 &&
+					std::strcmp(filter->lasthit_time, "10:45:00") == 0;
+			if (filter->directory_id == activeAnyId)
+				retainedAnyHits[filter->type] = filter->hitcounter;
+		}
+		Expect(retainedRuntimeHit && retainedAnyHits.size() == 5 &&
+			retainedAnyHits[FLEX_FILTER] == 20 + FLEX_FILTER &&
+			retainedAnyHits[POCSAG_FILTER] == 20 + POCSAG_FILTER &&
+			retainedAnyHits[ERMES_FILTER] == 20 + ERMES_FILTER &&
+			retainedAnyHits[ACARS_FILTER] == 20 + ACARS_FILTER &&
+			retainedAnyHits[MOBITEX_FILTER] == 20 + MOBITEX_FILTER,
+			"missing-only import preserves live hits for protocol-specific and Any-protocol runtime filters");
+		Expect(MessageArchiveDeleteCapcode("FLEX", "1110001", error) &&
+			MessageArchiveDeleteCapcode("FLEX", "123456789", error) &&
+			MessageArchiveDeleteCapcode("", "7654321", error) &&
+			MessageArchiveDeleteCapcode("", "8765432", error) &&
+			MessageArchiveReloadRuntimeFilters(error) && Profile.filters.size() == 1,
+			"remove synthetic missing-only rows after exercising insertion");
+	}
+	{
+		bool dummyReloaded = true;
+		Expect(MessageArchiveSyncExternalDirectoryChanges(false, &dummyReloaded) && !dummyReloaded,
+			"unchanged external database does not trigger redundant filter reload");
+
+		Profile.filters[0].hitcounter = 14;
+		std::strcpy(Profile.filters[0].lasthit_date, "27-11-26");
+		std::strcpy(Profile.filters[0].lasthit_time, "10:45:00");
+
+		pdw::archive::MessageArchive externalUpdater;
+		Expect(externalUpdater.Open(folder + "\\manager-other.sqlite3", error),
+			"external updater opens live WAL archive database");
+		std::vector<pdw::archive::CapcodeEntry> externalRows;
+		Expect(externalUpdater.ListCapcodes(std::string(), externalRows, error) &&
+			externalRows.size() == 1, "external updater reads current directory row");
+		externalRows[0].agency = "SAAS";
+		externalRows[0].displayName = "Campbelltown Ambulance - Night Crew (CB181)";
+		externalRows[0].agencyLabelPosition = PDW_AGENCY_LABEL_BEFORE;
+		Expect(externalUpdater.UpsertCapcode(externalRows[0], error),
+			"external updater commits canonical SA label");
+
+		pdw::archive::CapcodeEntry addedSaRow;
+		addedSaRow.protocol = "FLEX";
+		addedSaRow.address = "0456789";
+		addedSaRow.agency = "SA MFS";
+		addedSaRow.displayName = "Adelaide 201 (Pumper)";
+		addedSaRow.agencyLabelPosition = PDW_AGENCY_LABEL_BEFORE;
+		addedSaRow.filterType = FLEX_FILTER;
+		Expect(externalUpdater.UpsertCapcode(addedSaRow, error),
+			"external updater inserts newly discovered capcode");
+		externalUpdater.Close();
+
+		bool hotReloaded = false;
+		Expect(MessageArchiveSyncExternalDirectoryChanges(true, &hotReloaded) && hotReloaded,
+			"external WAL commit triggers silent runtime filter hot-reload");
+		Expect(Profile.filters.size() == 2, "hot-reload publishes newly added SA directory row");
+
+		bool sawPreservedHit = false;
+		bool sawAddedMfs = false;
+		for (std::size_t idx = 0; idx < Profile.filters.size(); ++idx)
+		{
+			if (std::strcmp(Profile.filters[idx].capcode, "1110001") == 0)
+			{
+				Expect(Profile.filters[idx].hitcounter == 14 &&
+					std::strstr(Profile.filters[idx].label, "SAAS - Campbelltown Ambulance") != NULL,
+					"hot-reload updates SA label while preserving unpersisted hit counter");
+				sawPreservedHit = true;
+			}
+			else if (std::strcmp(Profile.filters[idx].capcode, "0456789") == 0)
+			{
+				Expect(std::strcmp(Profile.filters[idx].label, "SA MFS - Adelaide 201 (Pumper)") == 0,
+					"hot-reload formats newly added SA MFS rule");
+				sawAddedMfs = true;
+			}
+		}
+		Expect(sawPreservedHit && sawAddedMfs, "both updated and added SA rules active in runtime filters");
+
+		Expect(MessageArchiveDeleteCapcode("FLEX", "0456789", error) &&
+			MessageArchiveReloadRuntimeFilters(error) && Profile.filters.size() == 1,
+			"remove extra external test row cleanly");
+		Profile.filters[0].hitcounter = 9;
+	}
 
 	// A decoder retaining a filter reference must exclude even an empty reload.
 	Expect(MessageArchiveDeleteCapcode(Profile.filters[0].directory_id, error), "remove final directory rule");

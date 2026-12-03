@@ -45,6 +45,8 @@ int main(int argc, char** argv)
 
 	Expect(Count(source, "PDW_SETTINGS_SIGNAL, IDM_SIGNAL_SOURCES") == 1,
 		"Signal and radio exposes one consolidated signal-source editor card");
+	Expect(Count(source, "PDW_SETTINGS_SIGNAL, IDM_USB_SDR_CATALOG") == 1,
+		"Signal and radio exposes the USB SDR devices and drivers card");
 	Expect(source.find("PDW_SETTINGS_FILTERS, IDM_FILTEROPTIONS") == std::string::npos,
 		"Filters does not expose a duplicate card for the consolidated editor");
 	Expect(Count(source, "PDW_SETTINGS_FILTERS, IDM_FILTERS") == 1,
@@ -57,6 +59,17 @@ int main(int argc, char** argv)
 		"empty Notifications page is removed");
 	Expect(header.find("PDW_SETTINGS_NOTIFICATIONS") == std::string::npos,
 		"removed Notifications page is absent from the navigation enum");
+
+	Expect(Count(source, "PDW_SETTINGS_GENERAL, IDM_LOGFILE") == 1,
+		"General exposes Monitor logfile card");
+	Expect(Count(source, "PDW_SETTINGS_DISPLAY, IDM_MESSAGE_HISTORY") == 1,
+		"Display exposes Message history card");
+	Expect(Count(source, "PDW_SETTINGS_SIGNAL, IDM_MULTI_CHANNEL") == 1,
+		"Signal and radio exposes Guarded multi-channel receivers card");
+	Expect(Count(source, "PDW_SETTINGS_DATA_OUTPUTS, IDM_LIVE_DASHBOARD") == 1,
+		"Data outputs exposes Local live dashboard card");
+	Expect(Count(source, "PDW_SETTINGS_ABOUT, IDM_KEYBOARD_SHORTCUTS") == 1,
+		"About me exposes Keyboard shortcuts card");
 
 	std::cout << "Settings navigation tests passed\n";
 	return 0;

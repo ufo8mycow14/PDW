@@ -56,6 +56,40 @@ namespace
 		closesocket(socketValue);
 	}
 
+	bool SendAllClient(SOCKET client, const char* data, std::size_t size)
+	{
+		std::size_t totalSent = 0;
+		while (totalSent < size)
+		{
+			const int sent = send(client, data + totalSent,
+				static_cast<int>(size - totalSent), 0);
+			if (sent > 0)
+			{
+				totalSent += static_cast<std::size_t>(sent);
+				continue;
+			}
+			if (sent == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK)
+			{
+				fd_set writeSet;
+				FD_ZERO(&writeSet);
+				FD_SET(client, &writeSet);
+				timeval timeout = { 0, 250000 };
+				if (select(0, NULL, &writeSet, NULL, &timeout) > 0)
+				{
+					const int retry = send(client, data + totalSent,
+						static_cast<int>(size - totalSent), 0);
+					if (retry > 0)
+					{
+						totalSent += static_cast<std::size_t>(retry);
+						continue;
+					}
+				}
+			}
+			return false;
+		}
+		return true;
+	}
+
 	unsigned int __stdcall AcceptWorker(void* argument)
 	{
 		TelnetOutputServer::State* state = static_cast<TelnetOutputServer::State*>(argument);
@@ -64,6 +98,12 @@ namespace
 			fd_set readSet;
 			FD_ZERO(&readSet);
 			FD_SET(state->listener, &readSet);
+			std::vector<SOCKET> trackedClients;
+			EnterCriticalSection(&state->lock);
+			trackedClients = state->clients;
+			LeaveCriticalSection(&state->lock);
+			for (std::size_t idx = 0; idx < trackedClients.size() && idx + 1 < FD_SETSIZE; ++idx)
+				FD_SET(trackedClients[idx], &readSet);
 			timeval timeout;
 			timeout.tv_sec = 0;
 			timeout.tv_usec = 250000;
@@ -75,6 +115,32 @@ namespace
 				break;
 			}
 			if (!selected) continue;
+
+			for (std::size_t idx = 0; idx < trackedClients.size(); ++idx)
+			{
+				const SOCKET clientSocket = trackedClients[idx];
+				if (!FD_ISSET(clientSocket, &readSet)) continue;
+				char discard[256];
+				const int readBytes = recv(clientSocket, discard, sizeof(discard), 0);
+				if (readBytes == 0 || (readBytes == SOCKET_ERROR && WSAGetLastError() != WSAEWOULDBLOCK))
+				{
+					bool removed = false;
+					EnterCriticalSection(&state->lock);
+					std::vector<SOCKET>::iterator found = std::find(
+						state->clients.begin(), state->clients.end(), clientSocket);
+					if (found != state->clients.end())
+					{
+						state->clients.erase(found);
+						removed = true;
+						if (state->clients.empty())
+							state->status = "Telnet JSON output is listening; no clients are connected.";
+					}
+					LeaveCriticalSection(&state->lock);
+					if (removed) CloseSocket(clientSocket);
+				}
+			}
+
+			if (!FD_ISSET(state->listener, &readSet)) continue;
 			SOCKET client = accept(state->listener, NULL, NULL);
 			if (client == INVALID_SOCKET) continue;
 			u_long nonBlocking = 1;
@@ -91,7 +157,7 @@ namespace
 			if (accepted)
 			{
 				static const char greeting[] = "PDW JSON message stream (read only)\r\n";
-				send(client, greeting, static_cast<int>(sizeof(greeting) - 1), 0);
+				SendAllClient(client, greeting, sizeof(greeting) - 1);
 			}
 			else CloseSocket(client);
 		}
@@ -247,8 +313,7 @@ bool TelnetOutputServer::Broadcast(const std::string& jsonLine)
 	EnterCriticalSection(&state_->lock);
 	for (std::vector<SOCKET>::iterator client = state_->clients.begin(); client != state_->clients.end();)
 	{
-		const int sent = send(*client, wire.data(), static_cast<int>(wire.size()), 0);
-		if (sent == static_cast<int>(wire.size()))
+		if (SendAllClient(*client, wire.data(), wire.size()))
 		{
 			delivered = true;
 			++client;

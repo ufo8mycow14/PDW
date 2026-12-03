@@ -39,7 +39,7 @@ namespace
 	const size_t APPRISE_STATUS_LEN = 511;
 	const size_t APPRISE_PUSH_BODY_LEN = 480;
 	const UINT_PTR APPRISE_DIALOG_TIMER = 4;
-	const char APPRISE_API_COMPATIBILITY[] = "Apprise API v1.5.1 / Apprise v1.12.0";
+	const char APPRISE_API_COMPATIBILITY[] = "Compatibility: Apprise API v2.2.0 / Apprise v2.3.0";
 
 	struct AppriseConfig
 	{
@@ -681,7 +681,14 @@ namespace
 					haveTask = true;
 				}
 				LeaveCriticalSection(&g_notificationLock);
-				if (!haveTask || InterlockedCompareExchange(&g_shuttingDown, 0, 0)) break;
+				if (!haveTask) break;
+				if (InterlockedCompareExchange(&g_shuttingDown, 0, 0))
+				{
+					FinishTask(task);
+					WipeString(task.event.message);
+					WipeConfig(task.testConfig);
+					break;
+				}
 				ProcessTask(task);
 			}
 		}

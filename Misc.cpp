@@ -21,8 +21,10 @@
 #include "utils\assembled_message_visibility_core.h"
 #include "utils\decoded_event.h"
 #include "utils\filter_match_core.h"
+#include "utils/pane_history.h"
 #include "utils\flex_fragment_reassembly_core.h"
 #include "utils\message_archive.h"
+#include "utils\multi_channel_manager.h"
 #include "utils\multipart_message_reassembly_core.h"
 
 #include <sstream>
@@ -158,10 +160,16 @@ namespace
 		PaneDataGuard& operator=(const PaneDataGuard&);
 	};
 
-	bool IsPaneOwnerThread(const PaneStruct* pane)
+	pdw::display::PaneHistory& HistoryFor(const PaneStruct* pane)
 	{
-		return pane && pane->hWnd &&
-			GetWindowThreadProcessId(pane->hWnd, NULL) == GetCurrentThreadId();
+		static pdw::display::PaneHistory histories[2];
+		return histories[pane == &Pane2 ? 1 : 0];
+	}
+
+	pdw::display::PaneSurface SurfaceFor(PaneStruct* pane)
+	{
+		return {pane->buff_char, pane->buff_color, static_cast<int>(pane->buff_lines),
+			LINE_SIZE + 1, COLOR_MESSAGE, COLOR_UNUSED};
 	}
 
 	void QueuePaneRefresh(PaneStruct* pane)
@@ -201,7 +209,7 @@ void PdwHandleDeferredPaneRefresh(PaneStruct *pane)
 	int position = 0;
 	{
 		PaneDataGuard guard;
-		pane->iVscrollMax = max(0, pane->Bottom - pane->cyLines);
+		pane->iVscrollMax = (std::max)(0, static_cast<int>(pane->Bottom) - static_cast<int>(pane->cyLines));
 		pane->iVscrollPos = min(pane->iVscrollPos, pane->iVscrollMax);
 		maximum = pane->iVscrollMax;
 		position = pane->iVscrollPos;
@@ -350,183 +358,120 @@ void display_show_char(PaneStruct *pane, char cin)
 } // end of display_show_char
 
 
-//  - Output characters to the selected Pane's buffer. 
-//  - Displays line of text when complete.
-//  - After displaying line, start over on next line.
-//void build_show_line(PaneStruct *pane, char cin, int linefeed)
-static int PaneNewLinePoint(const PaneStruct *pane)
+void PdwResetPaneHistory(PaneStruct *pane)
 {
-	if (pane == NULL || pane->cxClient == 0 || cxChar <= 0) return NewLinePoint;
-	int point = static_cast<int>(pane->cxClient / static_cast<unsigned int>(cxChar)) - 1;
-	if (point > LINE_SIZE - 1) point = LINE_SIZE - 1;
-	if (point < 1) point = 1;
-	return point;
+	PaneDataGuard guard;
+	HistoryFor(pane) = pdw::display::PaneHistory{};
 }
 
-static void PrepareContinuationLine(PaneStruct *pane, bool automaticWrap)
+void PdwResizeMessagePane(PaneStruct *pane, int width, int height)
 {
-	int indent = iItemPositions[MSG_MESSAGE];
-	if (Profile.monitor_acars && automaticWrap) indent += 16;
-
-	char *lineChars = pane->buff_char + pane->Bottom * (LINE_SIZE + 1);
-	BYTE *lineColors = pane->buff_color + pane->Bottom * (LINE_SIZE + 1);
-	for (int index = 0; index < indent; ++index)
+	if (width <= 0 || cxChar <= 0 || cyChar <= 0) return;
+	int maximum, position;
+	bool rewrapped;
 	{
-		lineChars[index] = ' ';
-		lineColors[index] = COLOR_MESSAGE;
-		pane->currentPos++;
+		PaneDataGuard guard;
+		pane->cxClient = width;
+		pane->cyClient = height;
+		pane->cyLines = height / cyChar;
+		if (!pane->buff_lines || !pane->buff_char || !pane->buff_color) return;
+		auto& history = HistoryFor(pane);
+		const int columns = (std::max)(1, (std::min)(LINE_SIZE, width / static_cast<int>(cxChar)));
+		rewrapped = history.Columns() != columns;
+		const bool follow = pane->iVscrollPos >= pane->iVscrollMax;
+		const int anchor = history.Resize(SurfaceFor(pane), columns, follow ? -1 : pane->iVscrollPos);
+		pane->Bottom = history.Rows();
+		maximum = pane->iVscrollMax = (std::max)(0, history.Rows() - static_cast<int>(pane->cyLines));
+		position = pane->iVscrollPos = follow ? maximum : (std::min)(maximum, anchor);
+		pane->iHscrollMax = pane->iHscrollPos = 0;
 	}
-	iPanePos = pane->currentPos;
+	if (rewrapped && select_pane == pane)
+	{
+		select_on = selected = selecting = 0;
+		if (GetCapture() == pane->hWnd) ReleaseCapture();
+	}
+	int& labelOffset = pane == &Pane1 ? PL1_SCount : PL2_SCount;
+	if (labelOffset)
+	{
+		labelOffset = 0;
+		DrawPaneLabels(ghWnd, pane == &Pane1 ? PANE1 : PANE2);
+	}
+	SetScrollRange(pane->hWnd, SB_HORZ, 0, 0, TRUE);
+	SetScrollRange(pane->hWnd, SB_VERT, 0, maximum, FALSE);
+	SetScrollPos(pane->hWnd, SB_VERT, position, TRUE);
+	InvalidateRect(pane->hWnd, NULL, TRUE);
 }
 
 void build_show_line(PaneStruct *pane, char cin, int option)
 {
 	PaneDataGuard guard;
+	if (!pane->buff_lines || !pane->buff_char || !pane->buff_color) return;
+	auto& history = HistoryFor(pane);
 	if (option == BUILDSHOWLINE_LINEFEED)
 	{
-		display_line(pane); // terminate/display line/start new line.
-		PrepareContinuationLine(pane, false);
-		return;
+		display_line(pane);
+		history.BeginIndented(iItemPositions[MSG_MESSAGE]);
 	}
-	
-	// Get buffer pointers.
-	dsc_pchar  = pane->buff_char;
-	dsc_pcolor = pane->buff_color;
-
-	// Get character/color.
-	dsc_pchar [pane->Bottom*(LINE_SIZE+1) + pane->currentPos] = cin;
-	dsc_pcolor[pane->Bottom*(LINE_SIZE+1) + pane->currentPos] = pane->currentColor;
-
-	// Increment line position.
-	pane->currentPos++;
-
-	// Start new line?
-	if (option != BUILDSHOWLINE_LASTCHAR)
+	else
 	{
-		if ((pane->currentPos > PaneNewLinePoint(pane)) ||
-			(pane->currentPos == LINE_SIZE))
+		if (history.Position() >= MAX_STR_LEN + LINE_SIZE)
 		{
-			display_line(pane); // terminate/display line/start new line.
-			PrepareContinuationLine(pane, true);
+			display_line(pane);
+			history.BeginIndented(iItemPositions[MSG_MESSAGE]);
 		}
+		history.Append(cin, pane->currentColor);
 	}
-	iPanePos = pane->currentPos;	// Get current pane position
-} // end of build_show_line()
+	iPanePos = pane->currentPos = history.Position();
+}
 
-
-// Display the current line.
 void display_line(PaneStruct *pane)
 {
 	PaneDataGuard guard;
-	RECT	rect;
-	unsigned int xx;
-	int	scroll_amt, iVscrollInc;
-	char *pchar  = pane->buff_char;
-	BYTE *pcolor = pane->buff_color;
-
-	extern unsigned int iSelectionStartRow, iSelectionEndRow;
-
-	pchar [pane->Bottom*(LINE_SIZE+1) + pane->currentPos] = 0;
-	pcolor[pane->Bottom*(LINE_SIZE+1) + pane->currentPos] = COLOR_UNUSED;
-
-	pane->currentPos = 0;
-	pane->Bottom++;
-
-	// No space left in pane's buffer so remove first line to allow
-	// a new line to be added on the end!
-	if (pane->Bottom == pane->buff_lines)
+	if (!pane->buff_lines || !pane->buff_char || !pane->buff_color) return;
+	auto& history = HistoryFor(pane);
+	const auto surface = SurfaceFor(pane);
+	if (!history.Columns() && pane->cxClient && cxChar > 0)
+		history.Resize(surface, static_cast<int>(pane->cxClient) / static_cast<int>(cxChar), -1);
+	const int oldVscrollPos = pane->iVscrollPos;
+	const bool follow = pane->iVscrollPos >= pane->iVscrollMax;
+	const int removed = history.Finish(surface, iItemPositions[MSG_MESSAGE],
+		Profile.monitor_acars ? 16 : 0, !Profile.monitor_mobitex && !Profile.monitor_acars);
+	pane->Bottom = history.Rows();
+	pane->iVscrollMax = (std::max)(0, history.Rows() - static_cast<int>(pane->cyLines));
+	pane->iVscrollPos = follow ? pane->iVscrollMax : (std::max)(0, pane->iVscrollPos - removed);
+	if (select_pane == pane && (pane->iVscrollPos != oldVscrollPos || removed > 0))
 	{
-		pane->Bottom--;
-
-		// scroll the buffer lines up 1 line
-		for (xx=0; xx<pane->Bottom; xx++)
-		{
-			memcpy(&pchar [xx*(LINE_SIZE+1)], &pchar [(xx+1)*(LINE_SIZE+1)], LINE_SIZE+1);
-			memcpy(&pcolor[xx*(LINE_SIZE+1)], &pcolor[(xx+1)*(LINE_SIZE+1)], LINE_SIZE+1);
-		}
-
-		pchar[xx*(LINE_SIZE+1) + 0]  = 0;
-		pcolor[xx*(LINE_SIZE+1) + 0] = COLOR_UNUSED;
-		pane->iVscrollPos--;
+		select_on = selected = selecting = 0;
 	}
-	pane->iVscrollMax = max(0,pane->Bottom - pane->cyLines);
-	if (!IsPaneOwnerThread(pane))
-	{
-		// Decoder workers update only the bounded backing store. Window scrolling,
-		// invalidation and painting are coalesced onto the owning UI thread.
-		const bool wasAtBottom = pane->Bottom <=
-			(pane->iVscrollPos + pane->cyLines + 1);
-		if (wasAtBottom) pane->iVscrollPos = pane->iVscrollMax;
-		iPanePos = 0;
-		QueuePaneRefresh(pane);
-		return;
-	}
-
-	// check if we need to scroll the display (i.e. are we at bottom?)
-	if (pane->Bottom == (pane->iVscrollPos + (pane->cyLines) + 1))
-	{
-		iVscrollInc = 1;
-		iVscrollInc = max(-(pane->iVscrollPos), min(iVscrollInc, pane->iVscrollMax - pane->iVscrollPos));
-
-		pane->iVscrollPos += iVscrollInc;
-
-		scroll_amt = cyChar * iVscrollInc;
-		ScrollWindow(pane->hWnd, 0, -scroll_amt, NULL, NULL);
-
-		rect.top	= (pane->cyLines - 1) * cyChar;
-		rect.bottom	= pane->cyClient;
-		rect.left	= 0;
-		rect.right	= pane->cxClient;
-
-		InvalidateRect(pane->hWnd, &rect, TRUE);
-
-		SetScrollRange(pane->hWnd, SB_VERT, 0, pane->iVscrollMax, FALSE);
-		SetScrollPos  (pane->hWnd, SB_VERT,    pane->iVscrollPos, TRUE);
-
-		if (select_on && selected && (pane == select_pane))
-		{
-			iSelectionStartRow -= iVscrollInc;	// also scroll selection
-			iSelectionEndRow   -= iVscrollInc;
-
-			InvertSelection();
-			selected = 1;
-		}
-	}
-	else	// don't need to scroll display so just update
-	{
-		rect.top	= 0; // (pane->Bottom-1) * cyChar;  *Changed J.P*
-		rect.bottom	= pane->Bottom * cyChar;
-		rect.left	= 0;
-		rect.right	= pane->cxClient;
-
-		InvalidateRect(pane->hWnd, &rect, TRUE);
-	}
-	UpdateWindow(pane->hWnd);
-
-	iPanePos = 0;
+	iPanePos = pane->currentPos = 0;
+	QueuePaneRefresh(pane);
 }
 
 
 void AddAssignment(int assignedframe, int groupbit, int capcode)
 {
+	if (groupbit < 0 || groupbit >= 16)
+	{
+		if (iMessageIndex || message_buffer[0]) SuppressCurrentMessage();
+		return;
+	}
 	if ((GroupFrame[groupbit] != assignedframe) &&
 		(GroupFrame[groupbit] != -1) &&
 		(aGroupCodes[groupbit][CAPCODES_INDEX]))
 	{
-		if (groupbit < 16) Remove_MissedGroupcall(groupbit);
+		Remove_MissedGroupcall(groupbit);
 	}
 
-	if (aGroupCodes[groupbit][CAPCODES_INDEX] < MAXIMUM_GROUPSIZE)
+	if (aGroupCodes[groupbit][CAPCODES_INDEX] < MAXIMUM_GROUPSIZE - 1)
 	{
 		aGroupCodes[groupbit][CAPCODES_INDEX]++;
 		aGroupCodes[groupbit][aGroupCodes[groupbit][CAPCODES_INDEX]] = capcode;
 
 		GroupFrame[groupbit] = assignedframe;
 	}
-	if (iMessageIndex)
-	{	
-		message_buffer[iMessageIndex] = 0;		// terminate the buffer string
-		iMessageIndex = 0;
+	if (iMessageIndex || message_buffer[0])
+	{
+		SuppressCurrentMessage();
 	}
 }
 
@@ -537,12 +482,12 @@ void ConvertGroupcall(int groupbit, char *vtype, int capcode)
 	extern int nCount_Blocked;	// PH: To keep track of the number of blocked messages
 	extern int nCount_Missed[2];
 
-	int addresses=0;
+	std::uint32_t addresses=0;
 	char address[16]="";
 
 	message_buffer[iMessageIndex] = 0;		// terminate the buffer string
 
-	if (capcode >= 2029568 && capcode <= 2029583)	// PH: If current capcode is a groupcode
+	if (groupbit >= 0 && groupbit < 16 && capcode >= 2029568 && capcode <= 2029583)	// PH: If current capcode is a groupcode
 	{
 		if (GroupFrame[groupbit] == iCurrentFrame)
 		{
@@ -550,13 +495,13 @@ void ConvertGroupcall(int groupbit, char *vtype, int capcode)
 
 			if (Profile.BlockDuplicate)
 			{
-				for (int nCapcode=1; nCapcode <= aGroupCodes[groupbit][CAPCODES_INDEX]; nCapcode++)
+				for (int nCapcode=1; nCapcode <= aGroupCodes[groupbit][CAPCODES_INDEX] && nCapcode < MAXIMUM_GROUPSIZE; nCapcode++)
 				{
-					addresses += aGroupCodes[groupbit][nCapcode];			// Make a sum of all capcodes
+					addresses += static_cast<std::uint32_t>(aGroupCodes[groupbit][nCapcode]);			// Make a sum of all capcodes
 				}
-				addresses += aGroupCodes[groupbit][CAPCODES_INDEX] << 25;	// MSB bits represent the number of capcodes
+				addresses += static_cast<std::uint32_t>(aGroupCodes[groupbit][CAPCODES_INDEX]) << 25u;	// MSB bits represent the number of capcodes
 
-				sprintf(address, "%i", addresses);
+				sprintf(address, "%i", static_cast<int>(addresses));
 
 				if (BlockChecker(address, 0, (char*)message_buffer, false))
 				{
@@ -565,9 +510,9 @@ void ConvertGroupcall(int groupbit, char *vtype, int capcode)
 						strcpy_s(szWindowText[5], pdw::legacy::DuplicateStatus(true));
 					}
 
-					if (Profile.BlockDuplicate & BLOCK_LOGFILE)
+					if ((Profile.BlockDuplicate & BLOCK_LOGFILE) && !pdw::multichannel::WorkerActive())
 					{
-						sprintf(szFile, "%s\\blocked.txt", szPath);
+						_snprintf_s(szFile, sizeof(szFile), _TRUNCATE, "%s\\blocked.txt", szPath);
 
 						if ((pBlocked = fopen(szFile, "a")) != NULL)
 						{
@@ -583,7 +528,8 @@ void ConvertGroupcall(int groupbit, char *vtype, int capcode)
 
 					memset(aGroupCodes[groupbit], 0, sizeof(aGroupCodes[groupbit]));
 
-					iMessageIndex = 0;
+					iConvertingGroupcall = 0;
+					SuppressCurrentMessage();
 					return;
 				}
 			}
@@ -617,10 +563,13 @@ void ConvertGroupcall(int groupbit, char *vtype, int capcode)
 			if (Current_MSG[MSG_BITRATE][3] == '0') nCount_Missed[1]++;
 			CountBiterrors(5);
 			ShowMessage();		// PH: Display only groupcode
+			iConvertingGroupcall = 0;
+			SuppressCurrentMessage();
 			return;
 		}
 	}
-	iMessageIndex = 0;
+	iConvertingGroupcall = 0;
+	SuppressCurrentMessage();
 }
 
 
@@ -670,21 +619,25 @@ void Check4_MissedGroupcalls()
 
 void Remove_MissedGroupcall(int groupbit)
 {
+	if (groupbit < 0 || groupbit >= 16) return;
 	extern int nCount_Missed[2], nCount_Messages, nCount_Groupcalls;
 	char szFile[MAX_PATH];
 	
 	FILE *pFLEX_missed = NULL;			// PH: file: "missed-groupcalls.txt"
 
-	sprintf(szFile, "%s\\missed-groupcalls.txt", szPath);
-
-	if (!FileExists(szFile))
+	if (!pdw::multichannel::WorkerActive())
 	{
-		if ((pFLEX_missed = fopen(szFile, "a")) != NULL)
+		_snprintf_s(szFile, sizeof(szFile), _TRUNCATE, "%s\\missed-groupcalls.txt", szPath);
+
+		if (!FileExists(szFile))
 		{
-			fprintf(pFLEX_missed, " Missed Groupcalls:\n\n");
+			if ((pFLEX_missed = fopen(szFile, "a")) != NULL)
+			{
+				fprintf(pFLEX_missed, " Missed Groupcalls:\n\n");
+			}
 		}
+		else if (pFLEX_missed == NULL) pFLEX_missed = fopen(szFile, "a");
 	}
-	else if (pFLEX_missed == NULL) pFLEX_missed = fopen(szFile, "a");
 
 	if (pFLEX_missed)
 	{
@@ -693,17 +646,17 @@ void Remove_MissedGroupcall(int groupbit)
 
 		SortGroupCall(groupbit);	// PH: Sort current groupcall in ascending order
 
-		for (int nCapcode=1; aGroupCodes[groupbit][nCapcode] > 0; nCapcode++)
+		for (int nCapcode=1; nCapcode < MAXIMUM_GROUPSIZE && aGroupCodes[groupbit][nCapcode] > 0; nCapcode++)
 		{
 			if (aGroupCodes[groupbit][nCapcode] == 9999999) fprintf(pFLEX_missed, "??????? ");
 			else fprintf(pFLEX_missed, "%07i ", aGroupCodes[groupbit][nCapcode]);
 		}
-		memset(aGroupCodes[groupbit], 0, sizeof(int) * MAXIMUM_GROUPSIZE);
 
 		fwrite("\n", 1, 1, pFLEX_missed);
 		fclose(pFLEX_missed);
 		pFLEX_missed = NULL;
 	}
+	memset(aGroupCodes[groupbit], 0, sizeof(int) * MAXIMUM_GROUPSIZE);
 
 	strcpy(szWindowText[5], "MISSED GROUPCALL!");
 
@@ -755,8 +708,7 @@ static DecodedMessageNotificationContext BuildGatewayNotification(
 
 void ShowMessage()
 {
-	int pos, i, j, k, tmp_pos, iSepfile, pane;
-	int panepos;							// PH: Temp line positions, used by Wordwrap
+	int pos, i, j, k, iSepfile, pane;
 	int iMOBITEX=0;							// PH: Set if converting a Mobitex message
 	int BlockOnlyMsg =((Profile.BlockDuplicate & BLOCK_OPTION) == BLOCK_ONLYMSG);
 
@@ -798,7 +750,41 @@ void ShowMessage()
 		iMessageIndex = 0;
 	}
 
-	if (!iConvertingGroupcall && message_buffer[0] != 0)
+	bool bGroupcodeComputed = false;
+	struct ShowMessageScopeGuard
+	{
+		bool* groupcodeRef;
+		bool* groupcodeComputedRef;
+		bool* playWaveRef;
+		bool* fragmentRef;
+		~ShowMessageScopeGuard()
+		{
+			const bool isGroupcode = *groupcodeComputedRef ? *groupcodeRef :
+				(memcmp(Current_MSG[MSG_CAPCODE], "20295", 5) == 0);
+			if (!iConvertingGroupcall || isGroupcode)
+			{
+				LogFileHandling(NULL, NULL, CLOSE_FILES);
+				if (!(Profile.FlexGroupMode & FLEXGROUPMODE_COMBINE))
+					memset(szSepfilenames, 0, sizeof(szSepfilenames));
+				if (*playWaveRef)
+				{
+					PlayWaveFile(NULL, NULL, true);
+					*playWaveRef = false;
+				}
+				*fragmentRef = false;
+				SuppressCurrentMessage();
+			}
+			if (Current_MSG[MSG_MOBITEX][0]) Current_MSG[MSG_MOBITEX][0] = '\0';
+		}
+	} cleanupGuard = { &bGroupcode, &bGroupcodeComputed, &bPlayWaveFile, &bFragment };
+
+	const bool isFlexTempGroupAddress =
+		strncmp(Current_MSG[MSG_MODE], "FLEX", 4) == 0 &&
+		strlen(Current_MSG[MSG_CAPCODE]) == 7 &&
+		strcmp(Current_MSG[MSG_CAPCODE], "2029568") >= 0 &&
+		strcmp(Current_MSG[MSG_CAPCODE], "2029583") <= 0;
+
+	if (!iConvertingGroupcall && !isFlexTempGroupAddress && message_buffer[0] != 0)
 	{
 		pdw::multipart::MultipartObservation observation;
 		observation.address = Current_MSG[MSG_CAPCODE];
@@ -846,7 +832,7 @@ void ShowMessage()
 					(std::min)(length, multipart.colors.size()));
 			message_buffer[length] = 0;
 			message_color[length] = COLOR_UNUSED;
-			iMessageIndex = static_cast<int>(length);
+			iMessageIndex = 0;
 			bAssembledTextMessage = true;
 		}
 	}
@@ -871,6 +857,7 @@ void ShowMessage()
 	iMatch=Check_4_Filtermatch();	// PH: Check if current message matches a filter
 
 	bGroupcode = memcmp(Current_MSG[MSG_CAPCODE], "20295", 5) ? false : true;
+	bGroupcodeComputed = true;
 
 	if (!iConvertingGroupcall)
 	{
@@ -1020,7 +1007,7 @@ void ShowMessage()
 
 				if (Profile.BlockDuplicate & BLOCK_LOGFILE)
 				{
-					sprintf(szFilename, "%s\\blocked.txt", szPath);	// Add to blocked.txt
+					_snprintf_s(szFilename, sizeof(szFilename), _TRUNCATE, "%s\\blocked.txt", szPath);	// Add to blocked.txt
 
 					if ((pBlocked = fopen(szFilename, "a")) != NULL)
 					{
@@ -1063,20 +1050,17 @@ void ShowMessage()
 		}
 		if (bTrayed && Profile.SystemTrayRestore)
 		{
-			switch (Profile.SystemTrayRestore)
+			const bool shouldRestore =
+				(Profile.SystemTrayRestore == 1) ||
+				(Profile.SystemTrayRestore == 2 && (bMONITOR_ONLY || bFILTERED)) ||
+				(Profile.SystemTrayRestore == 3 && bFILTERED) ||
+				(Profile.SystemTrayRestore > 3);
+			if (shouldRestore)
 			{
-				default:
-				case 1:
-						SystemTrayWindow(false);
-				break;
-
-				case 2:
-						if (bMONITOR_ONLY || bFILTERED) SystemTrayWindow(false);
-				break;
-
-				case 3:
-						if (bFILTERED) SystemTrayWindow(false);
-				break;
+				if (ghWnd && GetWindowThreadProcessId(ghWnd, NULL) != GetCurrentThreadId())
+					PostMessage(ghWnd, PDW_DEFERRED_TRAY_RESTORE_MESSAGE, 0, 0);
+				else
+					SystemTrayWindow(false);
 			}
 		}
 
@@ -1159,6 +1143,11 @@ void ShowMessage()
 				bFragment=true;
 			}
 
+			if (PaneCurrentPosition(pPane) > 0)
+			{
+				display_line(pPane);
+			}
+
 			if (bSeparator[pane] && pPane->Bottom) // If pane is not empty, add an empty line
 			{
 				display_show_strV2(pPane, " ");
@@ -1173,7 +1162,7 @@ void ShowMessage()
 			{
 				if (Profile.ScreenColumns[i] == 0) break;
 
-				for (j=iPanePos; j<iItemPositions[Profile.ScreenColumns[i]]; j++)
+				for (j=PaneCurrentPosition(pPane); j<iItemPositions[Profile.ScreenColumns[i]]; j++)
 				{
 					display_show_strV2(pPane, " ");
 				}
@@ -1185,7 +1174,7 @@ void ShowMessage()
 						display_color(pPane, COLOR_INSTRUCTIONS);
 						display_show_strV2(pPane, szFragment);
 						display_line(pPane);
-						for (j=iPanePos; j<iItemPositions[MSG_MESSAGE]; j++)
+						for (j=PaneCurrentPosition(pPane); j<iItemPositions[MSG_MESSAGE]; j++)
 						{
 							display_show_strV2(pPane, " ");
 						}
@@ -1224,33 +1213,16 @@ void ShowMessage()
 						}
 						else if (ch == ' ')				// PH: If character is a space
 						{
-							if (iPanePos == iItemPositions[MSG_MESSAGE])
+							if (PaneCurrentPosition(pPane) == iItemPositions[MSG_MESSAGE])
 							{
 								bSkip_character=true;	// PH: If first char is a space, skip it
-							}
-							else if (!Profile.monitor_mobitex)	// PH: Check for wordwrap
-							{
-								tmp_pos = pos;
-								panepos=iPanePos;
-
-								while (message_buffer[tmp_pos+1] != ' ' && message_buffer[tmp_pos] != 0)
-								{
-									tmp_pos++;
-									panepos++;
-								}
-
-								if (panepos > PaneNewLinePoint(pPane))	// PH: Move to new line
-								{
-									build_show_line(pPane, ' ', BUILDSHOWLINE_LINEFEED);
-									bSkip_character=true;
-								}
 							}
 						}
 						else if (ch == '»')		// Check for linefeed character '»'
 						{
 							if (Profile.Linefeed)
 							{
-								if (iPanePos == iItemPositions[MSG_MESSAGE]) bSkip_character=true;
+								if (PaneCurrentPosition(pPane) == iItemPositions[MSG_MESSAGE]) bSkip_character=true;
 								else
 								{
 									build_show_line(pPane, ' ', BUILDSHOWLINE_LINEFEED);
@@ -1304,7 +1276,7 @@ void ShowMessage()
 							{
 								// did capcode iMatch (with text iMatch)?
 								// change color of temp_str capcode to filter iMatch color...
-								display_color(&Pane2, COLOR_FILTERMATCH);
+								display_color(pPane, COLOR_FILTERMATCH);
 							}
 						}
 					}
@@ -1348,7 +1320,7 @@ void ShowMessage()
 				}
 				memcpy(Previous_MSG[pane], Current_MSG, (MAX_STR_LEN * 9));
 
-				for (i=0, iPanePos=0; i<3; i++)
+				for (i=0; i<3; i++)
 				{
 					if (Profile.ScreenColumns[i] == MSG_CAPCODE)
 					{
@@ -1359,7 +1331,7 @@ void ShowMessage()
 							display_show_strV2(pPane, szFragment);
 						}
 
-						for (int j=iPanePos; j<iItemPositions[Profile.ScreenColumns[i]]; j++)
+						for (int j=PaneCurrentPosition(pPane); j<iItemPositions[Profile.ScreenColumns[i]]; j++)
 						{
 							display_show_strV2(pPane, " ");
 						}
@@ -1390,41 +1362,38 @@ void ShowMessage()
 				if (PaneCurrentPosition(&Pane2) > iItemPositions[MSG_MESSAGE]) display_line(&Pane2);
 			}
 
-			memset(szLabelspacing, 0, sizeof(szLabelspacing));
-			memset(szLabelspacing, ' ', (std::min)(sizeof(szLabelspacing) - 1,
-                static_cast<std::size_t>((std::max)(0, iItemPositions[MSG_MESSAGE] - iPanePos))));
-
 			sprintf(szCurrentLabel[1], "- %s -", szCurrentLabel[0]);	// Create "- label -" for logfiles
+
+			auto showPaneLabel = [&](PaneStruct* targetPane)
+			{
+				memset(szLabelspacing, 0, sizeof(szLabelspacing));
+				memset(szLabelspacing, ' ', (std::min)(sizeof(szLabelspacing) - 1,
+					static_cast<std::size_t>((std::max)(0, iItemPositions[MSG_MESSAGE] - PaneCurrentPosition(targetPane)))));
+				display_show_strV2(targetPane, szLabelspacing);
+				display_color(targetPane, dwColor);
+				display_show_strV2(targetPane, szCurrentLabel[0]);
+			};
 
 			if (bMONITOR_ONLY)
 			{
 				// PH: Get/show label in monitor pane
-				display_show_strV2(&Pane1, szLabelspacing);		// First, show the correct # of spaces
-				display_color(&Pane1, dwColor);
-				display_show_strV2(&Pane1, szCurrentLabel[0]);	// Show monitorlabel in Pane1
+				showPaneLabel(&Pane1);
 			}
 			else if (bFILTERED)
 			{
 				// PH: Get/show filterlabel in filter pane
-				display_show_strV2(&Pane2, szLabelspacing);		// First, show the correct # of spaces
-				display_color(&Pane2, dwColor);
-				display_show_strV2(&Pane2, szCurrentLabel[0]);	// Show filterlabel in Pane2
+				showPaneLabel(&Pane2);
 			
 				if (Profile.LabelLog && bMONITOR)
 				{
 					// PH: Show filterlabel also in monitor pane
-					display_show_strV2(&Pane1, szLabelspacing);		// First, show the correct # of spaces
-					display_color(&Pane1, dwColor);
-					display_show_strV2(&Pane1, szCurrentLabel[0]);	// Show filterlabel in Pane1
+					showPaneLabel(&Pane1);
 				}
 			}
 		}	// end of filter label
 
-		if (iPanePos)
-		{
-			if (bMONITOR)  display_line(&Pane1);		// Ensure last line is displayed.
-			if (bFILTERED) display_line(&Pane2);		// Ensure last line is displayed.
-		}
+		if (bMONITOR && PaneCurrentPosition(&Pane1) > 0) display_line(&Pane1);		// Ensure last line is displayed.
+		if (bFILTERED && PaneCurrentPosition(&Pane2) > 0) display_line(&Pane2);	// Ensure last line is displayed.
 
 		if (bMATCH && Profile.filter_cmd_file_enabled) // Activate command file for every matching rule when globally enabled.
 		{
@@ -1516,15 +1485,18 @@ void ShowMessage()
 							break;
 						}
 					}
-					if (!pSepFilterFiles[iSepfile])
+					if (iSepfile < MAX_SEPFILES)
 					{
-						pSepFilterFiles[iSepfile] = fopen(szSepfilenames[CURRENT], "ab");
-						if (pSepFilterFiles[iSepfile] && separateNewFile)
-							WriteFilterCsvHeader(pSepFilterFiles[iSepfile], Profile.ColFilterfile);
-					}
+						if (!pSepFilterFiles[iSepfile])
+						{
+							pSepFilterFiles[iSepfile] = fopen(szSepfilenames[CURRENT], "ab");
+							if (pSepFilterFiles[iSepfile] && separateNewFile)
+								WriteFilterCsvHeader(pSepFilterFiles[iSepfile], Profile.ColFilterfile);
+						}
 
-					if (pSepFilterFiles[iSepfile])
-						fwrite(filterCsvLine.data(), 1, filterCsvLine.size(), pSepFilterFiles[iSepfile]);
+						if (pSepFilterFiles[iSepfile])
+							fwrite(filterCsvLine.data(), 1, filterCsvLine.size(), pSepFilterFiles[iSepfile]);
+					}
 				}
 			}
 
@@ -1538,32 +1510,6 @@ void ShowMessage()
 
 	const bool eventFragmented = bFragment;
 	const bool eventGroupCall = iConvertingGroupcall != 0 || bGroupcode;
-
-	if (!iConvertingGroupcall || bGroupcode)
-	{
-		LogFileHandling(NULL, NULL, CLOSE_FILES);
-
-		if (!(Profile.FlexGroupMode & FLEXGROUPMODE_COMBINE)) memset(szSepfilenames, 0, sizeof(szSepfilenames));
-
-		if (bPlayWaveFile)
-		{
-			PlayWaveFile(NULL, NULL, true);
-			bPlayWaveFile = false;
-		}
-		
-		if (bFragment) bFragment=false;
-
-		ResetBools();
-/*
-		bShown[MONITOR] = false;
-		bShown[FILTER]  = false;
-
-		bLogged[MONITOR]  = false;
-		bLogged[FILTER]   = false;
-		bLogged[SEPARATE] = false;
-*/
-		memset(message_buffer, 0, sizeof(message_buffer));
-	}
 
 	char szRoutedLabel[FILTER_LABEL_LEN+50] = {};
 	if (bMATCH && Profile.filters[iMatch].label[0])
@@ -1582,8 +1528,6 @@ void ShowMessage()
 	GatewayOutboxPublishDecodedMessage(notification);
 	MessageRouterPublishDecodedMessage(notification);
 
-	if (Current_MSG[MSG_MOBITEX][0]) Current_MSG[MSG_MOBITEX][0] = '\0';
-
 } // end of ShowMessage()
 
 
@@ -1601,16 +1545,9 @@ void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& result)
 	// original fragment remains PDW's previous/current message state.
 	static char savedCurrent[9][MAX_STR_LEN];
 	static char savedPrevious[2][9][MAX_STR_LEN];
-	static unsigned char savedMessageBuffer[MAX_STR_LEN+1];
-	static unsigned char savedMobitexBuffer[MAX_STR_LEN+1];
-	static BYTE savedMessageColor[MAX_STR_LEN+1];
 
 	memcpy(savedCurrent, Current_MSG, sizeof(savedCurrent));
 	memcpy(savedPrevious, Previous_MSG, sizeof(savedPrevious));
-	memcpy(savedMessageBuffer, message_buffer, sizeof(savedMessageBuffer));
-	memcpy(savedMobitexBuffer, mobitex_buffer, sizeof(savedMobitexBuffer));
-	memcpy(savedMessageColor, message_color, sizeof(savedMessageColor));
-	const int savedMessageIndex = iMessageIndex;
 	const bool savedAssembledState = g_showingAssembledFlexCopy;
 
 	memset(message_buffer, 0, sizeof(message_buffer));
@@ -1635,10 +1572,7 @@ void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& result)
 
 	memcpy(Current_MSG, savedCurrent, sizeof(savedCurrent));
 	memcpy(Previous_MSG, savedPrevious, sizeof(savedPrevious));
-	memcpy(message_buffer, savedMessageBuffer, sizeof(savedMessageBuffer));
-	memcpy(mobitex_buffer, savedMobitexBuffer, sizeof(savedMobitexBuffer));
-	memcpy(message_color, savedMessageColor, sizeof(savedMessageColor));
-	iMessageIndex = savedMessageIndex;
+	SuppressCurrentMessage();
 }
 
 
@@ -1703,8 +1637,8 @@ void multipart_message_reassembly_reset(void)
 char LogFileHandling(int file, char *szFileName, int action)
 {
 	int  i=1, UseDate=0;
-	char filename[MAX_PATH];		// Temp buffer for setting filenames
-	char ext[5];					// Temp buffer for file extension
+	char filename[MAX_PATH] = "";	// Temp buffer for setting filenames
+	char ext[8] = "";				// Temp buffer for file extension
 	
 	CreateDateFilename("", NULL);	// TEST/TEMP
 
@@ -1713,25 +1647,25 @@ char LogFileHandling(int file, char *szFileName, int action)
 		switch (file)
 		{
 			case MONITOR:
-			strcpy(filename, Profile.logfile);
-			strcpy(ext, ".log");
+			strncpy_s(filename, sizeof(filename), Profile.logfile, _TRUNCATE);
+			strcpy_s(ext, sizeof(ext), ".log");
 			UseDate = Profile.logfile_use_date;
 			break;
 
 			case FILTER:
-				strcpy(filename, Profile.filterfile);
-				strcpy(ext, ".csv");
+				strncpy_s(filename, sizeof(filename), Profile.filterfile, _TRUNCATE);
+				strcpy_s(ext, sizeof(ext), ".csv");
 			UseDate = Profile.filterfile_use_date;
 			break;
 
 			case SEPARATE:
-			strcpy(filename, Profile.filters[iMatch].sep_filterfile[0]);
+			strncpy_s(filename, sizeof(filename), Profile.filters[iMatch].sep_filterfile[0], _TRUNCATE);
 			break;
 			case SEPARATE+1:
-			strcpy(filename, Profile.filters[iMatch].sep_filterfile[1]);
+			strncpy_s(filename, sizeof(filename), Profile.filters[iMatch].sep_filterfile[1], _TRUNCATE);
 			break;
 			case SEPARATE+2:
-			strcpy(filename, Profile.filters[iMatch].sep_filterfile[2]);
+			strncpy_s(filename, sizeof(filename), Profile.filters[iMatch].sep_filterfile[2], _TRUNCATE);
 			break;
 
 			default:
@@ -1741,16 +1675,20 @@ char LogFileHandling(int file, char *szFileName, int action)
 
 		if (!FileExists(Profile.LogfilePath)) CreateDirectory(Profile.LogfilePath, NULL);
 
-		if (strstr(filename, "\\") == 0)	// if "\" is in filename
-		{
-			sprintf(szFileName, "%s\\", Profile.LogfilePath);
-		}
+		const bool hasPrefix = strstr(filename, "\\") == NULL;
 		if (UseDate)
 		{
-			strcat(szFileName, szFilenameDate);
-			strcat(szFileName, ext);
+			_snprintf_s(szFileName, MAX_PATH, _TRUNCATE, hasPrefix ? "%s\\%s%s" : "%s%s",
+				hasPrefix ? Profile.LogfilePath : szFilenameDate,
+				hasPrefix ? szFilenameDate : ext,
+				hasPrefix ? ext : "");
 		}
-		else strcat(szFileName, filename);
+		else
+		{
+			_snprintf_s(szFileName, MAX_PATH, _TRUNCATE, hasPrefix ? "%s\\%s" : "%s",
+				hasPrefix ? Profile.LogfilePath : filename,
+				hasPrefix ? filename : "");
+		}
 
 		return(*szFileName);
 	}
@@ -1842,30 +1780,37 @@ bool PlayWaveFile(bool bMONITOR_ONLY, bool bFILTERED, bool bPlay)
 			return (false);
 		}
 
+		szWavefileTMP[CURRENT][0] = '\0';
 		if (Profile.filters[iMatch].capcode[0])
 		{
 			if (Profile.filters[iMatch].text[0])
 			{
-				sprintf(szText, "-%s", Profile.filters[iMatch].text);
+				_snprintf_s(szText, sizeof(szText), _TRUNCATE, "-%s", Profile.filters[iMatch].text);
 			}
-			sprintf(szWavefileTMP[CURRENT], "%s\\%s%s.wav", szWavePathName, Current_MSG[MSG_CAPCODE], szText);
+			_snprintf_s(szWavefileTMP[CURRENT], sizeof(szWavefileTMP[CURRENT]), _TRUNCATE,
+				"%s\\%s%s.wav", szWavePathName, Current_MSG[MSG_CAPCODE], szText);
 
 			if ((!FileExists(szWavefileTMP[CURRENT])) && (strstr(Profile.filters[iMatch].capcode, "?")))
 			{
-				strcpy(szCapcode, Profile.filters[iMatch].capcode+(strlen(Profile.filters[iMatch].capcode)-strlen(Current_MSG[MSG_CAPCODE])));
+				const size_t filterCodeLen = strlen(Profile.filters[iMatch].capcode);
+				const size_t msgCodeLen = strlen(Current_MSG[MSG_CAPCODE]);
+				const size_t suffixOffset = filterCodeLen > msgCodeLen ? (filterCodeLen - msgCodeLen) : 0;
+				strncpy_s(szCapcode, sizeof(szCapcode), Profile.filters[iMatch].capcode + suffixOffset, _TRUNCATE);
 
-				while (p=strchr(szCapcode, '?'))
+				while ((p = strchr(szCapcode, '?')) != NULL)
 				{
-					*p='X';
+					*p = 'X';
 					PrioTMP[CURRENT]++;
 				}
-				sprintf(szWavefileTMP[CURRENT], "%s\\%s%s.wav", szWavePathName, szCapcode, szText);
+				_snprintf_s(szWavefileTMP[CURRENT], sizeof(szWavefileTMP[CURRENT]), _TRUNCATE,
+					"%s\\%s%s.wav", szWavePathName, szCapcode, szText);
 			}
 			if (Profile.filters[iMatch].text[0]) PrioTMP[CURRENT]--;
 		}
 		else if (Profile.filters[iMatch].text[0])
 		{
-			sprintf(szWavefileTMP[CURRENT], "%s\\%s.wav", szWavePathName, Profile.filters[iMatch].text);
+			_snprintf_s(szWavefileTMP[CURRENT], sizeof(szWavefileTMP[CURRENT]), _TRUNCATE,
+				"%s\\%s.wav", szWavePathName, Profile.filters[iMatch].text);
 		}
 
 		if (!FileExists(szWavefileTMP[CURRENT]))		// PH: If code.wav is not found
@@ -1874,17 +1819,19 @@ bool PlayWaveFile(bool bMONITOR_ONLY, bool bFILTERED, bool bPlay)
 			{
 				if (bMONITOR_ONLY)
 				{
-					sprintf(szWavefileTMP[CURRENT], "%s\\monitor_only.wav", szWavePathName);
+					_snprintf_s(szWavefileTMP[CURRENT], sizeof(szWavefileTMP[CURRENT]), _TRUNCATE,
+						"%s\\monitor_only.wav", szWavePathName);
 					PrioTMP[CURRENT]=19;
 				}
 				else if (bFILTERED)		// PH: else play sound*.wav
 				{
-					sprintf(szWavefileTMP[CURRENT], "%s\\Sound%i.wav", szWavePathName, Profile.filters[iMatch].wave_number-1);
+					_snprintf_s(szWavefileTMP[CURRENT], sizeof(szWavefileTMP[CURRENT]), _TRUNCATE,
+						"%s\\Sound%i.wav", szWavePathName, Profile.filters[iMatch].wave_number-1);
 					PrioTMP[CURRENT]=9;
 				}
 			}
 		}
-		if (FileExists(szWavefileTMP[CURRENT]))		// PH: Check if code.wav exists
+		if (szWavefileTMP[CURRENT][0] && FileExists(szWavefileTMP[CURRENT]))		// PH: Check if code.wav exists
 		{
 			HANDLE hFile =  CreateFile(szWavefileTMP[CURRENT],
 								GENERIC_READ,
@@ -1893,11 +1840,17 @@ bool PlayWaveFile(bool bMONITOR_ONLY, bool bFILTERED, bool bPlay)
 								OPEN_EXISTING,
 								FILE_ATTRIBUTE_NORMAL,
 								NULL);
-
-			dwFileSizeTMP[CURRENT] = GetFileSize(hFile, NULL);	// Get the current file size
-
-			CloseHandle(hFile);
-			hFile = NULL;
+			if (hFile != INVALID_HANDLE_VALUE)
+			{
+				const DWORD size = GetFileSize(hFile, NULL);
+				dwFileSizeTMP[CURRENT] = (size == INVALID_FILE_SIZE) ? 0 : size;
+				CloseHandle(hFile);
+				hFile = NULL;
+			}
+			else
+			{
+				dwFileSizeTMP[CURRENT] = 0;
+			}
 
 			if (((PrioTMP[CURRENT]  < PrioTMP[PREVIOUS]) && strcmp(szWavefileTMP[PREVIOUS], szWavefileTMP[CURRENT]) != 0) ||
 				((PrioTMP[CURRENT] == PrioTMP[PREVIOUS]) && (dwFileSizeTMP[PREVIOUS] < dwFileSizeTMP[CURRENT])) ||
@@ -2638,6 +2591,8 @@ void WriteStatFileHourly(FILE *fp)
 				hourly_char[STAT_POCSAG2400][STAT_NUMERIC] +
 				hourly_char[STAT_POCSAG1200][STAT_NUMERIC] +
 				hourly_char[STAT_POCSAG512][STAT_NUMERIC] +
+				hourly_char[STAT_ACARS2400][STAT_NUMERIC] +
+				hourly_char[STAT_MOBITEX][STAT_NUMERIC] +
 				hourly_char[STAT_ERMES][STAT_NUMERIC];
 	alpha_msg = hourly_stat[STAT_FLEX6400][STAT_ALPHA] +
 				hourly_stat[STAT_FLEX3200][STAT_ALPHA] +
@@ -2654,6 +2609,8 @@ void WriteStatFileHourly(FILE *fp)
 				hourly_char[STAT_POCSAG2400][STAT_ALPHA] +
 				hourly_char[STAT_POCSAG1200][STAT_ALPHA] +
 				hourly_char[STAT_POCSAG512][STAT_ALPHA] +
+				hourly_char[STAT_ACARS2400][STAT_ALPHA] +
+				hourly_char[STAT_MOBITEX][STAT_ALPHA] +
 				hourly_char[STAT_ERMES][STAT_ALPHA];
 
 	fprintf(fp, " Totals      %8ld %9ld   %8ld %9ld\n\n", num_msg, num_char, alpha_msg, alpha_char);
@@ -2742,6 +2699,8 @@ void WriteStatFileDaily(FILE *fp)
 				daily_char[STAT_POCSAG2400][STAT_NUMERIC] +
 				daily_char[STAT_POCSAG1200][STAT_NUMERIC] +
 				daily_char[STAT_POCSAG512][STAT_NUMERIC] +
+				daily_char[STAT_ACARS2400][STAT_NUMERIC] +
+				daily_char[STAT_MOBITEX][STAT_NUMERIC] +
 				daily_char[STAT_ERMES][STAT_NUMERIC];
 	alpha_msg = daily_stat[STAT_FLEX6400][STAT_ALPHA] +
 				daily_stat[STAT_FLEX3200][STAT_ALPHA] +
@@ -2758,6 +2717,8 @@ void WriteStatFileDaily(FILE *fp)
 				daily_char[STAT_POCSAG2400][STAT_ALPHA] +
 				daily_char[STAT_POCSAG1200][STAT_ALPHA] +
 				daily_char[STAT_POCSAG512][STAT_ALPHA] +
+				daily_char[STAT_ACARS2400][STAT_ALPHA] +
+				daily_char[STAT_MOBITEX][STAT_ALPHA] +
 				daily_char[STAT_ERMES][STAT_ALPHA];
 
 	fprintf(fp, "  Totals     %8ld %9ld   %8ld %9ld\n", num_msg, num_char, alpha_msg, alpha_char);

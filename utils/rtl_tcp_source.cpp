@@ -675,16 +675,33 @@ DWORD WINAPI RtlSdrSource::ThreadEntry(LPVOID context)
 	return static_cast<RtlSdrSource*>(context)->DeviceThread();
 }
 
+bool RtlUsbCallbackGap(std::uint32_t previousTickMs, std::uint32_t nowTickMs,
+	std::uint32_t bufferBytes, std::uint32_t iqSampleRate)
+{
+	if (!previousTickMs || bufferBytes < 2 || !iqSampleRate) return false;
+	const std::uint32_t elapsedMs = nowTickMs - previousTickMs;
+	const std::uint64_t expectedMs =
+		static_cast<std::uint64_t>(bufferBytes / 2) * 1000u / iqSampleRate;
+	// The async ring holds many buffers, so only a stall far longer than
+	// one buffer can mean samples were dropped before this callback.
+	return static_cast<std::uint64_t>(elapsedMs) > expectedMs * 6u + 50u;
+}
+
 void __cdecl RtlSdrSource::ReadCallback(unsigned char* buffer, std::uint32_t length, void* context)
 {
 	RtlSdrSource* source = static_cast<RtlSdrSource*>(context);
 	if (!source || !buffer || !length || StopRequested(source->stopEvent_)) return;
-	InterlockedExchange(&source->lastIqCallbackTick_, static_cast<LONG>(GetTickCount()));
+	const LONG nowTick = static_cast<LONG>(GetTickCount());
+	const LONG previousTick = InterlockedExchange(&source->lastIqCallbackTick_, nowTick);
+	const bool timedGap = RtlUsbCallbackGap(
+		static_cast<std::uint32_t>(previousTick), static_cast<std::uint32_t>(nowTick),
+		length, source->config_.sampleRate);
 	const bool midrail = length >= 512 && std::all_of(buffer, buffer + length,
 		[](unsigned char value) { return value == 128; });
-	if (midrail != source->midrailBlock_)
+	const bool midrailChanged = midrail != source->midrailBlock_;
+	if (midrailChanged) source->midrailBlock_ = midrail;
+	if (midrailChanged || timedGap)
 	{
-		source->midrailBlock_ = midrail;
 		source->pendingGap_ = true;
 		source->demodulator_.Reset();
 	}

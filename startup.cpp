@@ -57,7 +57,9 @@ namespace
 
 	bool IsCrashExit(DWORD code)
 	{
-		return ((code & 0xf0000000UL) == 0xc0000000UL && code != CONTROL_C_EXIT) ||
+		if (code == CONTROL_C_EXIT || code == 0xc000026bUL) return false;
+		return (code & 0xf0000000UL) == 0xc0000000UL ||
+			code == 0x80000001UL || code == 0x80000002UL ||
 			code == 0xe06d7363UL || code == 0x40000015UL || code == 3;
 	}
 

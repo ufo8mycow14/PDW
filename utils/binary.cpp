@@ -19,7 +19,7 @@ static char *Convert7BitsTo8Bits(unsigned char *SevenBits, int len, unsigned cha
 {
 	int num, i, tmp ;
 
-	for(i = num = 0; i < len; i++, num++) {
+	for(i = num = 0; i < len && num < MAX_BINARY_STRING - 1; i++, num++) {
 		SevenBits[i] ^= crypt ;
 		if(bin) {
 			tmp = SevenBits[i/2] ;
@@ -27,7 +27,7 @@ static char *Convert7BitsTo8Bits(unsigned char *SevenBits, int len, unsigned cha
 				tmp >>= 4 ;
 			}
 			tmp &=0x0F ;
-			EightBits[i] = aNumeric[tmp] ; 
+			EightBits[num] = aNumeric[tmp] ; 
 		}
 		else {
 			switch(i % 7) {
@@ -51,7 +51,7 @@ static char *Convert7BitsTo8Bits(unsigned char *SevenBits, int len, unsigned cha
 					break ;
 				case 6 : 
 					EightBits[num] = (((SevenBits[i-1] & 0x3F) << 1) & 0x7E) + (SevenBits[i] >> 7 & 0x01) ;
-					if(i < len-1) {
+					if(i < len-1 && num + 1 < MAX_BINARY_STRING - 1) {
 						num++ ;
 						EightBits[num] = SevenBits[i] & 0x7F ;
 					}
@@ -149,13 +149,20 @@ char *DeKroket(char *szData, char *szReturn)
     char *pData ;
     int len ;
 
+	if (!szData || !szReturn) return NULL;
+	len = static_cast<int>(strlen(szData));
+	if (len < 16) return NULL;
+
 	bin = (szData[11] == '0') ;
 	if(szData[0] == '0' && szData[1] == 'F') {
-		for(len = strlen(szData); len > 0, szData[len-1] == 'F';len--) szData[len-1] = '\0';
+		for(; len > 0 && szData[len-1] == 'F'; len--) szData[len-1] = '\0';
+		if (len <= static_cast<int>(cal)) return NULL;
 		if(AsciiToHex(&by, &szData[8], 2, 1)) {
 			if(AsciiToHex(&by1, &szData[14], 2, 1)) {
 				if(by1 >= 0x80) cal = 18 ;
-	            if(len = AsciiToHex(array, szData + cal, min(MAX_BINARY_STRING, strlen(szData) - cal), 1)) {
+				if (len <= static_cast<int>(cal)) return NULL;
+				const int hexChars = min(MAX_BINARY_STRING * 2 - 2, len - static_cast<int>(cal));
+	            if(len = AsciiToHex(array, szData + cal, hexChars, 1)) {
 	                pData = DeCrlf(Convert7BitsTo8Bits(array, len, by, bin)) ;
 	                strcpy(szReturn, pData) ;
 	                return(szReturn) ;		

@@ -136,7 +136,11 @@ namespace
 		const pdw::publishing::PublishEvent decoded = pdw::events::BuildDecodedEvent(context);
 		pdw::gateway::GatewayEvent event;
 		event.eventId = decoded.id;
-		event.receiverId = pdw::events::PdwTextToUtf8(Profile.gatewayReceiverId);
+		EnterCriticalSection(&g_state.lock);
+		event.receiverId = g_state.config.receiverId;
+		LeaveCriticalSection(&g_state.lock);
+		if (event.receiverId.empty())
+			event.receiverId = pdw::events::PdwTextToUtf8(Profile.gatewayReceiverId);
 		event.decoderFinalizedUtc = decoded.timestamp;
 		event.timestampMethod = synthetic ? "synthetic_control_system_utc" :
 			"decoder_finalized_system_utc";
@@ -305,12 +309,16 @@ namespace
 					policy.retentionDays = config.retentionDays;
 					policy.maximumMegabytes = config.maximumMegabytes;
 					int removed = 0;
-					if (!store.EnforceRetention(policy, removed, error))
+					bool overMaximum = false;
+					if (!store.EnforceRetention(policy, removed, error, &overMaximum))
 					{
 						SetLastError(error);
-						EnterCriticalSection(&g_state.lock);
-						g_state.accepting = false;
-						LeaveCriticalSection(&g_state.lock);
+						if (overMaximum)
+						{
+							EnterCriticalSection(&g_state.lock);
+							g_state.accepting = false;
+							LeaveCriticalSection(&g_state.lock);
+						}
 					}
 					writesSinceRetention = 0;
 				}

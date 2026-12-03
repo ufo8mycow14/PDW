@@ -77,6 +77,15 @@ namespace
 
 	void UpdateState(HWND window, StatusState& state)
 	{
+		char prevSource[sizeof(state.source)];
+		char prevDecoder[sizeof(state.decoder)];
+		char prevCapture[sizeof(state.capture)];
+		char prevOutputs[sizeof(state.outputs)];
+		std::memcpy(prevSource, state.source, sizeof(prevSource));
+		std::memcpy(prevDecoder, state.decoder, sizeof(prevDecoder));
+		std::memcpy(prevCapture, state.capture, sizeof(prevCapture));
+		std::memcpy(prevOutputs, state.outputs, sizeof(prevOutputs));
+
 		PdwLiveSignalSnapshot signal;
 		SignalDiagnosticsGetLiveSnapshot(&signal);
 		snprintf(state.source, sizeof(state.source), "Source: %s", SourceName(signal));
@@ -113,15 +122,31 @@ namespace
 			strcpy(state.outputs, "Outputs: Healthy");
 		else
 			strcpy(state.outputs, "Outputs: Not configured");
-		InvalidateRect(window, NULL, FALSE);
+
+		if (std::strcmp(prevSource, state.source) != 0 ||
+			std::strcmp(prevDecoder, state.decoder) != 0 ||
+			std::strcmp(prevCapture, state.capture) != 0 ||
+			std::strcmp(prevOutputs, state.outputs) != 0)
+		{
+			InvalidateRect(window, NULL, FALSE);
+		}
 	}
 
 	void PaintStatus(HWND window, StatusState& state)
 	{
 		PAINTSTRUCT paint;
-		HDC dc = BeginPaint(window, &paint);
+		HDC screenDc = BeginPaint(window, &paint);
 		RECT client;
 		GetClientRect(window, &client);
+		const int width = (std::max)(1, static_cast<int>(client.right - client.left));
+		const int height = (std::max)(1, static_cast<int>(client.bottom - client.top));
+		const int dpi = WindowDpi(window);
+
+		HDC memDc = CreateCompatibleDC(screenDc);
+		HBITMAP memBmp = memDc ? CreateCompatibleBitmap(screenDc, width, height) : NULL;
+		HGDIOBJ oldBmp = (memDc && memBmp) ? SelectObject(memDc, memBmp) : NULL;
+		HDC dc = (memDc && memBmp) ? memDc : screenDc;
+
 		HBRUSH background = CreateSolidBrush(PdwThemeHeaderColor());
 		FillRect(dc, &client, background);
 		DeleteObject(background);
@@ -129,15 +154,16 @@ namespace
 		HGDIOBJ oldPen = SelectObject(dc, border);
 		MoveToEx(dc, 0, 0, NULL);
 		LineTo(dc, client.right, 0);
-		SelectObject(dc, oldPen);
-		DeleteObject(border);
 
-		state.visibleParts = client.right < 700 ? 3 : 4;
+		state.visibleParts = client.right < MulDiv(700, dpi, 96) ? 3 : 4;
 		const char* labels[4] = { state.source, state.decoder, state.capture, state.outputs };
 		const int mappingNarrow[3] = { 0, 1, 3 };
+		const int padLeft = MulDiv(10, dpi, 96);
+		const int padRight = MulDiv(8, dpi, 96);
+		const int divPad = MulDiv(5, dpi, 96);
 		SetBkMode(dc, TRANSPARENT);
 		SetTextColor(dc, PdwThemeMutedTextColor());
-		SelectObject(dc, PdwThemeUiFont());
+		HGDIOBJ oldFont = SelectObject(dc, PdwThemeUiFont());
 		for (int part = 0; part < state.visibleParts; ++part)
 		{
 			const int sourceIndex = state.visibleParts == 3 ? mappingNarrow[part] : part;
@@ -148,18 +174,25 @@ namespace
 			area.bottom = client.bottom;
 			if (part)
 			{
-				HPEN divider = CreatePen(PS_SOLID, 1, PdwThemeBorderColor());
-				oldPen = SelectObject(dc, divider);
-				MoveToEx(dc, area.left, 5, NULL);
-				LineTo(dc, area.left, client.bottom - 5);
-				SelectObject(dc, oldPen);
-				DeleteObject(divider);
+				MoveToEx(dc, area.left, divPad, NULL);
+				LineTo(dc, area.left, client.bottom - divPad);
 			}
-			area.left += 10;
-			area.right -= 8;
+			area.left += padLeft;
+			area.right -= padRight;
 			DrawTextA(dc, labels[sourceIndex], -1, &area,
-				DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+				DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 		}
+		SelectObject(dc, oldFont);
+		SelectObject(dc, oldPen);
+		DeleteObject(border);
+
+		if (dc == memDc)
+		{
+			BitBlt(screenDc, 0, 0, width, height, memDc, 0, 0, SRCCOPY);
+			SelectObject(memDc, oldBmp);
+		}
+		if (memBmp) DeleteObject(memBmp);
+		if (memDc) DeleteDC(memDc);
 		EndPaint(window, &paint);
 	}
 

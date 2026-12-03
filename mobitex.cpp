@@ -281,21 +281,20 @@ int MOBITEX::mb_bs(int st)
 
 unsigned int MOBITEX::mb_crc(signed int bit)
 {
-	short unsigned int sr = 0x00, cr;
+	static unsigned short sr = 0xF8E7, cr = 0x2A5D;
 
 	if (bit >= 0)
 	{
 		if (bit == 1) cr ^= sr;
 
-		if (sr & 0x8000) sr = (sr << 1) ^ 0x0811;
-		else sr = sr << 1;
+		if (sr & 0x8000) sr = static_cast<unsigned short>((sr << 1) ^ 0x0811);
+		else sr = static_cast<unsigned short>(sr << 1);
 	}
 	else if (bit == -1)		// -1 resets the crc state
 	{
 		sr = 0xF8E7;
 		cr = 0x2A5D;
 	}
-	CountBiterrors((cr == 0xCCCC) ? 0 : 1);
 
 	return(cr);
 }
@@ -392,8 +391,9 @@ void MOBITEX::barfrog()
 	// if CRC is correct or nErrors < MAX_ERR we'll say it's a good block
 
 	i = mb_crc(-2);
-  
-	if ((i == crcc) || (nErrors < MAX_ERR))
+	CountBiterrors((static_cast<unsigned int>(i) == crcc) ? 0 : 1);
+
+	if ((static_cast<unsigned int>(i) == crcc) || (nErrors < MAX_ERR))
 	{
 		if (bPrimaryBlock)
 		{
@@ -483,7 +483,7 @@ void MOBITEX::barfrog()
 				{										// which we have found in byte-7
 					if (block[7] & i)	// Check if current block (i) is in byte-7
 					{
-						sprintf(blocks2resend, "%s%02i", isdigit(mb_msg_buf[strlen(mb_msg_buf)-1]) ? "/" : "", j);
+						sprintf(blocks2resend, "%s%02i", isdigit(static_cast<unsigned char>(mb_msg_buf[strlen(mb_msg_buf)-1])) ? "/" : "", j);
 						strcat(mb_msg_buf, blocks2resend);
 					}
 				}
@@ -813,6 +813,7 @@ void MOBITEX::frame_sync(int bit)
 
 				MPAK_HEADER.Destination=0;
 				MPAK_HEADER.Sender=0;
+				bBadHeader=false;
 				bBadDestination=false;
 				bBadSender=false;
 				iBlockNumber=0;
@@ -1331,21 +1332,25 @@ bool MOBITEX::GetNeighbourChannels()
 
 				break;
 			}
-			strcat(szNeighbourList, szChannel);
+			strcat_s(szNeighbourList, sizeof(szNeighbourList), szChannel);
 
-			if (neighbours[count+1] & 0x8000)
+			if ((neighbours[count+1] & 0x8000) && strlen(szNeighbourList) >= 15)
 			{
-				for (j=strlen(szNeighbourList)-1; j>strlen(szNeighbourList)-15; j--)
+				for (j=(int)strlen(szNeighbourList)-1; j>(int)strlen(szNeighbourList)-15; j--)
 				{
 					mb_msg_col[j] = COLOR_BITERRORS;
 				}
 			}
 			if (neighbours[count] & 0x8000)
 			{
-				pos = strrchr(szNeighbourList, '/') - szNeighbourList;
-				for (j=pos-2; j>pos-15; j--)
+				const char* slash = strrchr(szNeighbourList, '/');
+				if (slash != NULL && (slash - szNeighbourList) >= 15)
 				{
-					mb_msg_col[j] = COLOR_BITERRORS;
+					pos = (int)(slash - szNeighbourList);
+					for (j=pos-2; j>pos-15; j--)
+					{
+						mb_msg_col[j] = COLOR_BITERRORS;
+					}
 				}
 			}
 		}
@@ -1357,7 +1362,7 @@ bool MOBITEX::GetNeighbourChannels()
 
 bool MOBITEX::GetSlaveChannels()
 {
-	int pos, j, fbi;
+	int pos, j, fbi = 0;
 	static int count, neighbours[32];
 	char szChannel[64];
 
@@ -1416,21 +1421,25 @@ bool MOBITEX::GetSlaveChannels()
 
 				break;
 			}
-			strcat(szNeighbourList, szChannel);
+			strcat_s(szNeighbourList, sizeof(szNeighbourList), szChannel);
 
-			if (neighbours[count+1] & 0x8000)
+			if ((neighbours[count+1] & 0x8000) && strlen(szNeighbourList) >= 15)
 			{
-				for (j=strlen(szNeighbourList)-1; j>strlen(szNeighbourList)-15; j--)
+				for (j=(int)strlen(szNeighbourList)-1; j>(int)strlen(szNeighbourList)-15; j--)
 				{
 					mb_msg_col[j] = COLOR_BITERRORS;
 				}
 			}
 			if (neighbours[count] & 0x8000)
 			{
-				pos = strrchr(szNeighbourList, '/') - szNeighbourList;
-				for (j=pos-2; j>pos-15; j--)
+				const char* slash = strrchr(szNeighbourList, '/');
+				if (slash != NULL && (slash - szNeighbourList) >= 15)
 				{
-					mb_msg_col[j] = COLOR_BITERRORS;
+					pos = (int)(slash - szNeighbourList);
+					for (j=pos-2; j>pos-15; j--)
+					{
+						mb_msg_col[j] = COLOR_BITERRORS;
+					}
 				}
 			}
 		}

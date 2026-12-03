@@ -379,7 +379,8 @@ bool GatewayOutboxStore::Open(const std::string& utf8Path, std::string& error)
 		return false;
 	}
 	if (sqlite3_open_v2(utf8Path.c_str(), &database_,
-		SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL) != SQLITE_OK)
+		SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX |
+		SQLITE_OPEN_NOFOLLOW, NULL) != SQLITE_OK)
 	{
 		error = database_ ? sqlite3_errmsg(database_) : "Gateway outbox could not open.";
 		Close();
@@ -390,10 +391,17 @@ bool GatewayOutboxStore::Open(const std::string& utf8Path, std::string& error)
 	operationStarted_ = GetTickCount64();
 	sqlite3_progress_handler(database_, 1000, Progress, this);
 	int effective = 0;
+	int untrusted = -1;
+	int noExt = -1;
 	std::string journalMode;
 	long long synchronous = 0;
 	if (sqlite3_db_config(database_, SQLITE_DBCONFIG_DEFENSIVE, 1, &effective) != SQLITE_OK ||
-		effective != 1 || !Execute("PRAGMA trusted_schema=OFF;PRAGMA foreign_keys=ON;", error) ||
+		effective != 1 ||
+		sqlite3_db_config(database_, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, &untrusted) != SQLITE_OK ||
+		untrusted != 0 ||
+		sqlite3_db_config(database_, SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 0, &noExt) != SQLITE_OK ||
+		noExt != 0 ||
+		!Execute("PRAGMA trusted_schema=OFF;PRAGMA foreign_keys=ON;", error) ||
 		!Migrate(error) || !Execute("PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;", error) ||
 		!ReadText(database_, "PRAGMA journal_mode;", journalMode, error) ||
 		_stricmp(journalMode.c_str(), "wal") != 0 ||
@@ -569,8 +577,16 @@ bool GatewayOutboxStore::Checkpoint(std::string& error)
 	if (!database_) { error = "Gateway outbox is not open."; return false; }
 	int logFrames = 0;
 	int checkpointed = 0;
-	if (sqlite3_wal_checkpoint_v2(database_, NULL, SQLITE_CHECKPOINT_TRUNCATE,
-		&logFrames, &checkpointed) != SQLITE_OK)
+	int rc = sqlite3_wal_checkpoint_v2(database_, NULL, SQLITE_CHECKPOINT_TRUNCATE,
+		&logFrames, &checkpointed);
+	if (rc == SQLITE_BUSY || rc == SQLITE_LOCKED)
+	{
+		operationStarted_ = GetTickCount64();
+		rc = sqlite3_wal_checkpoint_v2(database_, NULL, SQLITE_CHECKPOINT_PASSIVE,
+			&logFrames, &checkpointed);
+		if (rc == SQLITE_BUSY || rc == SQLITE_LOCKED) return true;
+	}
+	if (rc != SQLITE_OK)
 	{
 		error = sqlite3_errmsg(database_);
 		return false;
@@ -606,10 +622,11 @@ bool GatewayOutboxStore::GetStatistics(StoreStatistics& statistics, std::string&
 }
 
 bool GatewayOutboxStore::EnforceRetention(const RetentionPolicy& policy,
-	int& removed, std::string& error)
+	int& removed, std::string& error, bool* overMaximum)
 {
 	operationStarted_ = GetTickCount64();
 	removed = 0;
+	if (overMaximum) *overMaximum = false;
 	if (!database_) { error = "Gateway outbox is not open."; return false; }
 	if (policy.retentionDays < 1 || policy.maximumMegabytes < 1)
 	{
@@ -653,6 +670,7 @@ bool GatewayOutboxStore::EnforceRetention(const RetentionPolicy& policy,
 	RefreshFileStatistics(finalStatistics);
 	if (finalStatistics.databaseBytes > maximum)
 	{
+		if (overMaximum) *overMaximum = true;
 		error = "Gateway outbox remains above its configured maximum size; writing is paused.";
 		return false;
 	}
@@ -664,9 +682,8 @@ bool VerifyGatewayReadOnlyAccess(const std::string& utf8Path,
 {
 	lastSequence = 0;
 	sqlite3* database = NULL;
-	const std::string uri = "file:" + utf8Path + "?mode=ro";
-	if (sqlite3_open_v2(uri.c_str(), &database,
-		SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX, NULL) != SQLITE_OK)
+	if (sqlite3_open_v2(utf8Path.c_str(), &database,
+		SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_NOFOLLOW, NULL) != SQLITE_OK)
 	{
 		error = database ? sqlite3_errmsg(database) : "Gateway reader could not open the outbox.";
 		if (database) sqlite3_close_v2(database);

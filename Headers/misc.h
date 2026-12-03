@@ -40,6 +40,8 @@ void display_show_strV2(PaneStruct *pane, char strin[]);
 void PdwPaneDataEnter(void);
 void PdwPaneDataLeave(void);
 void PdwHandleDeferredPaneRefresh(PaneStruct *pane);
+void PdwResetPaneHistory(PaneStruct *pane);
+void PdwResizeMessagePane(PaneStruct *pane, int width, int height);
 void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& result);
 void SuppressCurrentMessage(void);
 void multipart_message_reassembly_reset(void);

@@ -221,6 +221,8 @@ namespace
 		mb.bitsync_rev = ~mb.bitsync;
 		mb.min_msg_len = values.minimumMessageLength;
 		Profile.invert = values.invertData;
+		low_audio = Profile.invert ? DEFAULT_HI_AUDIO : DEFAULT_LO_AUDIO;
+		high_audio = Profile.invert ? DEFAULT_LO_AUDIO : DEFAULT_HI_AUDIO;
 		Profile.percent = values.panePercent;
 		Profile.audioThreshold[INDEX1600] = values.threshold1600;
 		Profile.audioThreshold[INDEX512] = 0;

@@ -338,6 +338,14 @@ if ($trackedTransactionArtifacts.Count -gt 0) {
         ($trackedTransactionArtifacts -join ', '))
 }
 
+$trackedGeneratedDrivers = @($tracked | Where-Object {
+    $_ -match '(?i)^Receivers/Driver Tools/Generated/'
+})
+if ($trackedGeneratedDrivers.Count -gt 0) {
+    Add-Failure ("Generated WinUSB driver packages must remain untracked: " +
+        ($trackedGeneratedDrivers -join ', '))
+}
+
 $dependencyScript = Read-RepoFile "scripts\build-dependencies.ps1"
 foreach ($dependency in @(
     @{ Name = "OpenSSL"; Key = "openssl" },

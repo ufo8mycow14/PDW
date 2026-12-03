@@ -6,7 +6,9 @@ or interfere with the legacy sound-card and serial inputs.
 - `RTL-SDR` is the bundled 32-bit standard package for the Win32 build and
   RTL2832U-compatible devices, including RTL-SDR Blog V3, V4 and V4L receivers.
 - `Driver Tools` contains the optional Zadig utility used to install WinUSB for
-  an RTL-SDR device. PDW never runs it or changes a Windows driver automatically.
+  an RTL-SDR device, plus `Driver Tools\Generated` when an operator requests a
+  device-specific Windows 10/11 Inbox WinUSB `.inf` from **USB SDR devices and
+  drivers**. PDW never runs Zadig or changes a Windows driver automatically without explicit operator confirmation.
 - `Custom` is created when a user chooses **Add receiver...**. PDW validates a
   librtlsdr-compatible DLL matching the running PDW architecture and copies it
   with neighbouring DLL dependencies into a self-contained package.

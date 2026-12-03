@@ -18,6 +18,7 @@ set( PDW_INCLUDES
   ${CMAKE_CURRENT_SOURCE_DIR}/flex_fragment_reassembly_core.h
 	${CMAKE_CURRENT_SOURCE_DIR}/gateway_outbox_core.h
   ${CMAKE_CURRENT_SOURCE_DIR}/filter_match_core.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/pane_history.h
   ${CMAKE_CURRENT_SOURCE_DIR}/ini_preservation_core.h
   ${CMAKE_CURRENT_SOURCE_DIR}/ipcnfg.h
   ${CMAKE_CURRENT_SOURCE_DIR}/local_dashboard_server.h
@@ -35,6 +36,8 @@ set( PDW_INCLUDES
   ${CMAKE_CURRENT_SOURCE_DIR}/publishing_delivery_state.h
   ${CMAKE_CURRENT_SOURCE_DIR}/publishing_job_store.h
   ${CMAKE_CURRENT_SOURCE_DIR}/receiver_catalog.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/usb_sdr_catalog.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/usb_sdr_dialog.h
   ${CMAKE_CURRENT_SOURCE_DIR}/rs232.h
 	${CMAKE_CURRENT_SOURCE_DIR}/rtl_signal_conditioner.h
   ${CMAKE_CURRENT_SOURCE_DIR}/rtl_tcp_source.h
@@ -79,6 +82,8 @@ set( PDW_SRCS
 	${CMAKE_CURRENT_SOURCE_DIR}/rtl_signal_conditioner.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/rtl_tcp_source.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/receiver_catalog.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/usb_sdr_catalog.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/usb_sdr_dialog.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/ini_preservation_core.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/message_router.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/local_dashboard_server.cpp

@@ -117,18 +117,20 @@ void DrawPaneLabels(HWND hwnd, int pane)
 	RECT r;
 
 	HDC hdc = GetDC(hwnd);
-	HDC hdc_mem=NULL;
+	if (!hdc) return;
 
 	GetClientRect(hwnd, &r);
+	const int headerTop = r.top + ToolbarHeight(hwnd);
 
 	/* Set new font/pen */
-	SelectObject(hdc,pdw_font[FONT_LABELS]);
+	HGDIOBJ oldFont = SelectObject(hdc,pdw_font[FONT_LABELS]);
+	HGDIOBJ oldPen = SelectObject(hdc, SysPEN[DARKGRAY]);
 	SetAPEN_SYS(hdc,BLACK);
 
 	if (pane & PANE1)	// DRAW TITLE BAR AND GFX FOR PANE1
 	{
 		left_edge = r.left + PL1_SCount;	// Work out left edge
-		top_edge  = r.top+30;				// Work out top edge for all labels
+		top_edge  = headerTop;				// Work out top edge for all labels
 
 		// First, draw a grey line above all labels
 		SelectObject(hdc,SysPEN[DARKGRAY]);
@@ -395,9 +397,11 @@ void DrawPaneLabels(HWND hwnd, int pane)
 				left_edge = r.right-44;
 			}
 		}
-		Draw3D_Box(hdc, r.right-46, r.top+31, 46, TITLE_BAR_SIZE, -1);
-		TextOut(hdc, left_edge, r.top+33, qual, strlen(qual));
+		Draw3D_Box(hdc, r.right-46, headerTop + 1, 46, TITLE_BAR_SIZE, -1);
+		TextOut(hdc, left_edge, headerTop + 3, qual, strlen(qual));
 	}
+	if (oldPen) SelectObject(hdc, oldPen);
+	if (oldFont) SelectObject(hdc, oldFont);
 	ReleaseDC(hwnd, hdc);
 }
 
@@ -548,13 +552,27 @@ bool GetSysObjects(HWND hwnd)
 void FreeSysObjects(void)	// Free objects allocated by GetSysObjects.
 {
 	// Free general purpose system pens
-	for(int i=0; i<16; i++) if (SysPEN[i]) DeleteObject(SysPEN[i]);
-
-	// Free windows stockobjects
-	if (gray_brush)	DeleteObject(gray_brush);
-	if (lgray_brush)DeleteObject(lgray_brush);
-	if (null_pen)	DeleteObject(null_pen);
-	if (black_brush)DeleteObject(black_brush);
+	for(int i=0; i<16; i++)
+	{
+		if (SysPEN[i])
+		{
+			DeleteObject(SysPEN[i]);
+			SysPEN[i] = NULL;
+		}
+	}
+	if (lgray_brush)
+	{
+		DeleteObject(lgray_brush);
+		lgray_brush = NULL;
+	}
+	if (hbm_exclam)
+	{
+		DeleteObject(hbm_exclam);
+		hbm_exclam = NULL;
+	}
+	gray_brush = NULL;
+	null_pen = NULL;
+	black_brush = NULL;
 }
 
 bool Get_Drawing_Objects(void)	// Get pain1/pain2/font drawing objects.
@@ -636,6 +654,7 @@ void Draw3D_Box_INV(HDC hdc,int x, int y, int w, int h)
 
 void SetMessageItemPositionsWidth()
 {
+	memset(iItemPositions, 0, sizeof(iItemPositions));
 	int i, item, iTempPosition = 1;
 
 	iItemWidths[2] = 9*cxChar;	// Time
@@ -776,35 +795,41 @@ LRESULT CALLBACK TmpDlgChildWinProc(HWND hwnd, UINT message, WPARAM wParam, LPAR
 	switch (message)
 	{
 		case WM_PAINT:
-		BeginPaint(hwnd,&ps);
-		hdc = GetDC(hwnd);
-		Draw3D_Box_INV(hdc,0,0, bm_chw.bmWidth+1,bm_chw.bmHeight+1);
-        
-		if(hbm_chw)
+		hdc = BeginPaint(hwnd,&ps);
+		if (hdc)
 		{
-			// draw bitmap
-			if (hdc_mem = CreateCompatibleDC(hdc))
+			Draw3D_Box_INV(hdc,0,0, bm_chw.bmWidth+1,bm_chw.bmHeight+1);
+			if(hbm_chw)
 			{
-				SelectObject(hdc_mem, hbm_chw);
-				BitBlt(hdc, 0, 0, bm_chw.bmWidth,
-				bm_chw.bmHeight, hdc_mem, 0, 0, SRCPAINT);
-				DeleteDC(hdc_mem);
+				// draw bitmap
+				if ((hdc_mem = CreateCompatibleDC(hdc)) != NULL)
+				{
+					HGDIOBJ oldBmp = SelectObject(hdc_mem, hbm_chw);
+					BitBlt(hdc, 0, 0, bm_chw.bmWidth,
+					bm_chw.bmHeight, hdc_mem, 0, 0, SRCPAINT);
+					if (oldBmp) SelectObject(hdc_mem, oldBmp);
+					DeleteDC(hdc_mem);
+				}
 			}
 		}
-		ReleaseDC(hwnd,hdc);
 		EndPaint(hwnd,&ps);
 		break;
 
 		case WM_CREATE:
 		break;
 
+		case WM_CLOSE:
+		DestroyWindow(hwnd);
+		break;
+
 		case WM_DESTROY:
-		case WM_CLOSE:                  // Fall through.
 		if(hbm_chw != NULL)
 		{      // Delete bitmap.
 			DeleteObject(hbm_chw);
 			hbm_chw = NULL;
 		}
+		break;
+
 		default:                   /* for messages that we don't deal with */
 
 		return DefWindowProc(hwnd, message, wParam, lParam);

@@ -69,7 +69,7 @@ Write-Host "Using CMake $cmakeVersion generator '$cmakeGenerator' and MSVC $msvc
 
 $recipeSha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
 $versions = [ordered]@{
-    openssl = "3.5.9"
+    openssl = "3.5.10"
     curl = "8.23.0"
     libssh2 = "1.11.1"
     architecture = $Architecture
@@ -84,9 +84,9 @@ $versions = [ordered]@{
 
 $archives = @(
     @{
-        Name = "openssl-3.5.9.tar.gz"
-        Uri = "https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz"
-        Sha256 = "603F5602E2EEF00D77FBD429D34DCD5822BB301757A1BC9CDB24C670F1EB859A"
+        Name = "openssl-3.5.10.tar.gz"
+        Uri = "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz"
+        Sha256 = "809C73022DFBDA5DC7C6C6908CB838D59CBBACE61C02F4E6B5CBF0B3C456CA03"
     },
     @{
         Name = "libssh2-1.11.1.tar.xz"
@@ -218,9 +218,20 @@ function Invoke-VsDevCommand {
 
     Write-Host $Description
     $developerCommand = "call `"$vsDevCmd`" -no_logo -arch=$Architecture -host_arch=x64 && $Command"
-    & $env:ComSpec /d /s /c $developerCommand
-    if ($LASTEXITCODE -ne 0) {
-        throw "$Description failed with exit code $LASTEXITCODE."
+    # Windows PowerShell 5.1 turns native stderr (including OpenSSL's normal
+    # install-variable DEBUG output) into ErrorRecords when output is captured.
+    # Preserve that stream, but decide native success by the process exit code.
+    $previousErrorAction = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $env:ComSpec /d /s /c $developerCommand
+        $nativeExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorAction
+    }
+    if ($nativeExitCode -ne 0) {
+        throw "$Description failed with exit code $nativeExitCode."
     }
 }
 
@@ -231,9 +242,19 @@ function Invoke-CMake {
     )
 
     Write-Host $Description
-    & $cmakeExecutable @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "$Description failed with exit code $LASTEXITCODE."
+    # CMake warnings also use native stderr and must not terminate a
+    # successful configure merely because its output is being captured.
+    $previousErrorAction = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $cmakeExecutable @Arguments
+        $nativeExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorAction
+    }
+    if ($nativeExitCode -ne 0) {
+        throw "$Description failed with exit code $nativeExitCode."
     }
 }
 
@@ -403,8 +424,8 @@ foreach ($requiredFile in $requiredFiles) {
 }
 
 $opensslVersionHeader = Get-Content -LiteralPath (Join-Path $InstallRoot "include\openssl\opensslv.h") -Raw
-if ($opensslVersionHeader -notmatch '#\s*define\s+OPENSSL_VERSION_STR\s+"3\.5\.9"') {
-    throw "The installed OpenSSL headers do not report version 3.5.9."
+if ($opensslVersionHeader -notmatch '#\s*define\s+OPENSSL_VERSION_STR\s+"3\.5\.10"') {
+    throw "The installed OpenSSL headers do not report version 3.5.10."
 }
 
 Set-Content -LiteralPath $markerPath -Value $expectedMarker -Encoding ascii

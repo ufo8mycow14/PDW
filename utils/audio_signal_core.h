@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace pdw
 {
@@ -54,9 +55,19 @@ public:
 	explicit AdaptiveSlicer(const AdaptiveSlicerConfig& config = AdaptiveSlicerConfig());
 
 	void Reset();
-	// A validated FLEX header trains the thresholds at the outer levels.
+	void ResetClockTrim();
+	// A validated FLEX/POCSAG header trains the thresholds at the outer levels.
 	// Hold them during its payload so biased data cannot become a DC estimate.
 	AdaptiveSlicerState Observe(float sample, bool track = true);
+	float CenteredSample(float sample) const;
+	float previousCentered() const;
+	void UpdatePreviousCentered(float centered);
+	double InterpolateZeroCrossing(float previousCenteredSample,
+		float currentCentered, long currentIndex) const;
+	double ResyncLockedClock(double wantedCentre, double currentCentre,
+		double nominalSymbolPeriod, bool trackLockedFrame,
+		bool twoLevelModulation = true);
+	double AdjustedSymbolPeriod(double nominalSymbolPeriod) const;
 	unsigned char SliceTwoLevel(float sample);
 	unsigned char SliceFourLevel(float sample);
 	unsigned char CurrentTwoLevelSymbol() const;
@@ -66,6 +77,38 @@ public:
 private:
 	AdaptiveSlicerConfig config_;
 	AdaptiveSlicerState state_;
+	float posRail_;
+	float negRail_;
+	float recentMax_;
+	float recentMin_;
+	float prevCentered_;
+	bool havePrevCentered_;
+	double clockTrimPpm_;
+};
+
+// Linear-phase low-pass that band-limits discriminator audio to paging-data
+// bandwidth before slicing. FM discriminator noise power rises with the
+// square of frequency, so the unfiltered 12.5 kHz discriminator stream is
+// dominated by high-frequency noise that no symbol-rate decision needs.
+// Filtering is applied only on the enhanced RTL paging route; established
+// local audio, serial and compatibility paths never pass through it.
+class PagingBasebandFilter
+{
+public:
+	PagingBasebandFilter();
+
+	void Configure(std::uint32_t sampleRate);
+	void Reset();
+	void Process(float* samples, std::size_t sampleCount);
+	float cutoffHz() const;
+	unsigned int tapCount() const;
+	unsigned int groupDelaySamples() const;
+
+private:
+	std::vector<float> coefficients_;
+	std::vector<float> history_;
+	std::size_t position_;
+	float cutoffHz_;
 };
 
 } // namespace signal

@@ -29,8 +29,11 @@
 #include "headers\acars.h"
 #include "headers\mobitex.h"
 #include "headers\ermes.h"		// PH: new
+#include "headers\startup.h"
+#include "headers\menu.h"
 #include "headers\live_signal_meter.h"
 #include "headers\ui_theme.h"
+#include "utils\multi_channel_manager.h"
 #include "utils\audio_signal_core.h"
 #include "utils/decoder_audio_adapter.h"
 #include "utils\bounded_audio_decode_worker.h"
@@ -41,6 +44,8 @@
 #include "utils\wasapi_capture.h"
 #include "utils\rtl_tcp_source.h"
 #include "utils\receiver_catalog.h"
+#include "utils\usb_sdr_catalog.h"
+#include "utils\usb_sdr_dialog.h"
 
 #include <algorithm>
 #include <cctype>
@@ -221,6 +226,7 @@ namespace
 
 	thread_local bool g_referenceRateInput = false;
 	pdw::signal::DecoderAudioAdapter g_decoderAudioAdapter;
+	pdw::signal::PagingBasebandFilter g_pagingBasebandFilter;
 	std::vector<float> g_referenceAudio;
 	void ServiceDecoderProtocolTimers();
 
@@ -254,14 +260,24 @@ namespace
 			pocbit = 0;
 			SuppressCurrentMessage();
 			Reset_ATB();
+			g_pagingBasebandFilter.Reset();
 		}
 		if (g_referenceAudio.empty()) return;
+		// Enhanced RTL paging only: band-limit the discriminator stream to
+		// data bandwidth before the legacy 8-bit slicer. Local audio, replay,
+		// serial, ACARS/MOBITEX and the RTL compatibility demodulator keep
+		// their established unfiltered sample paths.
+		if (Profile.monitor_paging && Profile.rtlSignalConditionerEnabled &&
+			(g_modernCaptureKind == 2 || g_modernCaptureKind == 3))
+			g_pagingBasebandFilter.Process(g_referenceAudio.data(),
+				g_referenceAudio.size());
 		samples = g_referenceAudio.data();
 		sampleCount = g_referenceAudio.size();
 		g_pcm8Scratch.resize(sampleCount);
 		for (std::size_t index = 0; index < sampleCount; ++index)
 		{
-			int value = static_cast<int>(samples[index] * 128.0f + 128.0f);
+			const float clamped = pdw::signal::ClampNormalized(samples[index]);
+			int value = static_cast<int>(clamped * 128.0f + 128.0f);
 			if (value < 0) value = 0;
 			if (value > 255) value = 255;
 			g_pcm8Scratch[index] = static_cast<char>(static_cast<unsigned char>(value));
@@ -288,6 +304,8 @@ namespace
 			ACARS_To_Bits(&g_pcm8Scratch[0], static_cast<long>(g_pcm8Scratch.size()));
 		else if (Profile.monitor_mobitex)
 			MOBITEX_To_Bits(&g_pcm8Scratch[0], static_cast<long>(g_pcm8Scratch.size()));
+		else if (Profile.monitor_ermes)
+			ERMES_To_Bits(&g_pcm8Scratch[0], static_cast<long>(g_pcm8Scratch.size()));
 	}
 
 	std::uint32_t ActiveAudioSampleRate()
@@ -317,6 +335,11 @@ namespace
 		{
 			mb.timer--;
 			if (mb.timer == 0) display_showmo(MODE_IDLE);
+		}
+		else if (em.timer)
+		{
+			em.timer--;
+			if (em.timer == 0) display_showmo(MODE_IDLE);
 		}
 	}
 
@@ -860,6 +883,25 @@ bool SignalDiagnosticToggleRecording(HWND owner)
 //
 //   Starts capturing audio data from the soundcard.
 //
+BOOL Start_Capturing_Initial(bool unattendedStartup)
+{
+	const bool hasExplicitAudioIdentity =
+		pdw::audio_profile::IsAdelaideFlexPresetSelected() ||
+		Profile.audioDeviceEndpointId[0] != '\0' ||
+		Profile.audioDeviceName[0] != '\0' ||
+		Profile.audioProfileId[0] != '\0' ||
+		Profile.audioProfileName[0] != '\0' ||
+		Profile.audioDeviceIdentityInvalid != 0;
+	const bool suppressModal = unattendedStartup ||
+		(Profile.audioSource == AUDIO_SOURCE_LOCAL && !hasExplicitAudioIdentity &&
+			waveInGetNumDevs() == 0);
+	const bool previousSuppress = g_suppressCaptureError;
+	if (suppressModal) g_suppressCaptureError = true;
+	const BOOL started = Start_Capturing();
+	g_suppressCaptureError = previousSuppress;
+	return started;
+}
+
 BOOL Start_Capturing(void)
 {
 	WAVEFORMATEX my_wave_format={0};
@@ -1014,22 +1056,22 @@ BOOL Start_Capturing(void)
 		switch(result)
 		{
 			case MMSYSERR_ALLOCATED:
-				msg = "ERROR: Audio device already allocated!";
+				msg = "Selected audio recording device is already in use by another application.";
 				break;
 			case MMSYSERR_BADDEVICEID:
-				msg = "ERROR: Audio device ID error!";
+				msg = "No Windows audio recording device is available. Connect an audio input or open Source to select a radio receiver.";
 				break;
 			case MMSYSERR_NODRIVER:
-				msg = "ERROR: No Audio device driver present!";
+				msg = "No Windows audio driver is installed for the selected input.";
 				break;
 			case MMSYSERR_NOMEM:
-				msg = "ERROR: No memory for Audio device!";
+				msg = "Windows ran out of memory while opening the audio input.";
 				break;
 			case WAVERR_BADFORMAT:
-				msg = "ERROR: WAVE_FORMAT_PCM not supported!";
+				msg = "Selected audio input does not support the requested PCM sample rate.";
 				break;
 			default:
-				msg = "ERROR: Unable to open the audio device!";
+				msg = "Unable to open the selected Windows audio recording device.";
 				break;
 		}
 
@@ -1053,7 +1095,8 @@ BOOL Start_Capturing(void)
 		else
 		{
 			lstrcpy(szDialogErrorMsg, TEXT(msg));
-			MessageBox(ghWnd, msg, "PDW Soundcard",MB_ICONERROR);
+			if (!g_suppressCaptureError)
+				MessageBox(ghWnd, msg, "PDW Soundcard",MB_ICONERROR);
 		}
 
 		return(FALSE);
@@ -1374,52 +1417,47 @@ void Process_ReadyBuffers(HWND hwnd)
 
 		if (last_buff_processed > (NUMBER_BUFFERS-1)) last_buff_processed = 0;
 
+		const DWORD recordedBytes = (std::min)(
+			WaveHeader[last_buff_processed].dwBytesRecorded,
+			static_cast<DWORD>(WaveHeader[last_buff_processed].dwBufferLength));
 		// Do main data processing.
-		if (g_diagnosticRecordingActive)
+		if (recordedBytes > 0)
 		{
-			std::vector<float> diagnosticSamples(WaveHeader[last_buff_processed].dwBufferLength);
+			std::vector<float> diagnosticSamples(recordedBytes);
 			for (std::size_t sample = 0; sample < diagnosticSamples.size(); ++sample)
 			{
 				const unsigned char value = static_cast<unsigned char>(
 					WaveHeader[last_buff_processed].lpData[sample]);
 				diagnosticSamples[sample] = pdw::signal::NormalizePcm8(value);
 			}
-			AppendDiagnosticSamples(&diagnosticSamples[0], diagnosticSamples.size(),
-				static_cast<std::uint32_t>(Profile.audioSampleRate));
-			g_signalDiagnostics.Observe(&diagnosticSamples[0], diagnosticSamples.size());
-		}
-		else
-		{
-			std::vector<float> diagnosticSamples(WaveHeader[last_buff_processed].dwBufferLength);
-			for (std::size_t sample = 0; sample < diagnosticSamples.size(); ++sample)
+			if (g_diagnosticRecordingActive)
 			{
-				const unsigned char value = static_cast<unsigned char>(
-					WaveHeader[last_buff_processed].lpData[sample]);
-				diagnosticSamples[sample] = pdw::signal::NormalizePcm8(value);
+				AppendDiagnosticSamples(&diagnosticSamples[0], diagnosticSamples.size(),
+					static_cast<std::uint32_t>(Profile.audioSampleRate));
 			}
 			g_signalDiagnostics.Observe(&diagnosticSamples[0], diagnosticSamples.size());
 		}
  
-		if (Profile.monitor_paging)		// POCSAG/FLEX decoding?
+		if (recordedBytes > 0 && Profile.monitor_paging)		// POCSAG/FLEX decoding?
 		{
 			Audio_To_Bits(WaveHeader[last_buff_processed].lpData,
-			WaveHeader[last_buff_processed].dwBufferLength);
+			static_cast<long>(recordedBytes));
 		}
-		else if (Profile.monitor_acars)	// ACARS..
+		else if (recordedBytes > 0 && Profile.monitor_acars)	// ACARS..
 		{
 			ACARS_To_Bits(WaveHeader[last_buff_processed].lpData,
-			WaveHeader[last_buff_processed].dwBufferLength);
+			static_cast<long>(recordedBytes));
 		}
-		else if (Profile.monitor_mobitex)// or MOBITEX....
+		else if (recordedBytes > 0 && Profile.monitor_mobitex)// or MOBITEX....
 		{
 			MOBITEX_To_Bits(WaveHeader[last_buff_processed].lpData,
-			WaveHeader[last_buff_processed].dwBufferLength);
+			static_cast<long>(recordedBytes));
 		}
-//		else if (Profile.monitor_ermes)	// or ERMES (test)
-//		{
-//			ERMES_To_Bits(WaveHeader[last_buff_processed].lpData,
-//			WaveHeader[last_buff_processed].dwBufferLength);
-//		}
+		else if (recordedBytes > 0 && Profile.monitor_ermes)
+		{
+			ERMES_To_Bits(WaveHeader[last_buff_processed].lpData,
+			static_cast<long>(recordedBytes));
+		}
             
 		// Add audio buffer back to input queue
 		if (waveInAddBuffer(hWaveIn, &WaveHeader[last_buff_processed],
@@ -1607,8 +1645,12 @@ void SignalDiagnosticsRecordDecodeResult(int errors, bool pagingBch)
 //   As we don't have much time here, we just keep track of how many
 //   wave buffers are ready.
 //
-void CALLBACK Callback_Function(HWAVEIN hwi, UINT uMsg, DWORD dwInstance, DWORD dwParam1, DWORD dwParam2)
+void CALLBACK Callback_Function(HWAVEIN hwi, UINT uMsg, DWORD_PTR dwInstance, DWORD_PTR dwParam1, DWORD_PTR dwParam2)
 {
+	(void)hwi;
+	(void)dwInstance;
+	(void)dwParam1;
+	(void)dwParam2;
 	if (uMsg == WIM_DATA) InterlockedIncrement(&buffers_ready);
 }
 
@@ -1631,6 +1673,7 @@ void Reset_ATB(void)
 	skipped_sc = 0;
 	process_acars_bit = 0;
 	g_enhancedAudioSlicer.Reset();
+	g_pagingBasebandFilter.Reset();
 
 	if (Profile.monitor_mobitex)
 	{
@@ -1638,6 +1681,13 @@ void Reset_ATB(void)
 		clkt_lo = COURSE_CLKT_LO;       
 		BaudRate = mb.bitrate;
 		last_baud_rate = mb.bitrate;
+	}
+	else if (Profile.monitor_ermes)
+	{
+		clkt_hi = FINE_CLKT3200_HI;
+		clkt_lo = FINE_CLKT3200_LO;
+		BaudRate = 3125;
+		last_baud_rate = 3125;
 	}
 	else
 	{
@@ -1694,26 +1744,39 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 			last_baud_rate = BaudRate;
 		}
 
+		const bool enhancedRtlPaging = Profile.rtlSignalConditionerEnabled &&
+			(g_modernCaptureKind == 2 || g_modernCaptureKind == 3);
+
 		// Get a sample and correct it.
 		val = pdw::signal::LegacyPcm8Value(
 			static_cast<unsigned char>(lpAudioBuffer[atb_ctr]));
-		// The two-level sync trains the four-level thresholds. Payloads can
-		// legitimately favour just two of the four levels for a whole frame;
-		// treating that imbalance as DC corrupts otherwise clean B/D data.
-		g_enhancedAudioSlicer.Observe(static_cast<float>(val) / 128.0f,
-			!bFlexActive || level != 4);
+		const float normalizedSample = static_cast<float>(val) / 128.0f;
+		// The two-level sync/preamble trains both DC and outer-symbol rails.
+		// Freeze them during locked FLEX or POCSAG payloads so biased data
+		// cannot shift the slicing midpoint or four-level thresholds.
+		g_enhancedAudioSlicer.Observe(normalizedSample,
+			enhancedRtlPaging ? (!bFlexActive && !pocbit) : (!bFlexActive || level != 4));
+		const float centeredFloat = enhancedRtlPaging
+			? g_enhancedAudioSlicer.CenteredSample(normalizedSample)
+			: normalizedSample;
+		const float prevCenteredFloat = g_enhancedAudioSlicer.previousCentered();
+		const bool hadPrevCentered = atb_ctr > 0 || prevCenteredFloat != 0.0f;
+		(void)hadPrevCentered;
+		const int preambleVal = enhancedRtlPaging
+			? static_cast<int>(centeredFloat * 128.0f + (centeredFloat >= 0.0f ? 0.5f : -0.5f))
+			: val;
 
 		// ****** Need to find preamble!.  ***************
 
 		nSamples++;
 
 		// check for preamble every 0/1 or 1/0 crossing.
-		if ((val < (-pre_threshold)) && (sync_bit == high_audio))
+		if ((preambleVal < (-pre_threshold)) && (sync_bit == high_audio))
 		{
 			sync_bit = low_audio;
 			crossing=1;
 		}
-		else if ((val > pre_threshold) && (sync_bit == low_audio))
+		else if ((preambleVal > pre_threshold) && (sync_bit == low_audio))
 		{
 			sync_bit = high_audio;
 			crossing=1;
@@ -1752,6 +1815,7 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 						config_index=INDEX512;
 						clkt_hi = COURSE_CLKT_HI;
 						clkt_lo = COURSE_CLKT_LO;
+						g_enhancedAudioSlicer.UpdatePreviousCentered(centeredFloat);
 						continue;
 					}
 				}
@@ -1771,6 +1835,7 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 						nSamples = 0;
 						pocbit=1250;
 						config_index=INDEX1200;
+						g_enhancedAudioSlicer.UpdatePreviousCentered(centeredFloat);
 						continue;
 					}
 				}
@@ -1790,6 +1855,7 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 						nSamples = 0;
 						pocbit=1250;
 						config_index=INDEX2400;
+						g_enhancedAudioSlicer.UpdatePreviousCentered(centeredFloat);
 						continue;
 					}
 				}                
@@ -1801,7 +1867,7 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 
 		/*** Process data bits *****/
 
-		atb_value = val;
+		atb_value = enhancedRtlPaging ? preambleVal : val;
 
 		if (pocbit || flex_timer)
 		{
@@ -1818,8 +1884,40 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 		atb_len++; // Keep count of number of 1/0 samples.
 
 		// Resync on 0/1 and 1/0 crossings.
-		// Only resync if last sample count was equal to a single 1/0 bit.
-		if ((atb_value < (atb_center[config_index] + (-atb_threshold[config_index]))) && (atb_bit == high_audio))
+		if (enhancedRtlPaging)
+		{
+			const float configuredHyst = static_cast<float>(atb_threshold[config_index]) / 128.0f;
+			const float adaptiveHyst = (std::min)(configuredHyst,
+				(std::max)(0.012f, g_enhancedAudioSlicer.state().envelope * 0.22f));
+			const bool fallingEdge = (centeredFloat < -adaptiveHyst) && (atb_bit == high_audio);
+			const bool risingEdge = !fallingEdge && (centeredFloat > adaptiveHyst) && (atb_bit == low_audio);
+			if (fallingEdge || risingEdge)
+			{
+				atb_bit = fallingEdge ? low_audio : high_audio;
+				const double crossingPos = g_enhancedAudioSlicer.InterpolateZeroCrossing(
+					prevCenteredFloat, centeredFloat, atb_ctr);
+				const bool lockedFrame = (bFlexActive && !pocbit) || (pocbit > 0 && WatchCtr != -1);
+				const double effectiveStep = lockedFrame
+					? g_enhancedAudioSlicer.AdjustedSymbolPeriod(static_cast<double>(WatchStep))
+					: static_cast<double>(WatchStep);
+				const bool validAcquisitionEdge = !lockedFrame &&
+					(atb_len < WatchStep * 2) && ((atb_len / WatchStep) > clkt_lo) &&
+					((atb_len / WatchStep) < clkt_hi) && (risingEdge || BaudRate < 3200);
+				const bool twoLevelClock = pocbit > 0 || level != 4;
+				const double minLockedRun = twoLevelClock ? 0.45 : 0.24;
+				const bool validLockedEdge = lockedFrame &&
+					(atb_len >= effectiveStep * minLockedRun) && (atb_len <= effectiveStep * 8.5);
+				if (validAcquisitionEdge || validLockedEdge)
+				{
+					WatchCtr = g_enhancedAudioSlicer.ResyncLockedClock(
+						crossingPos + (effectiveStep * 0.5) + atb_sample_offset[config_index],
+						WatchCtr, static_cast<double>(WatchStep), lockedFrame,
+						twoLevelClock);
+				}
+				atb_len = 0;
+			}
+		}
+		else if ((atb_value < (atb_center[config_index] + (-atb_threshold[config_index]))) && (atb_bit == high_audio))
 		{
 			atb_bit = low_audio;
 			if (BaudRate < 3200)
@@ -1829,9 +1927,7 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 					// center of bit == 1/2 data bit.
 					WatchCtr = pdw::signal::ResyncSymbolClock(
 						atb_ctr + (WatchStep / 2) + atb_sample_offset[config_index],
-						WatchCtr, WatchStep, bFlexActive && !pocbit &&
-						Profile.rtlSignalConditionerEnabled &&
-						(g_modernCaptureKind == 2 || g_modernCaptureKind == 3));
+						WatchCtr, WatchStep, false);
 				}
 			}             
 			atb_len=0;
@@ -1845,12 +1941,11 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 				// center of bit == 1/2 data bit.
 				WatchCtr = pdw::signal::ResyncSymbolClock(
 					atb_ctr + (WatchStep / 2) + atb_sample_offset[config_index],
-					WatchCtr, WatchStep, bFlexActive && !pocbit &&
-					Profile.rtlSignalConditionerEnabled &&
-					(g_modernCaptureKind == 2 || g_modernCaptureKind == 3));
+					WatchCtr, WatchStep, false);
 			}
 			atb_len=0;
 		}
+		g_enhancedAudioSlicer.UpdatePreviousCentered(centeredFloat);
 
 		// If found 1600/3200 crossover point, increment counter to skip unreadable data.
 		// This unreadble data consists of around 80 bits of (3200 baud) two/four level data.
@@ -1872,7 +1967,10 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 			else
 			{
 				cross_over = 0;
-				WatchCtr = atb_ctr + (WatchStep / 2);
+				const double crossoverStep = enhancedRtlPaging
+					? g_enhancedAudioSlicer.AdjustedSymbolPeriod(static_cast<double>(WatchStep))
+					: static_cast<double>(WatchStep);
+				WatchCtr = atb_ctr + (crossoverStep / 2.0);
 				WatchCtr += atb_sample_offset[config_index];
 				atb_bit = low_audio;
 			}
@@ -1881,10 +1979,15 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 		// Get sample value and process it if on WatchStep
 		if (WatchCtr - atb_ctr < 1 && WatchCtr != -1)
 		{
+			const char sampledBit = (enhancedRtlPaging &&
+				g_enhancedAudioSlicer.state().confidence >= 0.15f)
+				? ((centeredFloat >= 0.0f) ? high_audio : low_audio)
+				: atb_bit;
+
 			// Decode POCSAG?
 			if (pocbit)
 			{
-				pocsag.frame(atb_bit);
+				pocsag.frame(sampledBit);
 				pocbit--;
 
 				if (pocbit == 0)	// If pocbit==0, end of pocsag signal.
@@ -1901,7 +2004,7 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 				{
 					if (level == 4 && g_enhancedAudioSlicer.state().confidence >= 0.2f)
 					{
-						unsigned char legacySymbol = atb_bit ? 0 : 3;
+						unsigned char legacySymbol = sampledBit ? 0 : 3;
 						unsigned char enhancedSymbol = g_enhancedAudioSlicer.CurrentFourLevelSymbol();
 						if (Profile.invert) enhancedSymbol ^= 0x03;
 						const unsigned char symbol = pdw::signal::HybridFourLevelSymbol(
@@ -1910,18 +2013,27 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 					}
 					else
 					{
-						frame_flex(atb_bit ? 0 : 3);
+						frame_flex(sampledBit ? 0 : 3);
 					}
 				}
 				exc = 0.0;  // Not used by soundcard input-keep as 0.0 see - flex.cpp.
 			}
 
 #ifdef AU_PF_BIT_TEST
-			if (atb_bit) misc_debug_msg("1");
+			if (sampledBit) misc_debug_msg("1");
 			else		 misc_debug_msg("0");
 #endif
 
-			WatchCtr += WatchStep;
+			if (enhancedRtlPaging && (bFlexActive || pocbit))
+			{
+				WatchCtr += g_enhancedAudioSlicer.AdjustedSymbolPeriod(
+					static_cast<double>(WatchStep));
+			}
+			else
+			{
+				if (enhancedRtlPaging) g_enhancedAudioSlicer.ResetClockTrim();
+				WatchCtr += WatchStep;
+			}
 		}
 	} // endof main "for" loop.
 	if (WatchCtr != -1) WatchCtr -= static_cast<double>(LenAudioBuffer);
@@ -2008,7 +2120,7 @@ void MOBITEX_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 			WatchCtr += WatchStep;
 		}
 	} // endof main "for" loop.
-	WatchCtr = WatchCtr - (double)LenAudioBuffer;
+	if (WatchCtr != -1) WatchCtr = WatchCtr - (double)LenAudioBuffer;
 }
 
 
@@ -2087,77 +2199,86 @@ void ACARS_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 	} // endof main "for" loop.
 }
 
-/*
 void ERMES_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 {
 	atb_sig_cnt = 0;
 
-	// Loop through audio buffer turning audio samples into bits.
 	for (atb_ctr = 0; atb_ctr < LenAudioBuffer; atb_ctr++)
 	{
-		// If this is the first time being called or if the baudrate rate has changed
-		// since the last time we were called recalculate WatchStep.
-		if (BaudRate != last_baud_rate) 
+		if (BaudRate != last_baud_rate)
 		{
-			// WatchStep is how often to check for bit in buffer
 			WatchStep = (long double) ActiveAudioSampleRate() / (long double) BaudRate;
 			WatchCtr = -1;
 			last_baud_rate = BaudRate;
 		}
 
-		// Get a sample and correct it.
 		val = pdw::signal::LegacyPcm8Value(
 			static_cast<unsigned char>(lpAudioBuffer[atb_ctr]));
-
-		/// Process data bits ///
+		const float normalizedSample = static_cast<float>(val) / 128.0f;
+		g_enhancedAudioSlicer.Observe(normalizedSample, em.timer == 0);
+		const float centeredFloat = g_enhancedAudioSlicer.CenteredSample(normalizedSample);
+		const float prevCenteredFloat = g_enhancedAudioSlicer.previousCentered();
 
 		if ((!em.timer) && ((val > 2) || (val < -2)))
 		{
-			if (atb_sig_cnt < 3)			// Update signal indicator.
+			if (atb_sig_cnt < 3)
 			{
-				UpdateSigInd(0);	// Move signal indicator left 1
+				UpdateSigInd(0);
 				atb_sig_cnt++;
 			}
 		}
-		else if (atb_sig_cnt < 3)		// Update signal indicator.
+		else if (atb_sig_cnt < 3)
 		{
-			UpdateSigInd(1);		// Move signal indicator right 1
+			UpdateSigInd(1);
 			atb_sig_cnt++;
 		}
 		atb_value = val;
-		atb_len++; // Keep count of number of 1/0 samples.
+		atb_len++;
 
-		// Resync on 0/1 and 1/0 crossings.
-		// Only resync if last sample count was equal to a single 1/0 bit.
-		if ((atb_value < -1) && (atb_bit == high_audio))
-		{    
-			atb_bit = low_audio;
-
-			if (((atb_len < WatchStep * 2) &&
-				((atb_len / WatchStep) > clkt_lo) &&
-				((atb_len / WatchStep) < clkt_hi)))
-			{
-				WatchCtr = atb_ctr + (WatchStep / 2);		// center of bit == 1/2 data bit.
-			}
-			atb_len=0;
-		}
-		else if ((atb_value > -1) && (atb_bit == low_audio))
+		const float adaptiveHyst = (std::max)(0.015f, g_enhancedAudioSlicer.state().envelope * 0.20f);
+		const bool fallingEdge = (centeredFloat < -adaptiveHyst) && (atb_bit == high_audio);
+		const bool risingEdge = !fallingEdge && (centeredFloat > adaptiveHyst) && (atb_bit == low_audio);
+		if (fallingEdge || risingEdge)
 		{
-			atb_bit = high_audio;
-			atb_len=0;
+			atb_bit = fallingEdge ? low_audio : high_audio;
+			const double crossingPos = g_enhancedAudioSlicer.InterpolateZeroCrossing(
+				prevCenteredFloat, centeredFloat, atb_ctr);
+			const bool lockedBatch = em.timer != 0 && WatchCtr != -1;
+			const double effectiveStep = lockedBatch ?
+				g_enhancedAudioSlicer.AdjustedSymbolPeriod(static_cast<double>(WatchStep)) :
+				static_cast<double>(WatchStep);
+			const bool validEdge = lockedBatch ?
+				(atb_len >= effectiveStep * 0.24 && atb_len <= effectiveStep * 8.5) :
+				(atb_len < WatchStep * 2 && (atb_len / WatchStep) > clkt_lo && (atb_len / WatchStep) < clkt_hi);
+			if (validEdge)
+			{
+				WatchCtr = g_enhancedAudioSlicer.ResyncLockedClock(
+					crossingPos + (effectiveStep * 0.5),
+					WatchCtr, static_cast<double>(WatchStep), lockedBatch, false);
+			}
+			atb_len = 0;
 		}
-      
-		// Get sample value and process it if on WatchStep
+		g_enhancedAudioSlicer.UpdatePreviousCentered(centeredFloat);
+
 		if (WatchCtr - atb_ctr < 1 && WatchCtr != -1)
 		{
-			em.frame(atb_bit);
-
-			WatchCtr += WatchStep;
+			int gin = atb_bit ? 3 : 0;
+			if (g_enhancedAudioSlicer.state().confidence >= 0.2f)
+			{
+				const unsigned char enhancedSymbol = g_enhancedAudioSlicer.CurrentFourLevelSymbol();
+				// CurrentFourLevelSymbol maps +outer..+inner..-inner..-outer to 0..1..2..3;
+				// ERMES frame() expects 0..1..2..3 from lowest (-3.125 kHz) to highest (+3.125 kHz).
+				gin = static_cast<int>(3u - enhancedSymbol);
+				if (Profile.invert) gin ^= 0x03;
+			}
+			em.frame(gin);
+			WatchCtr += (em.timer != 0) ?
+				g_enhancedAudioSlicer.AdjustedSymbolPeriod(static_cast<double>(WatchStep)) :
+				static_cast<double>(WatchStep);
 		}
-	} // endof main "for" loop.
-	WatchCtr = WatchCtr - (double)LenAudioBuffer;
+	}
+	if (WatchCtr != -1) WatchCtr = WatchCtr - (double)LenAudioBuffer;
 }
-*/
 
 // Sets the correct audio input configuration based on users selection from Interface dialog.
 void SetAudioConfig(int sac_type)
@@ -2615,6 +2736,68 @@ namespace
 		SetDlgItemTextA(dialog, IDC_RADIO_SUMMARY, summary);
 	}
 
+	void UpdateManualGainPreview(HWND dialog)
+	{
+		const int source = static_cast<int>(
+			SendDlgItemMessage(dialog, IDC_SIGNAL_SOURCE, CB_GETCURSEL, 0, 0));
+		const bool rtlAny = (source == AUDIO_SOURCE_RTL_TCP || source == AUDIO_SOURCE_RTL_SDR);
+		if (!rtlAny)
+		{
+			SetDlgItemTextA(dialog, IDC_RTL_GAIN_PREVIEW, "");
+			return;
+		}
+		if (IsDlgButtonChecked(dialog, IDC_RTL_AUTOMATIC_GAIN))
+		{
+			SetDlgItemTextA(dialog, IDC_RTL_GAIN_PREVIEW, "Auto (AGC)");
+			return;
+		}
+		char raw[32] = {};
+		GetDlgItemTextA(dialog, IDC_RTL_GAIN, raw, sizeof(raw));
+		char* end = NULL;
+		const long tenths = strtol(raw, &end, 10);
+		if (raw[0] == '\0' || end == raw || *end != '\0' || tenths < -1000 || tenths > 1000)
+		{
+			SetDlgItemTextA(dialog, IDC_RTL_GAIN_PREVIEW, "Range: -1000..1000");
+			return;
+		}
+		char preview[48] = {};
+		_snprintf_s(preview, sizeof(preview), _TRUNCATE, "= %+.1f dB",
+			static_cast<double>(tenths) / 10.0);
+		SetDlgItemTextA(dialog, IDC_RTL_GAIN_PREVIEW, preview);
+	}
+
+	void EnableRtlControls(HWND dialog, int source);
+
+	void ApplyUsbSdrSelectionToDialog(HWND dialog, const PdwUsbSdrSelectionResult& selection)
+	{
+		if (!selection.accepted) return;
+		SendDlgItemMessage(dialog, IDC_SIGNAL_SOURCE, CB_SETCURSEL,
+			selection.recommendedAudioSource, 0);
+		if (!selection.receiverPackageId.empty())
+			RefreshReceiverPackages(dialog, selection.receiverPackageId.c_str());
+		const LRESULT count = SendDlgItemMessage(dialog, IDC_RTL_DEVICE, CB_GETCOUNT, 0, 0);
+		bool matchedCombo = false;
+		for (LRESULT idx = 0; idx < count; ++idx)
+		{
+			if (SendDlgItemMessage(dialog, IDC_RTL_DEVICE, CB_GETITEMDATA,
+				static_cast<WPARAM>(idx), 0) == selection.rtlDeviceIndex)
+			{
+				SendDlgItemMessage(dialog, IDC_RTL_DEVICE, CB_SETCURSEL,
+					static_cast<WPARAM>(idx), 0);
+				matchedCombo = true;
+				break;
+			}
+		}
+		if (!matchedCombo)
+			SetDlgItemInt(dialog, IDC_RTL_DEVICE, static_cast<UINT>(selection.rtlDeviceIndex), FALSE);
+		EnableRtlControls(dialog, selection.recommendedAudioSource);
+		if (!selection.summary.empty())
+			SetDlgItemTextA(dialog, IDC_RTL_STATUS, selection.summary.c_str());
+		else
+			SetDlgItemTextA(dialog, IDC_RTL_STATUS,
+				"USB SDR selection loaded into draft. Click Test source or Apply / OK to activate.");
+	}
+
 	void EnableRtlControls(HWND dialog, int source)
 	{
 		const BOOL rtlTcp = source == AUDIO_SOURCE_RTL_TCP;
@@ -2634,6 +2817,7 @@ namespace
 		EnableWindow(GetDlgItem(dialog, IDC_RTL_BANDWIDTH), rtlAny);
 		EnableWindow(GetDlgItem(dialog, IDC_RTL_SIGNAL_CONDITIONER), rtlAny);
 		EnableWindow(GetDlgItem(dialog, IDC_RADIO_PROCESSING), rtlAny);
+		UpdateManualGainPreview(dialog);
 	}
 
 	bool ReadRtlDialog(HWND dialog, pdw::signal::RtlTcpConfig& config, int& deviceIndex)
@@ -2642,12 +2826,12 @@ namespace
 		GetDlgItemText(dialog, IDC_RTL_HOST, host, sizeof(host));
 		long port, frequency, iqRate, audioRate, gain, ppm, bandwidth;
 		if (!GetIntegerControl(dialog, IDC_RTL_PORT, 1, 65535, port, "Port") ||
-			!GetIntegerControl(dialog, IDC_RTL_FREQUENCY, 100000, 2000000000L, frequency, "Frequency") ||
-			!GetIntegerControl(dialog, IDC_RTL_SAMPLE_RATE, 240000, 3200000, iqRate, "IQ sample rate") ||
-			!GetIntegerControl(dialog, IDC_RTL_AUDIO_RATE, 8000, 192000, audioRate, "Audio sample rate") ||
-			!GetIntegerControl(dialog, IDC_RTL_GAIN, -1000, 1000, gain, "Gain") ||
-			!GetIntegerControl(dialog, IDC_RTL_PPM, -1000, 1000, ppm, "Frequency correction") ||
-			!GetIntegerControl(dialog, IDC_RTL_BANDWIDTH, 5000, 25000, bandwidth, "NFM bandwidth") ||
+			!GetIntegerControl(dialog, IDC_RTL_FREQUENCY, 100000, 2000000000L, frequency, "Frequency (Hz)") ||
+			!GetIntegerControl(dialog, IDC_RTL_SAMPLE_RATE, 240000, 3200000, iqRate, "IQ sample rate (Hz)") ||
+			!GetIntegerControl(dialog, IDC_RTL_AUDIO_RATE, 8000, 192000, audioRate, "Audio sample rate (Hz)") ||
+			!GetIntegerControl(dialog, IDC_RTL_GAIN, -1000, 1000, gain, "Manual gain (0.1 dB units, e.g. 280 = 28.0 dB)") ||
+			!GetIntegerControl(dialog, IDC_RTL_PPM, -1000, 1000, ppm, "Frequency correction (ppm)") ||
+			!GetIntegerControl(dialog, IDC_RTL_BANDWIDTH, 5000, 25000, bandwidth, "NFM bandwidth (Hz)") ||
 			!GetDeviceControl(dialog, deviceIndex))
 			return false;
 		if (audioRate > iqRate)
@@ -2988,6 +3172,8 @@ namespace
 		auto restorePreviousInput = [&]() -> bool
 		{
 			RestoreProfile(Profile, previousProfile);
+			low_audio = Profile.invert ? DEFAULT_HI_AUDIO : DEFAULT_LO_AUDIO;
+			high_audio = Profile.invert ? DEFAULT_LO_AUDIO : DEFAULT_HI_AUDIO;
 			mb.bitsync = previousBitSync;
 			mb.bitsync_rev = previousBitSyncReverse;
 			mb.min_msg_len = previousMinimumMessageLength;
@@ -3107,6 +3293,9 @@ namespace
 			return true;
 		}
 
+		DisarmReceiverRecovery();
+		SetWindowPaneSize(WINDOW_SIZE);
+		set_menu_items();
 		SetTimer(ghWnd, PDW_TIMER, 100, (TIMERPROC)NULL);
 		SendDlgItemMessage(dialog, IDC_SIGNAL_SOURCE, CB_SETCURSEL, AUDIO_SOURCE_LOCAL, 0);
 		EnableRtlControls(dialog, AUDIO_SOURCE_LOCAL);
@@ -3149,6 +3338,16 @@ BOOL FAR PASCAL SignalSourceDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM 
 				Profile.rtlSignalConditionerEnabled ? BST_CHECKED : BST_UNCHECKED);
 			RefreshReceiverPackages(hDlg, Profile.rtlReceiverId);
 			EnableRtlControls(hDlg, Profile.audioSource);
+			if (ghWnd)
+			{
+				const PdwUsbSdrSelectionResult* pendingSelection =
+					reinterpret_cast<const PdwUsbSdrSelectionResult*>(
+						GetPropA(ghWnd, "PDW.PendingUsbSdrSelection"));
+				if (pendingSelection && pendingSelection->accepted)
+				{
+					ApplyUsbSdrSelectionToDialog(hDlg, *pendingSelection);
+				}
+			}
 			UpdateRadioProcessingSummary(hDlg);
 			SetDlgItemText(hDlg, IDC_SIGNAL_RECORD_PATH, "PDW-signal.wav");
 			SetDlgItemText(hDlg, IDC_SIGNAL_REPLAY_PATH, "PDW-signal.wav");
@@ -3190,6 +3389,10 @@ BOOL FAR PASCAL SignalSourceDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM 
 					EnableRtlControls(hDlg, static_cast<int>(SendDlgItemMessage(hDlg, IDC_SIGNAL_SOURCE, CB_GETCURSEL, 0, 0)));
 					return TRUE;
 
+				case IDC_RTL_GAIN:
+					if (HIWORD(wParam) == EN_CHANGE) UpdateManualGainPreview(hDlg);
+					return TRUE;
+
 				case IDC_RTL_RECEIVER_PACKAGE:
 					if (HIWORD(wParam) == CBN_SELCHANGE) RefreshReceiverDevices(hDlg);
 					return TRUE;
@@ -3197,6 +3400,71 @@ BOOL FAR PASCAL SignalSourceDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM 
 				case IDC_RTL_RECEIVER_ADD:
 					AddReceiverPackage(hDlg);
 					return TRUE;
+
+				case IDC_RTL_USB_SCAN:
+				{
+					PdwUsbSdrSelectionResult selection;
+					if (ShowUsbSdrCatalogDialog(hDlg, SelectedReceiverId(hDlg).c_str(), &selection) &&
+						selection.accepted)
+					{
+						ApplyUsbSdrSelectionToDialog(hDlg, selection);
+					}
+					return TRUE;
+				}
+
+				case IDC_RTL_AUTO_DETECT:
+				{
+					ReceiverDialogState* state = GetReceiverDialogState(hDlg);
+					if (state) state->packages = pdw::signal::EnumerateRtlReceiverPackages();
+					std::string scanError;
+					const std::string prefPkg = SelectedReceiverId(hDlg);
+					const std::vector<pdw::signal::ConnectedUsbSdrDevice> connected =
+						pdw::signal::ScanConnectedUsbSdrDevices(std::string(), prefPkg, scanError);
+					if (!scanError.empty())
+					{
+						SetDlgItemTextA(hDlg, IDC_RTL_STATUS, scanError.c_str());
+						return TRUE;
+					}
+					const pdw::signal::UsbSdrAutoDetectResult autoRes =
+						pdw::signal::AutoDetectBestUsbSdr(connected,
+							state ? state->packages : std::vector<pdw::signal::ReceiverPackage>(),
+							prefPkg);
+					if (autoRes.foundConnectedDevice)
+					{
+						SendDlgItemMessage(hDlg, IDC_SIGNAL_SOURCE, CB_SETCURSEL,
+							autoRes.recommendedAudioSource, 0);
+						if (!autoRes.recommendedReceiverId.empty())
+							RefreshReceiverPackages(hDlg, autoRes.recommendedReceiverId.c_str());
+						const LRESULT count = SendDlgItemMessage(hDlg, IDC_RTL_DEVICE, CB_GETCOUNT, 0, 0);
+						bool matchedCombo = false;
+						for (LRESULT idx = 0; idx < count; ++idx)
+						{
+							if (SendDlgItemMessage(hDlg, IDC_RTL_DEVICE, CB_GETITEMDATA,
+								static_cast<WPARAM>(idx), 0) == autoRes.recommendedRtlDeviceIndex)
+							{
+								SendDlgItemMessage(hDlg, IDC_RTL_DEVICE, CB_SETCURSEL,
+									static_cast<WPARAM>(idx), 0);
+								matchedCombo = true;
+								break;
+							}
+						}
+						if (!matchedCombo)
+							SetDlgItemInt(hDlg, IDC_RTL_DEVICE,
+								static_cast<UINT>(autoRes.recommendedRtlDeviceIndex), FALSE);
+						EnableRtlControls(hDlg, autoRes.recommendedAudioSource);
+					}
+					SetDlgItemTextA(hDlg, IDC_RTL_STATUS, autoRes.summary.c_str());
+					if (autoRes.foundConnectedDevice && !autoRes.readyToStart)
+					{
+						if (MessageBoxA(hDlg,
+							(autoRes.summary + "\n\nOpen USB SDR Devices and Drivers now?").c_str(),
+							"PDW USB Auto-Detect", MB_YESNO | MB_ICONQUESTION) == IDYES)
+						{
+							SendMessage(hDlg, WM_COMMAND, MAKEWPARAM(IDC_RTL_USB_SCAN, 0), 0);
+						}
+					}
+					return TRUE;
+				}
 
 				case IDC_RTL_RECEIVER_FOLDER:
 				{
@@ -3338,8 +3606,10 @@ BOOL FAR PASCAL SignalSourceDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM 
 					const PROFILE previousProfile = SnapshotProfile(Profile);
 					const bool previousCaptureWasRunning = bCapturing;
 					const bool previousSerialWasRunning = nDriverLoaded != 0;
+					KillTimer(ghWnd, PDW_TIMER);
 					if (bCapturing && !Stop_Capturing())
 					{
+						SetTimer(ghWnd, PDW_TIMER, 100, (TIMERPROC)NULL);
 						MessageBoxA(hDlg,
 							"PDW could not stop the current audio input safely. The signal source was not changed.",
 							"PDW Signal Source", MB_ICONERROR);
@@ -3350,6 +3620,7 @@ BOOL FAR PASCAL SignalSourceDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM 
 						UnloadDriver();
 						if (nDriverLoaded)
 						{
+							SetTimer(ghWnd, PDW_TIMER, 100, (TIMERPROC)NULL);
 							MessageBoxA(hDlg,
 								"PDW could not stop the current serial input safely. The signal source was not changed.",
 								"PDW Signal Source", MB_ICONERROR);
@@ -3414,6 +3685,11 @@ BOOL FAR PASCAL SignalSourceDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM 
 							previousInputRestored = LoadDriver();
 						else if (previousInputRestored && previousCaptureWasRunning)
 							previousInputRestored = Start_Capturing() != FALSE;
+						if (previousInputRestored && Profile.audioEnabled &&
+							(Profile.audioSource == AUDIO_SOURCE_RTL_SDR || Profile.audioSource == AUDIO_SOURCE_RTL_TCP))
+							ArmReceiverRecovery(0);
+						else
+							DisarmReceiverRecovery();
 						if (previousInputRestored &&
 							(previousSerialWasRunning || previousCaptureWasRunning))
 							SetTimer(ghWnd, PDW_TIMER, 100, (TIMERPROC)NULL);
@@ -3425,6 +3701,11 @@ BOOL FAR PASCAL SignalSourceDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM 
 						MessageBoxA(hDlg, message.c_str(), "PDW Signal Source", MB_ICONERROR);
 						return TRUE;
 					}
+					if (Profile.audioEnabled &&
+						(Profile.audioSource == AUDIO_SOURCE_RTL_SDR || Profile.audioSource == AUDIO_SOURCE_RTL_TCP))
+						ArmReceiverRecovery(0);
+					else
+						DisarmReceiverRecovery();
 					SetTimer(ghWnd, PDW_TIMER, 100, (TIMERPROC)NULL);
 					if (closeAfterApply) EndDialog(hDlg, TRUE);
 					else

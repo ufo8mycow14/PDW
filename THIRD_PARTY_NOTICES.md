@@ -7,13 +7,13 @@ the generated dependency set.
 
 | Component | Version | SHA-256 source archive | License |
 | --- | --- | --- | --- |
-| OpenSSL | 3.5.9 | `603F5602E2EEF00D77FBD429D34DCD5822BB301757A1BC9CDB24C670F1EB859A` | Apache License 2.0 |
+| OpenSSL | 3.5.10 | `809C73022DFBDA5DC7C6C6908CB838D59CBBACE61C02F4E6B5CBF0B3C456CA03` | Apache License 2.0 |
 | curl/libcurl | 8.23.0 | `8DADD7D2536A314F982AD05A651B713F426BF7D02CC2C76CFFB9796F2218E6C5` | curl license |
 | libssh2 | 1.11.1 | `9954CB54C4F548198A7CBEBAD248BDC87DD64BD26185708A294B2B50771E3769` | Revised BSD license |
 
 Official sources and license information:
 
-- OpenSSL: <https://github.com/openssl/openssl/releases/tag/openssl-3.5.9>
+- OpenSSL: <https://github.com/openssl/openssl/releases/tag/openssl-3.5.10>
 - curl: <https://github.com/curl/curl/releases/tag/curl-8_23_0>
 - libssh2: <https://github.com/libssh2/libssh2/releases/tag/libssh2-1.11.1>
 
@@ -80,11 +80,13 @@ files already present in an existing PDW folder.
 
 The Apprise feature is an HTTPS client integration and does not link or package
 Apprise code in the current PDW executable. The validated external deployment
-is Apprise API 1.5.1 (MIT License) with Apprise 1.12.0 (BSD 2-Clause License).
-Operators host, secure, license, and update that service independently:
+compatibility target is Apprise API 2.2.0 (MIT License) with Apprise 2.3.0
+(BSD 2-Clause License), preserving the `/notify` and `/notify/{key}` HTTPS JSON
+contract originally validated on Apprise API 1.5.1 / Apprise 1.12.0. Operators
+host, secure, license, and update that service independently:
 
-- Apprise API: <https://github.com/caronc/apprise-api/releases/tag/v1.5.1>
-- Apprise: <https://github.com/caronc/apprise/releases/tag/v1.12.0>
+- Apprise API: <https://github.com/caronc/apprise-api/releases/tag/v2.2.0>
+- Apprise: <https://github.com/caronc/apprise/releases/tag/v2.3.0>
 
 ## Optional external local-audio tools
 

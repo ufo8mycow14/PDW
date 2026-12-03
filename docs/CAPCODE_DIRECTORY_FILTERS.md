@@ -59,8 +59,126 @@ The legacy `filter_label` column is still accepted and exported for older tools 
 are rejected and reported. A previously disabled legacy row stays internally dormant until it is
 deliberately edited and saved with the new controls.
 
+When a search query is active in **Capcode Directory and Filters**, clicking
+**Export CSV...** prompts whether to export the **entire** Capcode Directory
+(recommended for backups) or only the currently listed search subset, and
+reports the exact number of exported rows. Use **Copy capcode** (or `Ctrl+C` in
+the directory list) to copy the selected capcode or keyword rule to the Windows
+Clipboard.
+
 Filtered and separate message CSV files use the operator-selected subset of:
 `Capcode, Time, Date, Mode, Type, Bitrate, Message`.
+
+## Exact URGMSG capcode matches
+
+`scripts/New-PdwFilterCandidates.ps1` can match the [URGMSG public table](http://www.urgmsg.net/public.php)
+against capcodes your receiver has actually seen. It copies the table's **filter name**, not its
+message body. Capcodes must match digit for digit, including leading zeroes. If a table row
+doesn't specify a protocol, the address must have been seen on exactly one of FLEX or POCSAG.
+Conflicting names or agencies for a protocol/address pair are withheld. This mode doesn't
+need message text, timestamps, or INC/D0 numbers.
+
+Run this on the computer holding PDW's **Message History**, using an authorised saved HTML
+table or CSV. For a CSV use `Capcode,Name`, optionally `Protocol,Agency`. In a mixed export
+with a `source_url` column, only the public.php page on the www or bare URGMSG host is used.
+
+```powershell
+.\scripts\New-PdwFilterCandidates.ps1 -UrgmsgPublicTablePath .\public-table.csv `
+    -HistoryDbPath "$env:LOCALAPPDATA\Programs\PDW\pdw-history.sqlite3" `
+    -OutputPath "$env:USERPROFILE\Documents\pdw-filter-candidates.csv"
+```
+
+Use the database path configured in PDW if yours differs. The database is opened read-only
+and only distinct protocols and capcodes are read. Alternatively supply `-MessagesCsvPath`
+with a `Protocol,Capcode` history export instead of `-HistoryDbPath`. Review the resulting
+CSV with **Capcode Directory and Filters → Add missing...**; generation never edits live rules.
+Names in a historical snapshot may no longer be current.
+
+With only the website, `-UrgmsgPublicTable` in place of `-UrgmsgPublicTablePath .\public-table.csv`
+checks [the site's robots policy](http://www.urgmsg.net/robots.txt) before requesting the
+fixed table. If you own the site and explicitly authorize the scan, add
+`-UrgmsgPublicTableOwnerAuthorized` to bypass that policy check. This requests only the fixed
+`/public.php` page; it does not switch to another URL or RSS feed. The table option is one-shot,
+and no receiver information is sent. The site's HTTP transport means a live source is not
+authenticated.
+
+## Match messages when a reference has no capcode
+
+`scripts/New-PdwFilterCandidates.ps1` compares your PDW Message History with named reference
+messages. The **capcode and protocol come from your receiver**, not from numbers in a website's
+text. The **filter name comes from the feed**. A match requires consistent dispatch details
+and at least **80% text similarity**. Case and repeated whitespace
+are ignored; similarity is 1 minus character edits divided by the longer message length. One
+substitution, insertion or deletion counts as one edit. An 80% match is evidence, not proof that
+a name is correct.
+
+**What must agree:**
+
+- If the message contains an **INC number** or **D0 case number**, the other copy must have the
+  same value in the same field. Leading zeroes and letter prefixes count. Multiple different
+  numbers of the same kind make a message ambiguous. A one-digit disagreement is not excused
+  by an otherwise high text score.
+- The generator recognises a **day-first date followed by a clock** (`27/11/26 14:05`) or a
+  **labelled dispatch clock** (`Disp: 14:05`) inside the message. When both copies have one,
+  the hour and minute must agree; seconds and dates must also agree when supplied by both.
+  A matching dispatch clock allows up to **30 minutes** between feed and receiver timestamps,
+  inclusive in either direction. Thus a delayed feed can still name a page. Change that bound
+  with `-MaxFeedDelayMinutes` (0–120; zero disables the extension).
+- Without two comparable embedded clocks, the original **±60-second** receive-time check
+  applies (`-MatchWindowSeconds`). A shared INC/D0 alone never overrides a conflicting clock,
+  a weak text match or multiple plausible receiver addresses. The CSV contains no dispatch
+  times or incident numbers extracted by the matcher; the console reports aggregate counts only.
+
+Use provider-authorised reference files; multiple CSVs and saved RSS files can be combined.
+The former live RSS switch is disabled. To recheck updated local message-reference files,
+add `-RefreshMinutes 10` and leave PowerShell open; stop it with Ctrl+C. It accumulates
+evidence for that session only and installs no scheduled task.
+
+```powershell
+.\scripts\New-PdwFilterCandidates.ps1 -MessagesCsvPath .\history.csv `
+    -ReferenceCsvPath .\named-feed.csv -ReferenceRssPath .\saved-feed.rss `
+    -OutputPath .\review.csv
+```
+
+- Local history CSV: `Received,Protocol,Capcode,Message`; reference CSV: `Received,Name,Message`,
+  optionally `Agency`. The reference does not need a capcode. Use text for leading-zero addresses.
+  `Mode/Address/Text`, `Display_Name/Filter_Name/Title`, `Service` and `timestamp/pubDate` are also
+  recognised. Reference CSVs may also call the name column `Filter` or `Label`.
+  RSS 2.0 uses `pubDate/title/description` for time/name/message respectively.
+- Use an explicit timestamp offset or UTC (for example, `2026-11-27T09:30:00+10:30`).
+  A zone-less PDW history timestamp is UTC. For a reference CSV in Adelaide local time, specify
+  `-ReferenceTimeZone 'Cen. Australia Standard Time'`; ambiguous or nonexistent local times are
+  skipped. With that explicit timezone, a reference CSV can omit `Received` if its message
+  contains a full dispatch date and clock. That reference must match a local embedded clock;
+  a time of day alone cannot supply the missing date. No timezone or capcode is inferred
+  from the message. For local CSVs missing the protocol,
+  `-DefaultProtocol FLEX` or `POCSAG` is appropriate **only if independently known**.
+- A reference that fits two local addresses or protocols is not assigned, even if one is closer.
+  Conflicting names or agencies for the same candidate are withheld. Multiple feeds repeating
+  one local message do not constitute additional evidence. Use `-MinimumObservations 2` to
+  require two distinct local texts, `-MinimumMatchPercent 90` to raise the threshold, or
+  `-MatchWindowSeconds` to adjust for a known clock difference. Exact numeric POCSAG (7-digit)
+  and FLEX (7- or 9-digit) capcodes are supported.
+- An already *labelled* local message CSV may also be used without any reference; this needs
+  two distinct messages per name/address by default. That mode does **not** claim an independent
+  feed match. Unnamed capcodes are not guessed from free text.
+- [IncidentWatch](https://www.incidentwatch.com.au/terms) and
+  [CFSScan](https://www.cfsscan.com/usage-and-privacy-2) restrict automated access. Their HTML
+  live pages are not machine feeds for this tool. Use only exports those operators authorise
+  for this purpose, not a saved scrape or an undocumented API.
+
+The result is a private, UTF-8 Capcode Directory CSV, **not** a change to the live database.
+It contains names and identifiers but not message bodies. Keep it out of public artefacts and
+spreadsheet auto-formatting. Run again with a new output path for the next window;
+`-ReplaceOutput` explicitly replaces an earlier result rather than accumulating it.
+
+Review the names and use **Capcode Directory and Filters → Add missing...** in a build with
+that button. It inserts new rules only and leaves existing names, dormant rules and counters
+alone. Re-importing the same candidates does not duplicate the rules. **Import CSV...** is
+a different operation: it can replace existing rows by address. On an older build, add reviewed
+new entries manually rather than using that button as a substitute. Candidate filters select the
+local Filtered panel and no per-rule output routes. Existing global actions, including the
+operator's shared command-file setting, remain in force.
 
 ## Legacy migration
 

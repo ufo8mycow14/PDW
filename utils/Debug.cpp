@@ -4,6 +4,7 @@
 //
 
 #include <windows.h>
+#include <cstdio>
 
 #include "debug.h"
 
@@ -24,7 +25,7 @@ int DebugPrintf(char *fmt,...)
     va_list marker;
     va_start( marker, fmt );
 
-	len = wvsprintf(szDebug, fmt, marker) ;
+	len = _vsnprintf_s(szDebug, sizeof(szDebug), _TRUNCATE, fmt, marker);
 
 	OutputDebugString(szDebug) ;
     va_end( marker );

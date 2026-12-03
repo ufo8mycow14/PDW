@@ -17,9 +17,11 @@ namespace pdw_test
 	};
 
 	void ResetPocsagEnvironment();
-	std::vector<unsigned char> SyntheticPocsagIq(const std::vector<int>& bits, unsigned baud, bool reversePolarity);
+	std::vector<unsigned char> SyntheticPocsagIq(const std::vector<int>& bits, unsigned baud,
+		bool reversePolarity, double carrierOffsetHz = 0.0, double ratePpm = 0.0);
 	void RunPocsagAudio(const std::vector<int>& bits, unsigned baud, unsigned rate,
-		std::size_t callbackBytes, bool reversePolarity);
+		std::size_t callbackBytes, bool reversePolarity,
+		double carrierOffsetHz = 0.0, double ratePpm = 0.0);
 	const std::vector<CapturedPocsagMessage>& CapturedPocsagMessages();
 	const std::vector<int>& PocsagBitErrorObservations();
 	bool PocsagFixtureHadInvalidCodeword();

@@ -29,6 +29,10 @@ configuration from the reported failure:
 - frequency correction 1 ppm; and
 - Enhanced IQ filtering and resampling enabled.
 
+The 12 kHz value above reproduces the original reported failure; it is not
+the shipping default. For the separate 12,500 Hz investigation keep the
+receiver at 12,500 Hz and record that variation with the counters.
+
 Record the receiver identity and executable hash locally. Do not change
 filters, protocol interpretation, outputs, or network settings for the test.
 

@@ -43,6 +43,7 @@ FILE *lang_fp=NULL;
 char remap_ch(char c)
 {
 	struct lang_db_info *p_info,*last_p;
+	if (Profile.lang_tbl_index < 0 || Profile.lang_tbl_index >= 10) return(c);
 
 	p_info = lang_table[Profile.lang_tbl_index];
 
@@ -62,6 +63,7 @@ char remap_ch(char c)
 BOOL in_lang_tbl(char c)
 {
 	struct lang_db_info *p_info,*last_p;
+	if (Profile.lang_tbl_index < 0 || Profile.lang_tbl_index >= 10) return(FALSE);
 
 	p_info = lang_table[Profile.lang_tbl_index];
 
@@ -87,9 +89,9 @@ void read_language_tables(void)
 
 	// Set correct file path.
 	// We use the ACARS path string as it is no longer in use. 
-	wsprintf(szACARSPath, TEXT("%s\\%s"), szPath, "language.df");
+	_snprintf_s(szACARSPath, sizeof(szACARSPath), _TRUNCATE, TEXT("%s\\%s"), szPath, "language.df");
 
-	if ((lang_fp = fopen(szACARSPath,"r+")) == NULL) return;
+	if ((lang_fp = fopen(szACARSPath,"r")) == NULL) return;
 
 
 	while((lang_cnt < 10) && (ok))
@@ -150,7 +152,8 @@ void free_lang_db_info(struct lang_db_info *p_info)
 // Find/Read string.
 BOOL find_read_string(char *name,char *id,int id_len)
 {
-	char *s, c;
+	char *s;
+	int c;
 	char idbuf[40];
 	int cnt;
 
@@ -159,7 +162,7 @@ BOOL find_read_string(char *name,char *id,int id_len)
 		c = getc(lang_fp);
 
 		if (c==EOF) return (FALSE);
-		if (c == ' ' || c == '\n' || c == '\t') continue;
+		if (c == ' ' || c == '\n' || c == '\r' || c == '\t') continue;
 		if (c == '!' || c == '#')    // Skip comment lines
 		{
 			while ((c = getc(lang_fp)) != EOF)
@@ -173,10 +176,10 @@ BOOL find_read_string(char *name,char *id,int id_len)
 		s = idbuf;
 		do
 		{
-			if (c == ' ' || c == '=') break;
+			if (c == ' ' || c == '=' || c == '\r') break;
 			if (c != '\t')
 			{
-				*s++ = c;
+				*s++ = static_cast<char>(c);
 				cnt++;
 				if (cnt == id_len || cnt > 38) break;
 			}
@@ -195,6 +198,7 @@ BOOL find_read_string(char *name,char *id,int id_len)
 		{     
 			if ((c != ' ') && (c != '=') && (c != '\t')) break;
 		}
+		if (c == EOF) return(FALSE);
 
 		// Get label - upto 39 characters + NULL.
 		cnt = 0;
@@ -202,9 +206,9 @@ BOOL find_read_string(char *name,char *id,int id_len)
 		do
 		{
 			if (c == '\n') break;
-			if (c != '\t')
+			if (c != '\t' && c != '\r')
 			{
-				*s++ = c;
+				*s++ = static_cast<char>(c);
 				cnt++;
 				if(cnt == 38)
 				break;
@@ -229,7 +233,8 @@ BOOL find_read_string(char *name,char *id,int id_len)
 struct lang_db_info *read_lang_tbl(int *ok)
 {
 	struct lang_db_info *rp_info=NULL,*p_info=NULL, *last_p=NULL;
-	char c, *s;
+	char *s;
+	int c;
 	char inbuf[40];
 	int cnt,db_label_cnt=0;
 
@@ -246,7 +251,7 @@ struct lang_db_info *read_lang_tbl(int *ok)
 	{
 		c = getc(lang_fp);
 
-		if (c == ' ' || c == '\n' || c == '\t' || c == EOF) continue;
+		if (c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == EOF) continue;
 
 		if (c == '!' || c == '#')    // Skip comment lines
 		{
@@ -261,10 +266,10 @@ struct lang_db_info *read_lang_tbl(int *ok)
 		s = inbuf;
 		do
 		{
-			if (c == ' ' || c == '=') break;
+			if (c == ' ' || c == '=' || c == '\r') break;
 			if (c != '\t')
 			{
-				*s++ = c;
+				*s++ = static_cast<char>(c);
 				cnt++;
 				if (cnt == 38) break;
 			}  
@@ -282,6 +287,11 @@ struct lang_db_info *read_lang_tbl(int *ok)
 			if  (c == EOF)	*ok = FALSE;
 			else				*ok = TRUE;
 
+			if (db_label_cnt == 0)
+			{
+				delete rp_info;
+				return NULL;
+			}
 			return (rp_info);
 		}
                  
@@ -307,6 +317,7 @@ struct lang_db_info *read_lang_tbl(int *ok)
 		{     
 			if ((c != ' ') && (c != '=') && (c != '\t')) break;
 		}
+		if (c == EOF) break;
 
 		// Get Description - upto 38 characters + null.
 		cnt = 0;
@@ -314,9 +325,9 @@ struct lang_db_info *read_lang_tbl(int *ok)
 		do
 		{
 			if (c == '\n') break;
-			if (c != '\t')
+			if (c != '\t' && c != '\r')
 			{                   
-				*s++ = c;
+				*s++ = static_cast<char>(c);
 				cnt++;
 				if (cnt == 38) break;
 			}   
@@ -330,13 +341,10 @@ struct lang_db_info *read_lang_tbl(int *ok)
 		if (c == EOF) break;
 	}
 
-/** Debug - display first entry **
-     sprintf(inbuf," Label: %c",(char)rp_info->label);
-     misc_debug_msg(inbuf);
-
-     sprintf(inbuf," Desc: %c",(char)rp_info->desc);
-     misc_debug_msg(inbuf);
-**/
-
+	if (db_label_cnt == 0)
+	{
+		delete rp_info;
+		return NULL;
+	}
 return(rp_info); // return 1st lang_db_info structure in chain. 
 }

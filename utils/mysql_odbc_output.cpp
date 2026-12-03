@@ -222,6 +222,7 @@ bool MysqlOdbcOutput::Write(const pdw::publishing::PublishEvent& event, std::str
 	if (!Succeeded(SQLAllocHandle(SQL_HANDLE_STMT, connection, &statement)))
 	{
 		error = "MySQL ODBC could not allocate an insert statement.";
+		Close();
 		return false;
 	}
 	SQLSetStmtAttr(statement, SQL_ATTR_QUERY_TIMEOUT,
@@ -238,6 +239,7 @@ bool MysqlOdbcOutput::Write(const pdw::publishing::PublishEvent& event, std::str
 	{
 		error = Diagnostics(SQL_HANDLE_STMT, statement, "MySQL ODBC could not prepare its insert.");
 		SQLFreeHandle(SQL_HANDLE_STMT, statement);
+		Close();
 		return false;
 	}
 	std::vector<std::string> text;
@@ -266,12 +268,19 @@ bool MysqlOdbcOutput::Write(const pdw::publishing::PublishEvent& event, std::str
 	{
 		error = Diagnostics(SQL_HANDLE_STMT, statement, "MySQL ODBC could not bind an insert value.");
 		SQLFreeHandle(SQL_HANDLE_STMT, statement);
+		Close();
 		return false;
 	}
 	result = SQLExecute(statement);
-	if (!Succeeded(result)) error = Diagnostics(SQL_HANDLE_STMT, statement, "MySQL ODBC insert failed.");
+	if (!Succeeded(result))
+	{
+		error = Diagnostics(SQL_HANDLE_STMT, statement, "MySQL ODBC insert failed.");
+		SQLFreeHandle(SQL_HANDLE_STMT, statement);
+		Close();
+		return false;
+	}
 	SQLFreeHandle(SQL_HANDLE_STMT, statement);
-	return Succeeded(result);
+	return true;
 }
 
 void MysqlOdbcOutput::Close()

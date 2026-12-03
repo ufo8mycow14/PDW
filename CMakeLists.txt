@@ -140,8 +140,8 @@ endif()
 
 file(STRINGS "${PDW_DEPENDENCY_ROOT}/include/openssl/opensslv.h" PDW_OPENSSL_VERSION_LINE
   REGEX "^# *define +OPENSSL_VERSION_STR +\"[0-9]+\\.[0-9]+\\.[0-9]+\"$")
-if(NOT PDW_OPENSSL_VERSION_LINE MATCHES "\"3\\.5\\.9\"$")
-  message(FATAL_ERROR "PDW requires the pinned OpenSSL 3.5.9 dependency set.")
+if(NOT PDW_OPENSSL_VERSION_LINE MATCHES "\"3\\.5\\.10\"$")
+  message(FATAL_ERROR "PDW requires the pinned OpenSSL 3.5.10 dependency set.")
 endif()
 
 list(PREPEND CMAKE_PREFIX_PATH "${PDW_DEPENDENCY_ROOT}")
@@ -325,6 +325,8 @@ set_source_files_properties(
   utils/publishing_job_store.cpp
 	utils/rtl_signal_conditioner.cpp
   utils/radio_processing.cpp
+  utils/usb_sdr_catalog.cpp
+  utils/usb_sdr_dialog.cpp
   PROPERTIES COMPILE_OPTIONS "/W4;/WX"
 )
 
@@ -368,6 +370,8 @@ target_link_libraries(PDW PRIVATE
 	Winsqlite3.lib
 	Bcrypt.lib
 	Odbc32.lib
+	Setupapi.lib
+	Cfgmgr32.lib
 )
 
 # Receiver support is deliberately data-driven and optional. Copying the
@@ -433,6 +437,8 @@ if(BUILD_TESTING)
 	add_executable(PDWAudioSignalTests
 		tests/audio_signal_core_tests.cpp
 		utils/audio_signal_core.cpp
+		utils/radio_processing.cpp
+		utils/rtl_signal_conditioner.cpp
 	)
 	target_include_directories(PDWAudioSignalTests PRIVATE
 		"${CMAKE_CURRENT_SOURCE_DIR}/utils"
@@ -471,6 +477,12 @@ if(BUILD_TESTING)
 		"$<$<COMPILE_LANGUAGE:CXX>:/execution-charset:.1252>"
 	)
 	add_test(NAME filter-match-core COMMAND PDWFilterMatchCoreTests)
+
+	add_executable(PDWPaneHistoryTests tests/pane_history_tests.cpp)
+	target_include_directories(PDWPaneHistoryTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/utils")
+	target_compile_options(PDWPaneHistoryTests PRIVATE /W4 /WX)
+	target_link_libraries(PDWPaneHistoryTests PRIVATE Gdi32.lib)
+	add_test(NAME message-pane-reflow COMMAND PDWPaneHistoryTests)
 
 	add_executable(PDWDecodedEventTests
 		tests/decoded_event_tests.cpp
@@ -643,21 +655,21 @@ if(BUILD_TESTING)
 	target_compile_options(PDWMockRtlSdr PRIVATE /W4 /WX)
 	find_program(PDW_TEST_POWERSHELL NAMES pwsh powershell REQUIRED)
 	add_test(NAME receiver-startup-recovery
-		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -File
+		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
 		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1"
 		-Executable $<TARGET_FILE:PDW>
 		-MockReceiver $<TARGET_FILE:PDWMockRtlSdr>
 		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/receiver-startup-smoke")
 	set_tests_properties(receiver-startup-recovery PROPERTIES TIMEOUT 60)
 	add_test(NAME receiver-native-exact-text
-		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -File
+		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
 		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1"
 		-Executable $<TARGET_FILE:PDW> -MockReceiver $<TARGET_FILE:PDWMockRtlSdr>
 		-FlexFixture $<TARGET_FILE:PDWFlexIqFixtureTests> -PocsagFixture $<TARGET_FILE:PDWPocsagFixtureTests>
 		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/receiver-native-text")
 	set_tests_properties(receiver-native-exact-text PROPERTIES TIMEOUT 60)
 	add_test(NAME receiver-restart-and-crash-decoding
-		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -File
+		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
 		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1" -RecoveryCycle
 		-Executable $<TARGET_FILE:PDW> -MockReceiver $<TARGET_FILE:PDWMockRtlSdr>
 		-FlexFixture $<TARGET_FILE:PDWFlexIqFixtureTests> -PocsagFixture $<TARGET_FILE:PDWPocsagFixtureTests>
@@ -680,6 +692,23 @@ if(BUILD_TESTING)
 	)
 	target_link_libraries(PDWReceiverCatalogTests PRIVATE Shell32.lib)
 	add_test(NAME receiver-catalog COMMAND PDWReceiverCatalogTests $<TARGET_FILE:PDWMockRtlSdr>)
+
+	add_executable(PDWUsbSdrCatalogTests
+		tests/usb_sdr_catalog_tests.cpp
+		utils/usb_sdr_catalog.cpp
+		utils/receiver_catalog.cpp
+	)
+	target_include_directories(PDWUsbSdrCatalogTests PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}/utils"
+	)
+	target_compile_definitions(PDWUsbSdrCatalogTests PRIVATE _CRT_SECURE_NO_WARNINGS)
+	target_compile_options(PDWUsbSdrCatalogTests PRIVATE
+		/W4 /WX
+		"$<$<COMPILE_LANGUAGE:CXX>:/source-charset:utf-8>"
+		"$<$<COMPILE_LANGUAGE:CXX>:/execution-charset:.1252>"
+	)
+	target_link_libraries(PDWUsbSdrCatalogTests PRIVATE Setupapi.lib Cfgmgr32.lib Shell32.lib)
+	add_test(NAME usb-sdr-catalog COMMAND PDWUsbSdrCatalogTests)
 
 	add_executable(PDWPublishingCoreTests
 		tests/publishing_core_tests.cpp
@@ -859,15 +888,21 @@ target_compile_definitions(PDWMessageArchiveManagerTests PRIVATE
 	add_executable(PDWMultiChannelCoreTests
 		tests/multi_channel_core_tests.cpp
 		utils/multi_channel_core.cpp
+		utils/multi_channel_manager.cpp
+		utils/decoded_event.cpp
 	)
 	target_include_directories(PDWMultiChannelCoreTests PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}"
+		"${CMAKE_CURRENT_SOURCE_DIR}/Headers"
 		"${CMAKE_CURRENT_SOURCE_DIR}/utils"
 	)
+	target_compile_definitions(PDWMultiChannelCoreTests PRIVATE _CRT_SECURE_NO_WARNINGS)
 	target_compile_options(PDWMultiChannelCoreTests PRIVATE
 		/W4 /WX
 		"$<$<COMPILE_LANGUAGE:CXX>:/source-charset:utf-8>"
 		"$<$<COMPILE_LANGUAGE:CXX>:/execution-charset:.1252>"
 	)
+	target_link_libraries(PDWMultiChannelCoreTests PRIVATE User32.lib)
 	add_test(NAME multi-channel-core COMMAND PDWMultiChannelCoreTests)
 
 	add_executable(PDWTelnetOutputServerTests
@@ -1044,6 +1079,36 @@ target_compile_definitions(PDWMessageArchiveManagerTests PRIVATE
 	add_test(NAME settings-navigation COMMAND PDWSettingsNavigationTests
 		"${CMAKE_CURRENT_SOURCE_DIR}/settings_center.cpp"
 		"${CMAKE_CURRENT_SOURCE_DIR}/Headers/settings_center.h")
+
+	add_executable(PDWLegacyProtocolsFixtureTests
+		tests/legacy_protocols_fixture_tests.cpp
+		acars.cpp
+		ermes.cpp
+		mobitex.cpp
+		helper_funcs.cpp
+	)
+	target_include_directories(PDWLegacyProtocolsFixtureTests PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}"
+		"${CMAKE_CURRENT_SOURCE_DIR}/Headers"
+	)
+	target_compile_definitions(PDWLegacyProtocolsFixtureTests PRIVATE _CRT_SECURE_NO_WARNINGS)
+	target_compile_options(PDWLegacyProtocolsFixtureTests PRIVATE
+		/EHsc
+		"$<$<COMPILE_LANGUAGE:CXX>:/source-charset:utf-8>"
+		"$<$<COMPILE_LANGUAGE:CXX>:/execution-charset:.1252>"
+	)
+	set_source_files_properties(tests/legacy_protocols_fixture_tests.cpp PROPERTIES COMPILE_OPTIONS "/W4;/WX")
+	add_test(NAME legacy-protocols-fixture-regression COMMAND PDWLegacyProtocolsFixtureTests)
+
+	add_test(NAME urgmsg-public-feed-policy-smoke
+		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
+		"${CMAKE_CURRENT_SOURCE_DIR}/tests/urgmsg_public_feed_policy_smoke.ps1")
+	set_tests_properties(urgmsg-public-feed-policy-smoke PROPERTIES TIMEOUT 30)
+
+	add_test(NAME filter-candidate-generation-smoke
+		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -Command
+		"$ErrorActionPreference='Stop'; $r=Join-Path '${CMAKE_CURRENT_BINARY_DIR}/filter-candidate-smoke' ([guid]::NewGuid().ToString('N')); & '${CMAKE_CURRENT_SOURCE_DIR}/tests/filter_candidate_generation_smoke.ps1' -TestRoot $r; Remove-Item -LiteralPath $r -Recurse -Force -ErrorAction SilentlyContinue")
+	set_tests_properties(filter-candidate-generation-smoke PROPERTIES TIMEOUT 60)
 
 	add_executable(PDWWasapiDeviceSmoke EXCLUDE_FROM_ALL
 		tests/wasapi_device_smoke.cpp

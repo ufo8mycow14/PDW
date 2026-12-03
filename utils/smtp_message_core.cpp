@@ -75,6 +75,33 @@ std::string SmtpSanitizeHeader(const std::string& value)
 	return safe;
 }
 
+std::string SmtpNormalizeCrlf(const std::string& body)
+{
+	std::string normalized;
+	normalized.reserve(body.size() + (body.size() / 16) + 2);
+	for (std::size_t index = 0; index < body.size(); ++index)
+	{
+		const char ch = body[index];
+		if (ch == '\r')
+		{
+			normalized.push_back('\r');
+			normalized.push_back('\n');
+			if (index + 1 < body.size() && body[index + 1] == '\n')
+				++index;
+		}
+		else if (ch == '\n')
+		{
+			normalized.push_back('\r');
+			normalized.push_back('\n');
+		}
+		else
+		{
+			normalized.push_back(ch);
+		}
+	}
+	return normalized;
+}
+
 std::string SmtpDotStuff(const std::string& body)
 {
 	std::string escaped;

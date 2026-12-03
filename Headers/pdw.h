@@ -134,6 +134,7 @@ typedef struct
 #define SYSTEMTRAY_ICON_MESSAGE (WM_USER+1) // ID for PDW sytem tray icon
 #define PDW_DEFERRED_PANE_REFRESH_MESSAGE (WM_APP+74)
 #define PDW_DEFERRED_WINDOW_TITLE_MESSAGE (WM_APP+75)
+#define PDW_DEFERRED_TRAY_RESTORE_MESSAGE (WM_APP+76)
 
 #include <cstring>
 

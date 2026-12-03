@@ -33,7 +33,12 @@ ListView display. Name and Agency use the current enabled Capcode Directory
 mapping at export time; they are not historical alias snapshots. Message is
 blank for events recorded while **Store message text** was disabled. Values
 that could be interpreted as spreadsheet formulas are exported as protected
-text. Purging history does not delete the capcode directory. Every opened
+text. Purging history does not delete the capcode directory. Selecting a row in
+**Message History** and clicking **Open in Directory...** (or double-clicking
+the row) opens **Capcode Directory and Filters** directly on the matching rule—or
+pre-fills a new rule's protocol and capcode with focus on **Display name**—and
+refreshes Message History aliases upon return. **Copy row** (or `Ctrl+C` in the
+history list) copies the selected event as tab-separated UTF-8 text. Every opened
 archive requires current Windows SQLite security
 controls, disables trusted schema execution, extension loading, triggers,
 views, and memory-mapped I/O, enables defensive and cell-size checks, and must

@@ -371,6 +371,19 @@ int main(int argc, char** argv)
 	Expect(!RtlThreadResourcesMayBeReleased(WAIT_FAILED),
 		"a failed RTL source wait must remain quarantined");
 	ExerciseRtlTcpStopQuarantine();
+	// One 32768-byte USB buffer at 1.024 Msps spans 16 ms.
+	Expect(!RtlUsbCallbackGap(0, 1000, 32768, 1024000),
+		"first USB callback has no cadence history");
+	Expect(!RtlUsbCallbackGap(1000, 1016, 32768, 1024000),
+		"normal USB callback cadence is not a gap");
+	Expect(!RtlUsbCallbackGap(1000, 1146, 32768, 1024000),
+		"scheduling jitter within the async ring is not a gap");
+	Expect(RtlUsbCallbackGap(1000, 1300, 32768, 1024000),
+		"a stall beyond the async ring flags dropped USB samples");
+	Expect(RtlUsbCallbackGap(0xFFFFFFF0u, 300, 32768, 1024000),
+		"tick wrap still flags a long USB stall");
+	Expect(!RtlUsbCallbackGap(1000, 2000, 0, 1024000),
+		"empty USB callback cannot establish a gap");
 
 	const std::uint32_t iqRate = 960000;
 	const std::uint32_t audioRate = 48000;

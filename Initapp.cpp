@@ -311,6 +311,7 @@ void InitializePane(PaneStruct *pane)
 	BYTE *pcolor;
 	PdwPaneDataEnter();
 
+	PdwResetPaneHistory(pane);
 	pane->Bottom = 0;
 
 	pchar  = pane->buff_char;
@@ -330,6 +331,12 @@ void InitializePane(PaneStruct *pane)
 	pane->iHscrollPos = 0;
 	pane->iHscrollMax = 0;
 	PdwPaneDataLeave();
+
+	if (select_pane == pane)
+	{
+		select_on = selected = selecting = 0;
+		if (pane->hWnd && GetCapture() == pane->hWnd) ReleaseCapture();
+	}
 
 	SetScrollRange(pane->hWnd, SB_VERT, 0, 0, TRUE);
 	SetScrollRange(pane->hWnd, SB_HORZ, 0, 0, TRUE);

@@ -154,10 +154,19 @@ namespace
 				"PDW Delivery Health", MB_ICONWARNING);
 			return false;
 		}
+		const int previousEnabled = Profile.outputHealthAlertsEnabled;
+		const unsigned int previousThreshold = Profile.outputHealthFailureThreshold;
 		Profile.outputHealthAlertsEnabled = IsDlgButtonChecked(dialog, IDC_HEALTH_ALERTS) == BST_CHECKED;
 		Profile.outputHealthFailureThreshold = threshold;
+		if (!TryWriteSettings())
+		{
+			Profile.outputHealthAlertsEnabled = previousEnabled;
+			Profile.outputHealthFailureThreshold = previousThreshold;
+			MessageBoxA(dialog, "PDW could not write PDW.INI. The previous Delivery Health alert settings were restored.",
+				"PDW Delivery Health", MB_OK | MB_ICONERROR);
+			return false;
+		}
 		OutputHealthConfigure(Profile.outputHealthAlertsEnabled, Profile.outputHealthFailureThreshold);
-		WriteSettings();
 		RefreshHealthDialog(dialog);
 		return true;
 	}
