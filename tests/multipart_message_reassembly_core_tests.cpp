@@ -131,6 +131,51 @@ int main()
 
 	reassembler.Reset();
 	Expect(reassembler.ActiveCount() == 0, "reset removes pending multipart state");
+
+	// Hold policy, lossless DrainExpired/evicted rawText preservation, and resilient markers.
+	Expect(pdw::multipart::ShouldHoldOriginalPart(pdw::multipart::MULTIPART_BUFFERED) &&
+		pdw::multipart::ShouldHoldOriginalPart(pdw::multipart::MULTIPART_DUPLICATE) &&
+		pdw::multipart::ShouldHoldOriginalPart(pdw::multipart::MULTIPART_ASSEMBLED) &&
+		!pdw::multipart::ShouldHoldOriginalPart(pdw::multipart::MULTIPART_NOT_RECOGNIZED) &&
+		!pdw::multipart::ShouldHoldOriginalPart(pdw::multipart::MULTIPART_CONFLICT),
+		"multipart hold policy suppresses buffered parts while keeping unrecognized/conflict fallbacks");
+
+	{
+		pdw::multipart::MultipartReassembler lossyCheck(8, 50, 256, 8);
+		Observe(lossyCheck, "8880001", "FLEX-A", "ALPHA", "Synthetic body (Part 1 of 2)", 100);
+		std::vector<pdw::multipart::MultipartResult> drained = lossyCheck.DrainExpired(160);
+		Expect(drained.size() == 1 && drained[0].isPartialFlush && !drained[0].assembled &&
+			drained[0].text == "Synthetic body (Part 1 of 2)",
+			"expired incomplete multipart page flushes verbatim with original Part marker intact");
+
+		// Damaged edge "(P)rt 1 of 2)" and "(Part?1 of 2)" and anchored "[1/2]" assemble cleanly,
+		// while mid-sentence "(1/2 km)" and dates "04/12/2026" are NOT falsely buffered.
+		Expect(Observe(lossyCheck, "8880002", "FLEX-A", "ALPHA",
+			"SYNTHETIC DISPATCH 04/12/2026 AT (1/2 KM) MARK", 200).status ==
+			pdw::multipart::MULTIPART_NOT_RECOGNIZED,
+			"dates and mid-sentence fractions are never mistaken for multipart markers");
+
+		Expect(Observe(lossyCheck, "8880003", "FLEX-A", "ALPHA",
+			"SYNTHETIC ALPHA FIRST HALF (P)rt 1 of 2)", 300).status ==
+			pdw::multipart::MULTIPART_BUFFERED,
+			"1-char bit-error corrupted edge '(P)rt 1 of 2)' is recognized and buffered");
+		result = Observe(lossyCheck, "8880003", "FLEX-A", "ALPHA",
+			"SECOND HALF :(Part?2 of 2)", 305);
+		Expect(result.assembled &&
+			result.text == "SYNTHETIC ALPHA FIRST HALF SECOND HALF",
+			"bit-error damaged edge Part markers assemble cleanly and strip markers");
+
+		Expect(Observe(lossyCheck, "8880004", "FLEX-A", "ALPHA",
+			"[1/2] SYNTHETIC BRACKET START", 400).status ==
+			pdw::multipart::MULTIPART_BUFFERED,
+			"anchored leading [1/2] marker is buffered");
+		result = Observe(lossyCheck, "8880004", "FLEX-A", "ALPHA",
+			"AND BRACKET FINISH [2/2]", 405);
+		Expect(result.assembled &&
+			result.text == "SYNTHETIC BRACKET START AND BRACKET FINISH",
+			"anchored [1/2] + [2/2] markers assemble cleanly");
+	}
+
 	std::cout << "Multipart message reassembly core tests passed\n";
 	return 0;
 }

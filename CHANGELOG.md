@@ -1,5 +1,33 @@
 # Changelog
 
+## PDW v5.5.6 2026 Release
+
+**4 December 2026 - simulcast RF/DSP conditioning, Chase-ML soft-decision BCH recovery, Mojibake fixes and lossless fragment/multipart reassembly**
+
+### Fixed
+
+- **Simulcast anti-phase FM phase clicks and mid-frame 2-FSK symbol slips**:
+  - Clamped NFM post-discriminator spikes (`+/-1.15 * nfmCutoffHz`) prior to audio resampling and added quadratic RF-envelope soft-holding across deep (`< 30%` local carrier envelope) anti-phase simulcast nulls in `RtlSignalConditioner::ProcessUnsignedIq` (`utils/rtl_signal_conditioner.cpp`), preventing `+/-48 kHz` FM clicks from smearing across adjacent symbols.
+  - Gated out mid-symbol (`> 0.40 * effectivePeriod`) 2-FSK zero crossings in `AdaptiveSlicer::ResyncLockedClock` (`utils/audio_signal_core.cpp`) while preserving full asymmetric crossing range for 4-FSK, eliminating 2nd-order clock-trim windup during simulcast fades.
+  - Prevented POCSAG preamble detection from preempting an already-synced FLEX frame (`!bFlexActive` in `sound_in.cpp`).
+- **Character Mojibake and silent 4-bit `BCH(32,21,6)` syndrome collisions**:
+  - Added thread-local 8-bit FSK eye-reliability staging and gated Chase-ML `BCH(32,21,6)` recovery (`TrySoftRecoverBch3221` / `TrySoftRecoverStagedBch3221`) across `utils/audio_signal_core.cpp`, `Misc.cpp`, `Flex.cpp`, and `Pocsag.cpp`, recovering 3-bit and 4-bit simulcast-null erasures while overriding high-penalty 4-bit -> 2-bit syndrome collisions (`4 + 2 = 6`, even parity) without relaxing BIW/address hard-BCH gates or accepting `555555AA` idle / AWGN noise words.
+  - Fixed `display_show_char` (`Misc.cpp`) signed-`char` `> 127` dead-code bug, normalized clean `\t` to space and `\r` / `\r\n` to single `'»'` linebreaks instead of `'?»'`, mapped `0x7F` DEL and unexpected non-ACARS/Mobitex control bytes to `'?'`, and prevented `COLOR_BITERRORS` corrupted `0x0A` bytes from injecting spurious `'»'` linebreaks.
+  - Stopped `FLEX::showframe` (`Flex.cpp`) from leaking 7-bit fragment signature bytes as character 0 when `fragmentHeader` fails BCH with no open chain, stopped reading past `0x03`/`0x00` terminators in uncorrectable tail words when no clean non-idle words follow, added 1-bit outer-word tolerance on inverted FLEX sync detection, and skipped unused post-BIW battery-save idle blocks on empty `FLEX-1600` frames.
+- **Premature split fragment emission and damaged `"Part X of Y"` markers**:
+  - Held buffered FLEX fragments (`FRAGMENT_BUFFERED_START`, `FRAGMENT_BUFFERED_CONTINUATION`, `FRAGMENT_BUFFERED_OUT_OF_ORDER`) and buffered multipart parts (`MULTIPART_BUFFERED`, `MULTIPART_DUPLICATE`, `MULTIPART_ASSEMBLED`) until completion, with lossless `DrainExpired` / `DrainAll` / conflict eviction flushing wired into `OnDecodeServiceTick`, `SECOND_TIMER`, `WM_DESTROY`, and decoder resets (`utils/flex_fragment_reassembly_core.cpp`, `utils/multipart_message_reassembly_core.cpp`, `Misc.cpp`, `sound_in.cpp`, `PDW.cpp`).
+  - Added re-entrancy-safe `SavedMessageDisplayState` around flushed/assembled message emission (`Misc.cpp`), single-active-chain recovery for BCH-damaged FLEX fragment headers (`FindSingleActiveChainForAddress` / `ObserveDamagedHeaderCandidate`), and edge-anchored `"Page"`/`"Pg."`/`"Msg"`/`"Pkt"`, `[1/2]`/`(1/2)`, and 1-char bit-error-damaged `(P)rt 1 of 2)` / `(Part?1 of 2)` marker parsing.
+
+### Added and Improved
+
+- **Hardware R820T/R828D IF bandwidth narrowing (`utils/rtl_tcp_source.cpp`)**:
+  dynamically resolves optional `rtlsdr_set_tuner_bandwidth` and applies a `250 kHz` hardware IF filter on narrowband NFM/AM direct RTL-SDR capture (gracefully ignored on older DLLs or WFM), attenuating strong adjacent VHF blockers before the 8-bit ADC.
+- **Expanded synthetic DSP, FEC, and reassembly regression tests**: added synthetic coverage for 2-FSK simulcast click rejection, Chase-ML 3-bit and 4-bit erasure recovery, `555555AA` idle rejection, lossless fragment/multipart hold-and-drain timers, and damaged multipart markers across `tests/audio_signal_core_tests.cpp`, `tests/flex_iq_fixture_tests.cpp`, `tests/flex_fragment_reassembly_core_tests.cpp`, and `tests/multipart_message_reassembly_core_tests.cpp`.
+
+### Security and Dependencies
+
+- Re-verified pinned **OpenSSL `3.5.10`**, **curl `8.23.0`** (Schannel), **libssh2 `1.11.1`** (WinCNG), **Inno Setup `6.7.4`**, **RTL-SDR Blog `V1.4.0`**, and **libwdi `1.5.1`** on 4 December 2026 (`docs/DEPENDENCY_SECURITY.md`); added `PDW v5.5.5 2026 Release.exe` predecessor cleanup in `installer/PDW.iss` and `tests/installer_smoke.ps1`.
+
 ## PDW v5.5.5 2026 Release
 
 **3 December 2026 - performance, usability, protocol coverage and security maintenance release**

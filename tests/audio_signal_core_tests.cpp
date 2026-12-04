@@ -189,6 +189,38 @@ int main()
 			Expect(std::fabs(recoveredPpm - truePpm) < 40.0,
 				"2nd-order symbol clock tracks large sample-rate PPM drift");
 		}
+
+		// Mid-symbol simulcast phase-click outliers (+/-0.45 symbol from eye)
+		// must not wind up clockTrimPpm or cause a 1-bit mid-frame cycle slip.
+		{
+			AdaptiveSlicer simulcastClock;
+			const double nominal = 44100.0 / 1600.0;
+			double centre = 0.5 * nominal;
+			for (int sym = 1; sym <= 2816; ++sym)
+			{
+				const double trueEdge = sym * nominal;
+				while (centre < trueEdge)
+					centre += simulcastClock.AdjustedSymbolPeriod(nominal);
+				if ((sym % 64) >= 20 && (sym % 64) <= 26)
+				{
+					// Simulated 7-symbol destructive simulcast fade producing mid-bit clicks
+					const double clickWanted = centre + ((sym & 1) ? 0.46 : -0.46) * nominal;
+					centre = simulcastClock.ResyncLockedClock(clickWanted, centre, nominal, true);
+				}
+				else
+				{
+					const double cleanWanted = trueEdge + 0.5 * simulcastClock.AdjustedSymbolPeriod(nominal);
+					centre = simulcastClock.ResyncLockedClock(cleanWanted, centre, nominal, true);
+				}
+				const double expectedCentre = (sym + 0.5) * nominal;
+				Expect(std::fabs(centre - expectedCentre) < 0.25 * nominal,
+					"simulcast phase clicks must never slip symbol timing across a 2816-symbol frame");
+			}
+			const double postFadePpm =
+				(simulcastClock.AdjustedSymbolPeriod(nominal) / nominal - 1.0) * 1.0e6;
+			Expect(std::fabs(postFadePpm) < 25.0,
+				"simulcast phase clicks must not wind up symbol rate trim");
+		}
 	}
 
 	{
@@ -220,6 +252,16 @@ int main()
 		std::vector<float> zeros(100, 0.0f);
 		filter.Process(zeros.data(), zeros.size());
 		for (float value : zeros) Expect(value == 0.0f, "paging baseband filter reset clears history");
+	}
+
+	{
+		AdaptiveSlicer slicer;
+		for (int i = 0; i < 400; ++i)
+			slicer.Observe((i & 1) ? 0.32f : -0.32f, true);
+		Expect(slicer.QuantizeSymbolReliability(0.32f) >= 160,
+			"full-rail FSK symbol receives high soft reliability");
+		Expect(slicer.QuantizeSymbolReliability(0.02f) <= 20,
+			"simulcast-null collapsed symbol receives low soft reliability");
 	}
 
 	std::cout << "audio signal core tests passed\n";

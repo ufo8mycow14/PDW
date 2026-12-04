@@ -731,6 +731,7 @@ DWORD RtlSdrSource::DeviceThread()
 	RtlCloseFunction closeDevice = PDW_RTL_FUNCTION(RtlCloseFunction, "rtlsdr_close");
 	RtlSetUnsignedFunction setFrequency = PDW_RTL_FUNCTION(RtlSetUnsignedFunction, "rtlsdr_set_center_freq");
 	RtlSetUnsignedFunction setSampleRate = PDW_RTL_FUNCTION(RtlSetUnsignedFunction, "rtlsdr_set_sample_rate");
+	RtlSetUnsignedFunction setTunerBandwidth = PDW_RTL_FUNCTION(RtlSetUnsignedFunction, "rtlsdr_set_tuner_bandwidth");
 	RtlSetIntegerFunction setGainMode = PDW_RTL_FUNCTION(RtlSetIntegerFunction, "rtlsdr_set_tuner_gain_mode");
 	RtlSetIntegerFunction setGain = PDW_RTL_FUNCTION(RtlSetIntegerFunction, "rtlsdr_set_tuner_gain");
 	RtlSetIntegerFunction setCorrection = PDW_RTL_FUNCTION(RtlSetIntegerFunction, "rtlsdr_set_freq_correction");
@@ -764,6 +765,13 @@ DWORD RtlSdrSource::DeviceThread()
 	int result = openDevice(&device, deviceIndex_);
 	const bool deviceOpened = result == 0 && device != NULL;
 	if (result == 0) result = setSampleRate(device, config_.sampleRate);
+	if (result == 0 && setTunerBandwidth != NULL && config_.processing.demodulation != RADIO_WFM)
+	{
+		// Narrow the R820T/R828D analog IF filter to 250 kHz on narrowband NFM/AM
+		// paging channels to attenuate strong adjacent VHF blockers before the 8-bit
+		// ADC. Older DLLs or tuner chips that reject custom bandwidth stay non-fatal.
+		(void)setTunerBandwidth(device, 250000u);
+	}
 	if (result == 0) result = setFrequency(device, config_.frequencyHz);
 	if (result == 0)
 	{

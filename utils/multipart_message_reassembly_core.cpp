@@ -28,6 +28,16 @@ namespace
 		return std::isalnum(value) != 0 || value == '_';
 	}
 
+	bool IsOpenBracket(unsigned char value)
+	{
+		return value == '[' || value == '(' || value == '{';
+	}
+
+	bool IsCloseBracket(unsigned char value)
+	{
+		return value == ']' || value == ')' || value == '}';
+	}
+
 	bool EqualsAscii(const unsigned char* text, std::size_t length,
 		std::size_t offset, const char* expected)
 	{
@@ -45,6 +55,16 @@ namespace
 		while (offset < length && std::isspace(text[offset])) ++offset;
 	}
 
+	void SkipMarkerGap(const unsigned char* text, std::size_t length, std::size_t& offset)
+	{
+		// A single bit error on ASCII space (0x20) often produces '?' (<0x20) or '`'(0x60).
+		while (offset < length &&
+			(std::isspace(text[offset]) || text[offset] == '?' || text[offset] == '`'))
+		{
+			++offset;
+		}
+	}
+
 	bool ReadNumber(const unsigned char* text, std::size_t length,
 		std::size_t& offset, unsigned int& value)
 	{
@@ -59,29 +79,100 @@ namespace
 		return offset != start;
 	}
 
+	bool MatchKeywordPrefix(const unsigned char* text, std::size_t length,
+		std::size_t start, std::size_t& afterKeyword)
+	{
+		static const char* const kKeywords[] = { "part", "page", "msg", "pkt", "pg" };
+		for (std::size_t k = 0; k < sizeof(kKeywords) / sizeof(kKeywords[0]); ++k)
+		{
+			const char* kw = kKeywords[k];
+			std::size_t kwLen = 0;
+			while (kw[kwLen] != 0) ++kwLen;
+			if (start + kwLen > length) continue;
+			if (!EqualsAscii(text, length, start, kw)) continue;
+			std::size_t next = start + kwLen;
+			if (kwLen == 2 && next < length && text[next] == '.') ++next; // "Pg."
+			if (next < length && IsWord(text[next])) continue;
+			afterKeyword = next;
+			return true;
+		}
+		return false;
+	}
+
+	bool IsDamagedPartToken(const unsigned char* text, std::size_t tokenLen)
+	{
+		// Accept 3..4 byte damaged "Part"/"Page" inside an edge bracket when at
+		// least one character matches "part"/"page" or '?'/bit-error punctuation
+		// is present (e.g. "(P)rt 1 of 2)", "(#A? 1 of 2)", "(`a# 1 of 2)").
+		if (tokenLen < 3 || tokenLen > 4) return false;
+		const char* targetA = tokenLen == 4 ? "part" : "prt";
+		const char* targetB = tokenLen == 4 ? "page" : "pge";
+		unsigned int matchA = 0;
+		unsigned int matchB = 0;
+		bool hasDigits = false;
+		for (std::size_t i = 0; i < tokenLen; ++i)
+		{
+			if (std::isdigit(text[i])) hasDigits = true;
+			const int lo = std::tolower(text[i]);
+			if (lo == targetA[i]) ++matchA;
+			if (lo == targetB[i]) ++matchB;
+		}
+		if (hasDigits) return false;
+		return matchA >= 1 || matchB >= 1;
+	}
+
+	bool MatchOfConnector(const unsigned char* text, std::size_t length,
+		std::size_t& offset, bool allowDamagedInBracket)
+	{
+		if (offset < length && text[offset] == '/')
+		{
+			++offset;
+			return true;
+		}
+		if (EqualsAscii(text, length, offset, "of") &&
+			(offset + 2 >= length || !IsWord(text[offset + 2])))
+		{
+			offset += 2;
+			return true;
+		}
+		if (allowDamagedInBracket && offset + 2 <= length)
+		{
+			const int c0 = std::tolower(text[offset]);
+			const int c1 = std::tolower(text[offset + 1]);
+			const bool nearOf = (c0 == 'o' || c1 == 'f') &&
+				!std::isdigit(text[offset]) && !std::isdigit(text[offset + 1]) &&
+				(offset + 2 >= length || !IsWord(text[offset + 2]));
+			if (nearOf)
+			{
+				offset += 2;
+				return true;
+			}
+		}
+		return false;
+	}
+
 	bool ParseMarker(const unsigned char* text, std::size_t length, Marker& marker)
 	{
 		if (text == NULL || length == 0) return false;
+
+		// 1. Explicit keyword markers anywhere in message: "Part 1 of 2", "Page 1/2", "(Part?1 of 2)", etc.
 		for (std::size_t start = 0; start + 4 <= length; ++start)
 		{
 			if (start != 0 && IsWord(text[start - 1])) continue;
-			if (!EqualsAscii(text, length, start, "part")) continue;
-			if (start + 4 < length && IsWord(text[start + 4])) continue;
+			std::size_t offset = 0;
+			if (!MatchKeywordPrefix(text, length, start, offset)) continue;
 
-			std::size_t offset = start + 4;
-			SkipSpaces(text, length, offset);
+			SkipMarkerGap(text, length, offset);
 			if (offset < length && text[offset] == '#')
 			{
 				++offset;
-				SkipSpaces(text, length, offset);
+				SkipMarkerGap(text, length, offset);
 			}
 			unsigned int part = 0;
 			if (!ReadNumber(text, length, offset, part)) continue;
-			SkipSpaces(text, length, offset);
-			if (!EqualsAscii(text, length, offset, "of")) continue;
-			offset += 2;
-			if (offset < length && IsWord(text[offset])) continue;
-			SkipSpaces(text, length, offset);
+			SkipMarkerGap(text, length, offset);
+			if (!MatchOfConnector(text, length, offset, false)) continue;
+			SkipMarkerGap(text, length, offset);
 			unsigned int total = 0;
 			if (!ReadNumber(text, length, offset, total)) continue;
 			if (offset < length && IsWord(text[offset])) continue;
@@ -91,14 +182,95 @@ namespace
 			marker.begin = start;
 			marker.end = offset;
 
-			if (marker.begin != 0 &&
-				(text[marker.begin - 1] == '[' || text[marker.begin - 1] == '(' ||
-				 text[marker.begin - 1] == '{')) --marker.begin;
-			if (marker.end < length &&
-				(text[marker.end] == ']' || text[marker.end] == ')' ||
-				 text[marker.end] == '}')) ++marker.end;
+			if (marker.begin != 0 && IsOpenBracket(text[marker.begin - 1])) --marker.begin;
+			if (marker.end < length && IsCloseBracket(text[marker.end])) ++marker.end;
 			return true;
 		}
+
+		// 2. Bit-error-damaged bracketed "(Part 1 of 2)" near message start or end
+		//    (e.g. "(P)rt 1 of 2)", "(#A? 1 of 2)", "(Part `)of 2)").
+		for (std::size_t openPos = 0; openPos + 8 <= length; ++openPos)
+		{
+			const bool nearEdge = (openPos <= 16) || (openPos + 28 >= length);
+			if (!nearEdge || !IsOpenBracket(text[openPos])) continue;
+
+			std::size_t tokStart = openPos + 1;
+			SkipSpaces(text, length, tokStart);
+			std::size_t tokEnd = tokStart;
+			while (tokEnd < length && tokEnd - tokStart < 4 &&
+				!std::isspace(text[tokEnd]) && text[tokEnd] != '?' &&
+				text[tokEnd] != '`' && text[tokEnd] != '#' && !std::isdigit(text[tokEnd]))
+			{
+				// Allow corrupted internal ')' like "(P)rt 1 of 2)" when digits + ')' follow
+				++tokEnd;
+			}
+			if (!IsDamagedPartToken(text + tokStart, tokEnd - tokStart)) continue;
+
+			std::size_t offset = tokEnd;
+			SkipMarkerGap(text, length, offset);
+			if (offset < length && text[offset] == '#')
+			{
+				++offset;
+				SkipMarkerGap(text, length, offset);
+			}
+			unsigned int part = 0;
+			if (!ReadNumber(text, length, offset, part)) continue;
+			while (offset < length && (std::isspace(text[offset]) || text[offset] == '?' ||
+				text[offset] == '`' || text[offset] == ')'))
+			{
+				++offset;
+			}
+			if (!MatchOfConnector(text, length, offset, true)) continue;
+			SkipMarkerGap(text, length, offset);
+			unsigned int total = 0;
+			if (!ReadNumber(text, length, offset, total)) continue;
+			SkipSpaces(text, length, offset);
+			if (offset >= length || !IsCloseBracket(text[offset])) continue;
+			if (part == 0 || total < 2 || part > total || total > 32) continue;
+
+			marker.part = part;
+			marker.total = total;
+			marker.begin = openPos;
+			marker.end = offset + 1;
+			return true;
+		}
+
+		// 3. Anchored bracketed "[1/2]" / "(1/2)" / "(1 of 2)" strictly at trimmed start or end.
+		std::size_t trimBegin = 0;
+		std::size_t trimEnd = length;
+		while (trimBegin < trimEnd && std::isspace(text[trimBegin])) ++trimBegin;
+		while (trimEnd > trimBegin && std::isspace(text[trimEnd - 1])) --trimEnd;
+
+		const std::size_t candidates[2] = { trimBegin, trimEnd > 12 ? trimEnd - 12 : trimBegin };
+		for (int pass = 0; pass < 2; ++pass)
+		{
+			for (std::size_t pos = candidates[pass]; pos < trimEnd; ++pos)
+			{
+				if (pass == 0 && pos != trimBegin) break;
+				if (!IsOpenBracket(text[pos])) continue;
+				std::size_t offset = pos + 1;
+				SkipSpaces(text, trimEnd, offset);
+				unsigned int part = 0;
+				if (!ReadNumber(text, trimEnd, offset, part)) continue;
+				SkipSpaces(text, trimEnd, offset);
+				if (!MatchOfConnector(text, trimEnd, offset, false)) continue;
+				SkipSpaces(text, trimEnd, offset);
+				unsigned int total = 0;
+				if (!ReadNumber(text, trimEnd, offset, total)) continue;
+				SkipSpaces(text, trimEnd, offset);
+				if (offset >= trimEnd || !IsCloseBracket(text[offset])) continue;
+				const std::size_t closeEnd = offset + 1;
+				if (pass == 1 && closeEnd != trimEnd) continue;
+				if (part == 0 || total < 2 || total > 9 || part > total) continue;
+
+				marker.part = part;
+				marker.total = total;
+				marker.begin = pos;
+				marker.end = closeEnd;
+				return true;
+			}
+		}
+
 		return false;
 	}
 
@@ -165,11 +337,21 @@ MultipartObservation::MultipartObservation()
 
 MultipartResult::MultipartResult()
 	: status(MULTIPART_NOT_RECOGNIZED), assembled(false), truncated(false),
-	  partNumber(0), totalParts(0)
+	  isPartialFlush(false), partNumber(0), totalParts(0)
 {
 }
 
-MultipartReassembler::Part::Part() : present(false) {}
+bool ShouldHoldOriginalPart(MultipartStatus status)
+{
+	return status == MULTIPART_BUFFERED ||
+		status == MULTIPART_DUPLICATE ||
+		status == MULTIPART_ASSEMBLED;
+}
+
+MultipartReassembler::Part::Part()
+	: present(false), partNumber(0), totalParts(0)
+{
+}
 
 MultipartReassembler::Slot::Slot()
 	: active(false), totalParts(0), observedAtMs(0)
@@ -186,27 +368,45 @@ MultipartReassembler::MultipartReassembler(std::size_t maximumSlots,
 MultipartResult MultipartReassembler::Observe(const MultipartObservation& observation)
 {
 	MultipartResult result;
+	std::vector<MultipartResult> evicted;
+	ExpireInto(observation.observedAtMs, evicted);
+
 	Marker marker;
-	if (!ParseMarker(observation.text, observation.length, marker)) return result;
+	if (!ParseMarker(observation.text, observation.length, marker))
+	{
+		result.evicted.swap(evicted);
+		return result;
+	}
 	result.partNumber = marker.part;
 	result.totalParts = marker.total;
 	if (marker.total < 2 || marker.total > maximumParts_ || marker.part == 0 ||
 		marker.part > marker.total || observation.address.empty())
 	{
 		result.status = MULTIPART_INVALID;
+		result.evicted.swap(evicted);
 		return result;
 	}
 
-	Expire(observation.observedAtMs);
 	Part incoming;
 	incoming.present = true;
+	incoming.partNumber = marker.part;
+	incoming.totalParts = marker.total;
 	incoming.address = observation.address;
 	incoming.protocol = observation.protocol;
 	incoming.messageType = observation.messageType;
 	incoming.displayTime = observation.displayTime;
 	incoming.displayDate = observation.displayDate;
 	incoming.displayBitrate = observation.displayBitrate;
+	if (observation.length != 0 && observation.text != NULL)
+	{
+		incoming.rawText.assign(reinterpret_cast<const char*>(observation.text),
+			observation.length);
+		if (observation.colors != NULL)
+			incoming.rawColors.assign(observation.colors,
+				observation.colors + observation.length);
+	}
 	PreparePart(observation, marker, incoming.text, incoming.colors);
+
 	std::size_t slotIndex = Find(observation, marker.total);
 	if (slotIndex == kNoSlot)
 	{
@@ -214,6 +414,7 @@ MultipartResult MultipartReassembler::Observe(const MultipartObservation& observ
 		if (slotIndex == kNoSlot)
 		{
 			result.status = MULTIPART_CAPACITY_REACHED;
+			result.evicted.swap(evicted);
 			return result;
 		}
 		Slot& slot = slots_[slotIndex];
@@ -233,17 +434,19 @@ MultipartResult MultipartReassembler::Observe(const MultipartObservation& observ
 		if (existing.text == incoming.text)
 		{
 			result.status = MULTIPART_DUPLICATE;
+			result.evicted.swap(evicted);
 			return result;
 		}
 		if (marker.part != 1)
 		{
-			Clear(slotIndex);
+			FlushSlotInto(slotIndex, evicted);
 			result.status = MULTIPART_CONFLICT;
+			result.evicted.swap(evicted);
 			return result;
 		}
-		// A different Part 1 is the only safe signal that a new message has
-		// replaced an incomplete chain with the same visible identity.
-		Clear(slotIndex);
+		// A different Part 1 replaces an incomplete chain; flush prior buffered
+		// part(s) first so the earlier incomplete message is never lost.
+		FlushSlotInto(slotIndex, evicted);
 		Slot& replacement = slots_[slotIndex];
 		replacement.active = true;
 		replacement.address = observation.address;
@@ -254,6 +457,7 @@ MultipartResult MultipartReassembler::Observe(const MultipartObservation& observ
 		replacement.parts.assign(marker.total, Part());
 		replacement.parts[0] = incoming;
 		result.status = MULTIPART_BUFFERED;
+		result.evicted.swap(evicted);
 		return result;
 	}
 
@@ -263,9 +467,29 @@ MultipartResult MultipartReassembler::Observe(const MultipartObservation& observ
 		if (!slot.parts[index].present)
 		{
 			result.status = MULTIPART_BUFFERED;
+			result.evicted.swap(evicted);
 			return result;
 		}
-	return Complete(slotIndex);
+	MultipartResult completed = Complete(slotIndex);
+	completed.evicted.insert(completed.evicted.begin(), evicted.begin(), evicted.end());
+	return completed;
+}
+
+std::vector<MultipartResult> MultipartReassembler::DrainExpired(std::uint64_t nowMs)
+{
+	std::vector<MultipartResult> flushed;
+	ExpireInto(nowMs, flushed);
+	return flushed;
+}
+
+std::vector<MultipartResult> MultipartReassembler::DrainAll()
+{
+	std::vector<MultipartResult> flushed;
+	for (std::size_t index = 0; index < slots_.size(); ++index)
+	{
+		if (slots_[index].active) FlushSlotInto(index, flushed);
+	}
+	return flushed;
 }
 
 void MultipartReassembler::Reset()
@@ -281,14 +505,47 @@ std::size_t MultipartReassembler::ActiveCount() const
 	return active;
 }
 
-void MultipartReassembler::Expire(std::uint64_t nowMs)
+void MultipartReassembler::ExpireInto(std::uint64_t nowMs,
+	std::vector<MultipartResult>& flushed)
 {
 	for (std::size_t index = 0; index < slots_.size(); ++index)
 	{
 		if (!slots_[index].active) continue;
 		if (nowMs >= slots_[index].observedAtMs &&
-			nowMs - slots_[index].observedAtMs >= timeoutMs_) Clear(index);
+			nowMs - slots_[index].observedAtMs >= timeoutMs_)
+		{
+			FlushSlotInto(index, flushed);
+		}
 	}
+}
+
+void MultipartReassembler::FlushSlotInto(std::size_t index,
+	std::vector<MultipartResult>& flushed)
+{
+	if (index >= slots_.size() || !slots_[index].active) return;
+	Slot& slot = slots_[index];
+	for (std::size_t p = 0; p < slot.parts.size(); ++p)
+	{
+		const Part& part = slot.parts[p];
+		if (!part.present || part.rawText.empty()) continue;
+		MultipartResult partial;
+		partial.status = MULTIPART_BUFFERED;
+		partial.assembled = false;
+		partial.truncated = false;
+		partial.isPartialFlush = true;
+		partial.partNumber = part.partNumber;
+		partial.totalParts = part.totalParts;
+		partial.address = part.address;
+		partial.protocol = part.protocol;
+		partial.messageType = part.messageType;
+		partial.displayTime = part.displayTime;
+		partial.displayDate = part.displayDate;
+		partial.displayBitrate = part.displayBitrate;
+		partial.text = part.rawText;
+		partial.colors = part.rawColors;
+		flushed.push_back(partial);
+	}
+	Clear(index);
 }
 
 std::size_t MultipartReassembler::Find(const MultipartObservation& observation,

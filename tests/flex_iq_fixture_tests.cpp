@@ -85,7 +85,8 @@ void display_show_strV2(int*,char*) {}
 #include "flex-status.inc"
 #undef display_cfstatus
 void display_cfstatus(int cycle,int frame) { if (cycle>=0 && frame>=0) ++headers; ApplyFixtureFrameStatus(cycle,frame); }
-bool messageFixture=false, bFLEX_groupmessage=false;
+bool messageFixture=false, fragmentFixture=false, bFLEX_groupmessage=false;
+std::uint64_t fixtureClockMs=1000;
 long capcode=0;
 int FLEX_9=0, FlexTempAddress=0, iMessageIndex=0;
 unsigned long hourly_stat[NUM_STAT][2]={}, hourly_char[NUM_STAT][2]={};
@@ -100,7 +101,7 @@ std::vector<std::string> displayedMessages, displayedModes;
 pdw::flex::FragmentReassembler g_flexFragmentReassembler;
 void flex_fragment_reassembly_reset() { g_flexFragmentReassembler.Reset(); }
 void multipart_message_reassembly_reset() {}
-std::uint64_t FlexFragmentNowMs() { return 0; }
+std::uint64_t FlexFragmentNowMs() { return fixtureClockMs; }
 void Get_Date_Time() {}
 void display_show_char(int*,int c) { message_buffer[iMessageIndex++]=static_cast<unsigned char>(c); }
 void display_show_str(int*,const char* text) { while(*text) display_show_char(&Pane1,*text++); }
@@ -111,13 +112,23 @@ void ShowMessage() {
     }
     iMessageIndex=0;
 }
-void SuppressCurrentMessage() { throw std::runtime_error("Unexpected suppression in standalone fixture"); }
-void ShowAssembledFlexCopy(const pdw::flex::FragmentResult&) { throw std::runtime_error("Unexpected assembled copy"); }
+void SuppressCurrentMessage() {
+    if (!fragmentFixture) throw std::runtime_error("Unexpected suppression in standalone fixture");
+    std::memset(message_buffer,0,sizeof(message_buffer));
+    iMessageIndex=0;
+}
+void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& res) {
+    if (!fragmentFixture) throw std::runtime_error("Unexpected assembled copy");
+    if (!res.text.empty()) {
+        displayedMessages.push_back(res.text);
+        displayedModes.push_back(res.displayMode);
+    }
+}
 void ConvertGroupcall(long,const char*,long) { throw std::runtime_error("Unexpected group call"); }
 void AddAssignment(int,int,long) { throw std::runtime_error("Unexpected assignment"); }
 void Check4_MissedGroupcalls() {}
 struct FLEX {
-    char block[256]={}; long frame[200]={};
+    char block[256]={}; unsigned char block_rel[256]={}; long frame[200]={};
     void showwordhex(int) {} void showword(int) {}
     void showframe(int a,int v) { if(messageFixture) DecodeMessage(a,v); }
     void DecodeMessage(int,int); void FlexTIME() {}
@@ -185,6 +196,36 @@ void CheckBch() {
             ob[a]^=1; ob[b]^=1; ob[c]^=1;
             Require(ProductionEcd()==3, "Three-bit error accepted as correctable");
         }
+        // Reliability-gated Chase-ML recovers 3-bit and 4-bit simulcast-null erasures
+        // while rejecting high-confidence non-erased errors.
+        {
+            std::uint8_t rel[32];
+            std::fill(std::begin(rel), std::end(rel), static_cast<std::uint8_t>(170));
+            for (int bit=0;bit<32;++bit) ob[bit]=static_cast<char>(expected[bit]);
+            ob[2]^=1; ob[10]^=1; ob[18]^=1;
+            rel[2]=12; rel[10]=18; rel[18]=22;
+            pdw::signal::StageCodewordReliability(rel);
+            Require(ProductionEcd()==2, "Chase-ML must recover 3-bit simulcast-null erasure");
+            for (int b=0;b<21;++b) Require(ob[b]==expected[b], "Chase-ML 3-bit data recovery failed");
+
+            std::fill(std::begin(rel), std::end(rel), static_cast<std::uint8_t>(170));
+            for (int bit=0;bit<32;++bit) ob[bit]=static_cast<char>(expected[bit]);
+            ob[1]^=1; ob[9]^=1; ob[17]^=1; ob[25]^=1;
+            rel[1]=8; rel[9]=14; rel[17]=19; rel[25]=24;
+            pdw::signal::StageCodewordReliability(rel);
+            Require(ProductionEcd()==2, "Chase-ML must recover 4-bit simulcast-null erasure");
+            for (int b=0;b<21;++b) Require(ob[b]==expected[b], "Chase-ML 4-bit data recovery failed");
+        }
+    }
+    // Motorola 555555AA unused-block idle pattern must never false-accept under Chase-ML.
+    {
+        std::uint8_t rel[32];
+        for (int j=0;j<32;++j) {
+            ob[j]=static_cast<char>((j<24)?(j&1):((j+1)&1));
+            rel[j]=170;
+        }
+        pdw::signal::StageCodewordReliability(rel);
+        Require(ProductionEcd()==3, "Motorola 555555AA idle pattern must not false-accept");
     }
 }
 std::string FixtureText(int p) { return std::string("SYNTHETIC PAGER ")+char('A'+p)+": 12345"; }
@@ -513,6 +554,82 @@ void CheckStreamBoundaries() {
         phase_A.showframe(1,3);
         expect(displayedMessages.size()==1 && displayedMessages[0]==FixtureText(1),
             "Uncorrectable short address must not masquerade as long address and swallow neighbour");
+
+        // Case 4: Multi-fragment FLEX page with reassembly enabled holds Fragment 1
+        // and emits ONLY the single assembled message (zero split fragments).
+        ResetFixture(5); compareFixture=false; messageFixture=true; fragmentFixture=true;
+        Profile.flexFragmentReassemblyEnabled=true;
+        fixtureClockMs=5000;
+        auto packAlphaFrame = [](std::uint32_t addr, unsigned fragNum, bool cont,
+            unsigned msgNum, const std::string& txt, bool corruptHeader=false, bool corruptTailAfterEtx=false) {
+            std::array<unsigned,88> fr; fr.fill(0x1fffffu);
+            fr[0]=WithChecksum(2u<<10);
+            fr[1]=32768u+addr;
+            int w=3;
+            unsigned hdr=((fragNum&3u)<<11)|((cont?1u:0u)<<10)|((msgNum&0x3fu)<<13);
+            fr[w++]=corruptHeader ? (0x400000u|0x001000u) : hdr; // corruptHeader sets F=2 if unchecked!
+            size_t p=0;
+            if (fragNum==3u && !corruptHeader) {
+                fr[w]=0x5Au; // synthetic 7-bit signature in bits 0..6
+                for (int sh=7;sh<=14;sh+=7) fr[w]|=static_cast<unsigned>(p<txt.size()?txt[p++]:3)<<sh;
+                ++w;
+            } else if (corruptHeader) {
+                fr[w]=0x5Au; // standalone signature must STILL be skipped even when header has bit errors!
+                for (int sh=7;sh<=14;sh+=7) fr[w]|=static_cast<unsigned>(p<txt.size()?txt[p++]:3)<<sh;
+                ++w;
+            }
+            while (p<txt.size()) {
+                fr[w]=0;
+                for (int sh=0;sh<=14;sh+=7) fr[w]|=static_cast<unsigned>(p<txt.size()?txt[p++]:3)<<sh;
+                ++w;
+            }
+            if (corruptTailAfterEtx && w>4) {
+                // Append uncorrectable tail word containing ETX in low 7 bits followed by garbage in upper 14 bits
+                fr[w++]=0x400000u | 0x03u | (static_cast<unsigned>('`')<<7) | (static_cast<unsigned>('Z')<<14);
+            }
+            fr[2]=WithChecksum((MODE_ALPHA<<4)|(3u<<7)|(static_cast<unsigned>(w-3)<<14));
+            return fr;
+        };
+        const auto frag1=packAlphaFrame(3330001,3,true,21,"SYNTHETIC PART ONE ");
+        for (int idx=0;idx<88;++idx) phase_A.frame[idx]=static_cast<long>(frag1[idx]);
+        phase='A'; phase_A.showframe(1,2);
+        expect(displayedMessages.empty(),
+            "Buffered FLEX start fragment must be held instead of emitted as a split partial message");
+        fixtureClockMs=6875;
+        const auto frag2=packAlphaFrame(3330001,0,false,21,"AND PART TWO COMPLETE");
+        for (int idx=0;idx<88;++idx) phase_A.frame[idx]=static_cast<long>(frag2[idx]);
+        phase='A'; phase_A.showframe(1,2);
+        expect(displayedMessages.size()==1 &&
+            displayedMessages[0]=="SYNTHETIC PART ONE AND PART TWO COMPLETE",
+            "Completed FLEX fragment chain must emit only one assembled message");
+
+        // Case 5: Damaged fragmentHeader on Fragment 1 followed within 6s by clean F=0
+        // continuation for the same capcode recovers and assembles without byte-0 signature Mojibake.
+        displayedMessages.clear(); g_flexFragmentReassembler.Reset();
+        fixtureClockMs=10000;
+        const auto dmgStart=packAlphaFrame(3330002,3,true,22,"SYNTHETIC DAMAGED START ",true,false);
+        for (int idx=0;idx<88;++idx) phase_A.frame[idx]=static_cast<long>(dmgStart[idx]);
+        phase='A'; phase_A.showframe(1,2);
+        expect(displayedMessages.empty() && std::string(Current_MSG[MSG_BITRATE])=="1600",
+            "Damaged header candidate must skip signature byte, preserve 1600 bitrate, and hold briefly for F=0");
+        fixtureClockMs=11875;
+        const auto cleanCont=packAlphaFrame(3330002,0,false,22,"RECOVERED CONTINUATION");
+        for (int idx=0;idx<88;++idx) phase_A.frame[idx]=static_cast<long>(cleanCont[idx]);
+        phase='A'; phase_A.showframe(1,2);
+        expect(displayedMessages.size()==1 &&
+            displayedMessages[0]=="SYNTHETIC DAMAGED START RECOVERED CONTINUATION",
+            "Clean F=0 continuation must adopt and assemble a damaged-header start for the same capcode");
+
+        // Case 6: Uncorrectable final codeword containing ETX must stop at ETX without trailing garbage.
+        displayedMessages.clear(); g_flexFragmentReassembler.Reset();
+        Profile.flexFragmentReassemblyEnabled=false;
+        const auto tailCorrupt=packAlphaFrame(3330003,3,false,0,"SYNTHETIC CLEAN BODY",false,true);
+        for (int idx=0;idx<88;++idx) phase_A.frame[idx]=static_cast<long>(tailCorrupt[idx]);
+        phase='A'; phase_A.showframe(1,2);
+        expect(displayedMessages.size()==1 && displayedMessages[0]=="SYNTHETIC CLEAN BODY",
+            "Uncorrectable tail codeword with ETX must not append post-ETX garbage bytes");
+
+        fragmentFixture=false;
         messageFixture=false;
     }
     Require(failures==0,"Stream boundary regressions");

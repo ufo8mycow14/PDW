@@ -1,6 +1,40 @@
-# PDW v5.5.5 2026 Release handover
+# PDW v5.5.6 2026 Release handover
 
-Updated: 3 December 2026 (v5.5.5 release candidate, DSP/UI optimization, OpenSSL 3.5.10, dual-arch verification)
+Updated: 4 December 2026 (v5.5.6 simulcast RF/DSP conditioning, Chase-ML soft-decision BCH recovery, Mojibake & lossless reassembly fixes, dual-arch verification)
+
+## Simulcast RF/DSP, Chase-ML BCH & lossless reassembly — 4 December 2026
+
+PDW v5.5.6 resolves live simulcast paging bit errors, character Mojibake, and
+premature fragment/multipart splitting while preserving every legacy decoder,
+audio, serial, filter, and output contract:
+
+- **Direct RTL-SDR hardware & NFM simulcast conditioning**: dynamic
+  `rtlsdr_set_tuner_bandwidth(250000)` on non-WFM direct RTL-SDR capture
+  (`utils/rtl_tcp_source.cpp`), pre-resampler `+/-1.15 * nfmCutoffHz` FM click
+  clamping plus quadratic RF-envelope hold across `< 30%` anti-phase simulcast
+  nulls (`utils/rtl_signal_conditioner.cpp`), mid-symbol (`> 0.40 * period`)
+  2-FSK crossing rejection in `AdaptiveSlicer::ResyncLockedClock`
+  (`utils/audio_signal_core.cpp`), and `!bFlexActive` POCSAG preamble gating
+  (`sound_in.cpp`).
+- **Chase-ML soft-decision `BCH(32,21,6)` & Mojibake fixes**: thread-local
+  8-bit eye-reliability staging and `TrySoftRecoverBch3221`
+  (`utils/audio_signal_core.cpp`, `Misc.cpp`, `Flex.cpp`, `Pocsag.cpp`) recover
+  3-bit and 4-bit simulcast-null erasures and override high-penalty 4-bit ->
+  2-bit syndrome collisions while keeping BIW/address words on strict hard BCH;
+  `display_show_char` (`Misc.cpp`) and `FLEX::showframe` (`Flex.cpp`) normalize
+  clean CR/LF/TAB and control/DEL bytes without leaking damaged header signature
+  bytes or trailing uncorrectable ETX/NUL padding.
+- **Lossless FLEX fragment & `"Part X of Y"` reassembly**: buffered fragments
+  and parts are held until completion and flushed losslessly on timeout,
+  conflict, capacity, reset, or shutdown (`utils/flex_fragment_reassembly_core.*`,
+  `utils/multipart_message_reassembly_core.*`, `Misc.cpp`, `sound_in.cpp`,
+  `PDW.cpp`), with re-entrancy-safe display state and error-tolerant edge marker
+  parsing.
+- **Validation**: `x64` and `Win32` Release builds and all `48/48` CTests pass
+  locally, `scripts/audit-release.ps1` passes, and content-free live `148.8125 MHz`
+  direct RTL-SDR verification (`observe-receiver-health.ps1`, `15.7M` samples)
+  confirmed `drops = 0`, `quarantined = 0`, `maxLagMs = 16`, and clean single-row
+  reassembly without `'?'` Mojibake or split fragments.
 
 ## Exact public-table capcodes — 27 November 2026
 

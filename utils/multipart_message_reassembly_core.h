@@ -43,6 +43,7 @@ struct MultipartResult
 	MultipartStatus status;
 	bool assembled;
 	bool truncated;
+	bool isPartialFlush;
 	unsigned int partNumber;
 	unsigned int totalParts;
 	std::string address;
@@ -53,13 +54,16 @@ struct MultipartResult
 	std::string displayBitrate;
 	std::string text;
 	std::vector<std::uint8_t> colors;
+	std::vector<MultipartResult> evicted;
 
 	MultipartResult();
 };
 
-// Reassembles explicit human-readable markers such as "Part 1 of 2". The
-// marker supplies no independent message identifier, so at most one chain for
-// an address/protocol/type/part-count identity is accepted at a time.
+// Buffered parts and duplicates are held while waiting for completion; any
+// incomplete chain is flushed with its original marker text on expiry, conflict,
+// or reset so received pages are neither split prematurely nor lost.
+bool ShouldHoldOriginalPart(MultipartStatus status);
+
 class MultipartReassembler
 {
 public:
@@ -70,6 +74,8 @@ public:
 		unsigned int maximumParts = 32);
 
 	MultipartResult Observe(const MultipartObservation& observation);
+	std::vector<MultipartResult> DrainExpired(std::uint64_t nowMs);
+	std::vector<MultipartResult> DrainAll();
 	void Reset();
 	std::size_t ActiveCount() const;
 
@@ -77,8 +83,12 @@ private:
 	struct Part
 	{
 		bool present;
+		unsigned int partNumber;
+		unsigned int totalParts;
 		std::string text;
 		std::vector<std::uint8_t> colors;
+		std::string rawText;
+		std::vector<std::uint8_t> rawColors;
 		std::string address;
 		std::string protocol;
 		std::string messageType;
@@ -102,7 +112,8 @@ private:
 		Slot();
 	};
 
-	void Expire(std::uint64_t nowMs);
+	void ExpireInto(std::uint64_t nowMs, std::vector<MultipartResult>& flushed);
+	void FlushSlotInto(std::size_t index, std::vector<MultipartResult>& flushed);
 	std::size_t Find(const MultipartObservation& observation,
 		unsigned int totalParts) const;
 	std::size_t FindFree() const;

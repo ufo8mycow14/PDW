@@ -45,6 +45,7 @@ void PdwResizeMessagePane(PaneStruct *pane, int width, int height);
 void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& result);
 void SuppressCurrentMessage(void);
 void multipart_message_reassembly_reset(void);
+void multipart_message_reassembly_service(bool flushAll);
 
 void AddAssignment(int assignedframe, int groupbit, int capcode);
 void ConvertGroupcall(int groupbit, char *vtype, int capcode);

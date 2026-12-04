@@ -394,6 +394,9 @@ void RtlSignalConditioner::Reset()
 	havePendingI_ = false;
 	pendingI_ = 0;
 	amCarrier_ = 0.0f;
+	rfNoiseFloor_ = 0.02f;
+	rfAvgEnvelope_ = 0.0f;
+	heldDemod_ = 0.0f;
 	audioProcessor_.Reset();
 	squelch_.Reset();
 }
@@ -477,6 +480,7 @@ void RtlSignalConditioner::ProcessUnsignedIq(const unsigned char* iqBytes,
 	}
 	discriminatorScratch_.resize(demodCount);
 	const bool isAm = processing_.demodulation == RADIO_AM;
+	const bool isNfm = processing_.demodulation == RADIO_NFM;
 	const bool squelchEnabled = processing_.squelchEnabled;
 	// Express discriminator output as a fraction of the configured NFM cutoff.
 	const float discriminatorScale = static_cast<float>(
@@ -491,21 +495,59 @@ void RtlSignalConditioner::ProcessUnsignedIq(const unsigned char* iqBytes,
 	for (std::size_t index = 0; index < iqCount; ++index)
 	{
 		const ComplexSample current = filteredIqScratch_[index];
+		const float currentEnv = (isAm || isNfm)
+			? std::sqrt(current.i * current.i + current.q * current.q)
+			: 0.0f;
+		if (isNfm)
+		{
+			const float nfAlpha = (currentEnv < rfNoiseFloor_) ? 0.002f : 0.00002f;
+			rfNoiseFloor_ += nfAlpha * (currentEnv - rfNoiseFloor_);
+			const float envAlpha = (currentEnv > rfAvgEnvelope_) ? 0.05f : 0.0025f;
+			rfAvgEnvelope_ += envAlpha * (currentEnv - rfAvgEnvelope_);
+		}
 		const bool gateOpen = squelchEnabled ? squelch_.Observe(current.i, current.q) : true;
 		if (havePreviousIq_)
 		{
 			ComplexSample demodulated;
 			if (isAm)
 			{
-				const float envelope = std::sqrt(current.i * current.i + current.q * current.q);
-				amCarrier_ += amAlpha * (envelope - amCarrier_);
-				demodulated.i = envelope - amCarrier_;
+				amCarrier_ += amAlpha * (currentEnv - amCarrier_);
+				demodulated.i = currentEnv - amCarrier_;
 			}
 			else
 			{
 				const float cross = previousIq_.i * current.q - previousIq_.q * current.i;
 				const float dot = previousIq_.i * current.i + previousIq_.q * current.q;
-				demodulated.i = std::atan2f(cross, dot) * discriminatorScale;
+				float d = std::atan2f(cross, dot) * discriminatorScale;
+				if (isNfm)
+				{
+					// Limit Rice/simulcast 2-pi phase clicks before the post-detection
+					// FIR resampler so +/-48 kHz impulses cannot smear across symbols,
+					// and soft-hold across brief anti-phase simulcast envelope nulls.
+					d = (std::max)(-1.15f, (std::min)(1.15f, d));
+					const float activeFloor = (std::max)(0.004f, rfNoiseFloor_ * 2.2f);
+					if (rfAvgEnvelope_ > activeFloor)
+					{
+						const float prevEnv = std::sqrt(
+							previousIq_.i * previousIq_.i + previousIq_.q * previousIq_.q);
+						const float minPairEnv = (std::min)(currentEnv, prevEnv);
+						const float ratio = minPairEnv / (rfAvgEnvelope_ * 0.30f);
+						if (ratio < 1.0f)
+						{
+							const float weight = ratio * ratio;
+							d = weight * d + (1.0f - weight) * heldDemod_;
+						}
+						else
+						{
+							heldDemod_ += 0.25f * (d - heldDemod_);
+						}
+					}
+					else
+					{
+						heldDemod_ = 0.0f;
+					}
+				}
+				demodulated.i = d;
 			}
 			demodulated.q = squelchEnabled && gateOpen ? 1.0f : 0.0f;
 			discriminatorScratch_[writeIndex++] = demodulated;

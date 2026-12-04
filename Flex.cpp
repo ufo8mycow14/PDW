@@ -27,6 +27,7 @@
 #include "headers\helper_funcs.h"
 #include "headers\initapp.h"
 #include "utils\debug.h"
+#include "utils\audio_signal_core.h"
 #include "utils\flex_fragment_reassembly_core.h"
 
 #define min(a,b) (((a) < (b)) ? (a) : (b))
@@ -97,7 +98,7 @@ char phase;
 // When enabled, the reassembler buffers valid FLEX fragment chains so the
 // established display/routing path receives one completed message.
 static pdw::flex::FragmentReassembler g_flexFragmentReassembler(
-	64, 240000, MAX_STR_LEN - 1, 4096);
+	64, 25000, MAX_STR_LEN - 1, 4096, 240000);
 
 static std::uint64_t FlexFragmentNowMs()
 {
@@ -116,6 +117,7 @@ static std::uint64_t FlexFragmentNowMs()
 FLEX::FLEX()
 {
 	memset(block, 0, sizeof(block));
+	memset(block_rel, 0, sizeof(block_rel));
 	memset(frame, 0, sizeof(frame));
 }
 
@@ -137,12 +139,25 @@ void flex_reset(void)
 	flex_timer = 0;
 	bReflex = false;
 	bFlexActive = false;
+	pdw::signal::ClearPagingSoftReliability();
 	flex_fragment_reassembly_reset();
 	multipart_message_reassembly_reset();
 }
 
+void flex_fragment_reassembly_service(bool flushAll)
+{
+	const std::vector<pdw::flex::FragmentResult> flushed = flushAll
+		? g_flexFragmentReassembler.DrainAll()
+		: g_flexFragmentReassembler.DrainExpired(FlexFragmentNowMs());
+	for (std::size_t idx = 0; idx < flushed.size(); ++idx)
+	{
+		ShowAssembledFlexCopy(flushed[idx]);
+	}
+}
+
 void flex_fragment_reassembly_reset(void)
 {
+	flex_fragment_reassembly_service(true);
 	g_flexFragmentReassembler.Reset();
 }
 
@@ -499,7 +514,7 @@ void FLEX::showframe(int asa, int vsa)
 			{
 				case MODE_ALPHA:
 				case MODE_SECURE:
-
+				{
 				// get start and stop word numbers
 				w1 = frame[vb] >> 7;
 				w2 = w1 >> 7;
@@ -528,11 +543,61 @@ void FLEX::showframe(int asa, int vsa)
 					iContinuationFlag = (int) (fragmentHeader >> 10) & 0x01;
 					w2--;
 				}
+				const bool reassemblyEligible = Profile.flexFragmentReassemblyEnabled &&
+					!Profile.FlexGroupMode && !bFLEX_groupmessage && capcode >= 0 &&
+					(capcode < 2029568 || capcode > 2029583) &&
+					strchr(Current_MSG[MSG_CAPCODE], '?') == NULL;
+				const bool headerClean = fragmentHeader >= 0 && fragmentHeader <= 0x3fffffl;
+				unsigned int recoveredMsgNumber = 0;
+				unsigned int recoveredNextFrag = 3;
+				bool hasRecoveredChain = false;
+				if (!headerClean)
+				{
+					const std::uint64_t nowMs = FlexFragmentNowMs();
+					if (reassemblyEligible &&
+						g_flexFragmentReassembler.FindSingleActiveChainForAddress(
+							static_cast<std::uint32_t>(capcode),
+							static_cast<unsigned int>(vt), nowMs,
+							recoveredMsgNumber, recoveredNextFrag))
+					{
+						hasRecoveredChain = true;
+						iFragmentNumber = static_cast<int>(recoveredNextFrag);
+						const long tailWord = (w2 >= w1 && w2 < 88) ? frame[w2] : 0;
+						const bool tailHasTerminator = (tailWord <= 0x3fffffl) && (
+							((tailWord & 0x1fffffl) == 0x1fffffl) ||
+							((tailWord & 0x7fl) == 0x03) || ((tailWord & 0x7fl) == 0x00) ||
+							(((tailWord >> 7) & 0x7fl) == 0x03) || (((tailWord >> 7) & 0x7fl) == 0x00) ||
+							(((tailWord >> 14) & 0x7fl) == 0x03) || (((tailWord >> 14) & 0x7fl) == 0x00));
+						iContinuationFlag = tailHasTerminator ? 0 : (iContinuationFlag & 0x01);
+					}
+					else
+					{
+						// Uncorrectable header with no pending chain: treat as standalone
+						// so the 7-bit signature byte is skipped and bitrate stays 1600.
+						iFragmentNumber = 3;
+						iContinuationFlag = 0;
+					}
+				}
 
 				for (k=w1; k<=w2; k++)				// dump all message characters onto screen
 				{
 					const bool wordClean = frame[k] <= 0x3fffffl;
 					if (wordClean && (frame[k] & 0x1fffffl) == 0x1fffffl) break;
+					bool hasCleanWordAfter = false;
+					if (!wordClean)
+					{
+						for (int rem = k + 1; rem <= w2; ++rem)
+						{
+							const long rw = frame[rem];
+							if (rw <= 0x3fffffl && (rw & 0x1fffffl) != 0x1fffffl &&
+								(rw & 0x1fffffl) != 0x000000l)
+							{
+								hasCleanWordAfter = true;
+								break;
+							}
+						}
+					}
+					const bool stopOnTerminator = wordClean || !hasCleanWordAfter;
 					if (!wordClean) display_color(&Pane1, COLOR_BITERRORS);
 					else display_color(&Pane1, COLOR_MESSAGE);
 
@@ -540,7 +605,7 @@ void FLEX::showframe(int asa, int vsa)
 					if ((k > w1) || (iFragmentNumber != 0x03))
 					{
 						c = (int) frame[k] & 0x7fl;
-						if ((c == 0x03 || c == 0x00) && wordClean) break;
+						if ((c == 0x03 || c == 0x00) && stopOnTerminator) break;
 						if (c != 0x03 && c != 0x00)
 						{
 							display_show_char(&Pane1, c);
@@ -551,7 +616,7 @@ void FLEX::showframe(int asa, int vsa)
 
 					cc = (long) frame[k] >> 7;
 					c = (int) cc & 0x7fl;
-					if ((c == 0x03 || c == 0x00) && wordClean) break;
+					if ((c == 0x03 || c == 0x00) && stopOnTerminator) break;
 
 					if (c != 0x03 && c != 0x00)
 					{
@@ -562,7 +627,7 @@ void FLEX::showframe(int asa, int vsa)
 
 					cc = (long) frame[k] >> 14;
 					c = (int) cc & 0x7fl;
-					if ((c == 0x03 || c == 0x00) && wordClean) break;
+					if ((c == 0x03 || c == 0x00) && stopOnTerminator) break;
 
 					if (c != 0x03 && c != 0x00)
 					{
@@ -573,16 +638,13 @@ void FLEX::showframe(int asa, int vsa)
 				}
 
 				// Group mode stays entirely on its proven legacy behavior. Outside
-				// group mode, enabled reassembly waits for a valid complete chain.
-				if (Profile.flexFragmentReassemblyEnabled && !Profile.FlexGroupMode &&
-					!bFLEX_groupmessage && capcode >= 0 &&
-					(capcode < 2029568 || capcode > 2029583) &&
-					strchr(Current_MSG[MSG_CAPCODE], '?') == NULL &&
-					fragmentHeader >= 0 && fragmentHeader <= 0x3fffffl)
+				// group mode, enabled reassembly holds buffered fragments until the
+				// chain completes or flushes losslessly on timeout/conflict.
+				if (reassemblyEligible)
 				{
 					pdw::flex::FragmentObservation observation;
 					observation.address = static_cast<std::uint32_t>(capcode);
-					observation.messageNumber =
+					observation.messageNumber = hasRecoveredChain ? recoveredMsgNumber :
 						static_cast<unsigned int>((fragmentHeader >> 13) & 0x3f);
 					observation.messageType = static_cast<unsigned int>(vt);
 					observation.fragmentNumber = static_cast<unsigned int>(iFragmentNumber);
@@ -597,7 +659,15 @@ void FLEX::showframe(int asa, int vsa)
 					observation.text = message_buffer;
 					observation.colors = reinterpret_cast<const std::uint8_t*>(message_color);
 					observation.length = static_cast<std::size_t>(iMessageIndex);
-					flexFragmentResult = g_flexFragmentReassembler.Observe(observation);
+					if (headerClean || hasRecoveredChain)
+					{
+						flexFragmentResult = g_flexFragmentReassembler.Observe(observation);
+					}
+					else
+					{
+						flexFragmentResult =
+							g_flexFragmentReassembler.ObserveDamagedHeaderCandidate(observation, 6000);
+					}
 					bFlexAssembledCopyReady = flexFragmentResult.assembled;
 				}
 
@@ -608,7 +678,7 @@ void FLEX::showframe(int asa, int vsa)
 
 				hourly_stat[flex_speed][STAT_ALPHA]++;
 				daily_stat [flex_speed][STAT_ALPHA]++;
-
+				}
 				break;
 
 				case MODE_SHORT_INSTRUCTION:
@@ -819,8 +889,13 @@ void FLEX::showframe(int asa, int vsa)
 			}
 			else
 			{
+				for (std::size_t evIdx = 0; evIdx < flexFragmentResult.evicted.size(); ++evIdx)
+				{
+					ShowAssembledFlexCopy(flexFragmentResult.evicted[evIdx]);
+				}
 				const bool suppressOriginalFlex = Profile.flexFragmentReassemblyEnabled &&
-					pdw::flex::ShouldHoldOriginalFragment(flexFragmentResult.status);
+					(pdw::flex::ShouldHoldOriginalFragment(flexFragmentResult.status) ||
+					 flexFragmentResult.heldInBuffer);
 				if (suppressOriginalFlex) SuppressCurrentMessage();
 				else ShowMessage();
 				if (bFlexAssembledCopyReady)
@@ -857,10 +932,22 @@ void FLEX::showblock(int blknum)
 
 	for (int i=0; i<8; i++)	// format 32 bit frame into output buffer to do error correction
 	{
+		unsigned char ob_rel[32];
 		for (j=0; j<32; j++)
 		{
 			k = (j*8) + i;
 			ob[j] = block[k];
+			ob_rel[j] = block_rel[k];
+		}
+		// Keep BIW (frame[0]) on strict hard BCH so noise never invents a frame;
+		// allow reliability-gated Chase-ML recovery on subsequent words.
+		if (blknum > 0 || i > 0)
+		{
+			pdw::signal::StageCodewordReliability(ob_rel);
+		}
+		else
+		{
+			pdw::signal::ClearStagedCodewordReliability();
 		}
 
 		err = ecd();		// do error correction (ecd also updates quality counters)
@@ -959,6 +1046,14 @@ void FLEX::showblock(int blknum)
 			}
 		}
 		last_frame = iCurrentFrame;
+		if (bEmpty_Frame && (flex_speed == STAT_FLEX1600) && !bReflex &&
+			((cc == 0x0000l) || (cc == 0x1fffffl)) && frame[0] <= 0x3fffffl)
+		{
+			const int xs0 = (int)(frame[0] & 0x0f) + (int)((frame[0] >> 4) & 0x0f) +
+				(int)((frame[0] >> 8) & 0x0f) + (int)((frame[0] >> 12) & 0x0f) +
+				(int)((frame[0] >> 16) & 0x0f) + (int)((frame[0] >> 20) & 0x01);
+			if ((xs0 & 0x0f) == 0x0f) flex_blk = 1;
+		}
 	}
 	// show messages in frame if last block was processed and we're not in reflex mode
 	else if (((blknum == 10) || bNoMoreData) && !bReflex)
@@ -1055,7 +1150,7 @@ void frame_flex(char gin)
 		// center portion always the same
 		nh = nOnes(slr[1] ^ SYNC1) + nOnes(slr[2] ^ SYNC2);
 
-		const bool invertedCandidate = nh == 32 && (slr[0] ^ slr[3]) == 0xFFFF;
+		const bool invertedCandidate = nh > 30 && nOnes(slr[0] ^ slr[3] ^ 0xFFFF) < 2;
 		const int firstWord = slr[0] ^ (invertedCandidate ? 0xFFFF : 0);
 		const int lastWord = slr[3] ^ (invertedCandidate ? 0xFFFF : 0);
 		if (invertedCandidate) nh = 0;
@@ -1324,12 +1419,15 @@ void frame_flex(char gin)
 			// always have PHASE A
 			if (gin < 2) phase_A.block[bct] = 1;
 			else phase_A.block[bct] = 0;
+			phase_A.block_rel[bct] = (level == 2)
+				? pdw::signal::CurrentPagingSymbolReliability() : 0u;
 
 			// if 4 level FSK - do PHASE B also
 			if (level == 4)
 			{
 				if ((gin == 0) || (gin == 3)) phase_B.block[bct] = 1;
 				else phase_B.block[bct] = 0;
+				phase_B.block_rel[bct] = 0u;
 			}
 			bct++;
 		}
@@ -1339,11 +1437,14 @@ void frame_flex(char gin)
 			{
 				if (gin < 2) phase_A.block[bct] = 1;
 				else phase_A.block[bct] = 0;
+				phase_A.block_rel[bct] = (level == 2)
+					? pdw::signal::CurrentPagingSymbolReliability() : 0u;
 
 				if (level == 4)
 				{
 					if ((gin == 0) || (gin == 3)) phase_B.block[bct] = 1;
 					else phase_B.block[bct] = 0;
+					phase_B.block_rel[bct] = 0u;
 				}
 				hbit++;
 			}
@@ -1351,11 +1452,14 @@ void frame_flex(char gin)
 			{
 				if (gin < 2) phase_C.block[bct] = 1;
 				else phase_C.block[bct] = 0;
+				phase_C.block_rel[bct] = (level == 2)
+					? pdw::signal::CurrentPagingSymbolReliability() : 0u;
 
 				if (level == 4)
 				{
 					if ((gin == 0) || (gin == 3)) phase_D.block[bct] = 1;
 					else phase_D.block[bct] = 0;
+					phase_D.block_rel[bct] = 0u;
 				}
 
 				hbit = 0;

@@ -53,12 +53,12 @@ int main()
 
 	Expect(!pdw::flex::ShouldHoldOriginalFragment(FRAGMENT_STANDALONE),
 		"standalone FLEX messages retain the direct display path");
-	Expect(!pdw::flex::ShouldHoldOriginalFragment(FRAGMENT_BUFFERED_START) &&
-		!pdw::flex::ShouldHoldOriginalFragment(FRAGMENT_BUFFERED_CONTINUATION) &&
-		!pdw::flex::ShouldHoldOriginalFragment(FRAGMENT_BUFFERED_OUT_OF_ORDER) &&
+	Expect(pdw::flex::ShouldHoldOriginalFragment(FRAGMENT_BUFFERED_START) &&
+		pdw::flex::ShouldHoldOriginalFragment(FRAGMENT_BUFFERED_CONTINUATION) &&
+		pdw::flex::ShouldHoldOriginalFragment(FRAGMENT_BUFFERED_OUT_OF_ORDER) &&
 		pdw::flex::ShouldHoldOriginalFragment(FRAGMENT_DUPLICATE) &&
 		pdw::flex::ShouldHoldOriginalFragment(FRAGMENT_ASSEMBLED),
-		"buffered FLEX parts remain visible; duplicates and completed originals are suppressed");
+		"buffered FLEX parts, duplicates, and completed originals are held so split fragments are not emitted");
 	Expect(!pdw::flex::ShouldHoldOriginalFragment(FRAGMENT_CONFLICT) &&
 		!pdw::flex::ShouldHoldOriginalFragment(FRAGMENT_CAPACITY_REACHED) &&
 		!pdw::flex::ShouldHoldOriginalFragment(FRAGMENT_INVALID),
@@ -339,6 +339,53 @@ int main()
 	Expect(preserved.ActiveCount() == 0, "reset clears every pending chain");
 	Expect(Observe(preserved, 1, 4, true, 8000, "bad").status == FRAGMENT_INVALID,
 		"out-of-range fragment number is rejected");
+
+	// Lossless expiry & conflict eviction tests: held incomplete fragments must never be dropped.
+	{
+		FragmentReassembler lossGuard(16, 500, 5119, 256, 5000);
+		Expect(Observe(lossGuard, 801, 3, true, 1000, "partial-start-").heldInBuffer,
+			"buffered start is marked heldInBuffer");
+		std::vector<FragmentResult> expired = lossGuard.DrainExpired(1501);
+		Expect(expired.size() == 1 && expired[0].isPartialFlush &&
+			!expired[0].assembled && expired[0].text == "partial-start-",
+			"expired incomplete start flushes losslessly via DrainExpired");
+
+		// Conflict replacement flushes the evicted incomplete chain while holding the new start.
+		Observe(lossGuard, 802, 3, true, 2000, "evicted-old-", 5, 4);
+		FragmentResult conflictStart = Observe(lossGuard, 802, 3, true, 2100, "kept-new-", 5, 4);
+		Expect(conflictStart.status == FRAGMENT_CONFLICT && conflictStart.heldInBuffer &&
+			conflictStart.evicted.size() == 1 && conflictStart.evicted[0].text == "evicted-old-",
+			"replacement start flushes old incomplete chain in evicted while holding new start");
+		FragmentResult conflictDone = Observe(lossGuard, 802, 0, false, 2200, "end", 5, 4);
+		Expect(conflictDone.assembled && conflictDone.text == "kept-new-end",
+			"replacement start completes cleanly into one assembled message");
+		// Completion quarantine (5000ms) outlives the short slot hold window (500ms).
+		Expect(Observe(lossGuard, 802, 3, true, 3000, "kept-new-", 5, 4).status == FRAGMENT_DUPLICATE,
+			"separate completionTimeoutMs quarantines replays beyond slot hold timeout");
+
+		// Damaged-header start candidate recovery & standalone timeout fallback.
+		pdw::flex::FragmentObservation dmgObs;
+		const std::string dmgTxt = "damaged-hdr-start-";
+		dmgObs.address = 803;
+		dmgObs.messageType = 5;
+		dmgObs.observedAtMs = 4000;
+		dmgObs.displayAddress = "0803000";
+		dmgObs.displayBitrate = "1600";
+		dmgObs.text = reinterpret_cast<const unsigned char*>(dmgTxt.data());
+		dmgObs.length = dmgTxt.size();
+		Expect(lossGuard.ObserveDamagedHeaderCandidate(dmgObs, 6000).heldInBuffer,
+			"damaged-header candidate is held briefly");
+		FragmentResult adopted = Observe(lossGuard, 803, 0, false, 5800, "clean-f0-tail", 5, 19);
+		Expect(adopted.assembled && adopted.text == "damaged-hdr-start-clean-f0-tail",
+			"clean F=0 continuation adopts and completes damaged-header start candidate");
+
+		// Damaged-header continuation recovery via FindSingleActiveChainForAddress.
+		Observe(lossGuard, 804, 3, true, 7000, "clean-start-", 5, 27);
+		unsigned int recMsgNo = 0, recNextFrag = 3;
+		Expect(lossGuard.FindSingleActiveChainForAddress(804, 5, 7200, recMsgNo, recNextFrag) &&
+			recMsgNo == 27 && recNextFrag == 0,
+			"single active chain lookup recovers messageNumber and nextExpectedFragment");
+	}
 
 	std::cout << "FLEX fragment reassembly core tests passed\n";
 	return 0;

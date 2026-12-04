@@ -1,6 +1,6 @@
 # Dependency and security review
 
-Reviewed: 3 December 2026 (v5.5.5 release candidate)
+Reviewed: 4 December 2026 (v5.5.6 release candidate)
 
 This record must be refreshed from official upstream release and security
 pages before each PDW release. A newer version is not adopted until it passes
@@ -17,8 +17,31 @@ the complete Win32 and x64 gates and preserves legacy support.
 | Visual Studio / MSVC | Visual Studio 2026 / v145 | Current maintained Windows release toolchain; v145 targets Windows 10/Server 2016 and newer | Build and test both architectures on the explicit VS 2026 runner; distribute only the reviewed architecture-matched app-local Microsoft Visual C++ runtime DLLs; record the exact compiler, generator and CMake version in each dependency lock |
 | SDR# | Production revision 1921 | External Windows SDR application used only by the named local-audio profile; the official x86/x64 revision 1922 downloads remain labelled beta | Retain 1921 as the reviewed stable integration target; operator installs, configures, updates, and supports it; PDW does not bundle or control it |
 | VB-CABLE | Package 45 | External VB-Audio virtual driver for Windows 32/64/Arm64; published October 2024 | Operator installs and licenses it directly; PDW does not bundle the driver and uses only the selected Windows recording endpoint |
-| RTL-SDR Blog / Zadig | V1.4.0 / 2.9 (libwdi 1.5.1) | Zadig/libwdi remains at 1.5.1; RTL-SDR Blog published V1.4.1 recently | Retain verified V1.4.0 x86 DLL + GPL source companion for v5.5.5 while scheduling dedicated x86/x64 V1.4.1 hardware soak testing separately; do not install or change a USB driver automatically |
+| RTL-SDR Blog / Zadig | V1.4.0 / 2.9 (libwdi 1.5.1) | Zadig/libwdi remains at 1.5.1; RTL-SDR Blog published V1.4.1 recently | Retain verified V1.4.0 x86 DLL + GPL source companion for v5.5.6 while scheduling dedicated x86/x64 V1.4.1 hardware soak testing separately; do not install or change a USB driver automatically |
 | Apprise | External HTTPS service; client contract verified through API 2.2.0 / library 2.3.0 | Upstream lists `apprise-api` v2.2.0 and `apprise` v2.3.0; `/notify` and `/notify/{key}` JSON payload schema (`urls`, `body`, `title`, `type`, `format`) is unchanged | Refresh UI/documentation compatibility note to Apprise API v2.2.0 / Apprise v2.3.0; operators host, patch, and secure their own Apprise instance |
+
+## 4 December 2026 v5.5.6 dependency and security review
+
+Rechecking official upstream release and security advisory pages on 4 December
+2026 before the v5.5.6 release confirmed that all pinned native dependencies and
+external integration boundaries remain current:
+
+- `OpenSSL` `3.5.10` (1 December 2026 LTS release, supported through 8 April
+  2030) remains the latest 3.5 LTS release (`809C73022DFBDA5DC7C6C6908CB838D59CBBACE61C02F4E6B5CBF0B3C456CA03`).
+- `curl` `8.23.0` (14 October 2026) remains the latest stable release with zero
+  published vulnerabilities on `https://curl.se/docs/vuln-8.23.0.html`.
+- `libssh2` `1.11.1`, `Inno Setup` `6.7.4`, `RTL-SDR Blog` `V1.4.0` (bundled
+  optional x86 receiver DLL + GPL source archive), `libwdi` `1.5.1` (Zadig
+  `2.9`), and `Apprise API` `v2.2.0` / `Apprise` `v2.3.0` remain unchanged.
+
+The v5.5.6 simulcast RF/DSP conditioning, Chase-ML `BCH(32,21,6)` soft-decision
+recovery, control-character normalization, and lossless FLEX/multipart
+hold-and-reassemble changes add zero third-party native or runtime dependencies
+and use only existing C++ standard-library and Windows APIs. Optional
+`rtlsdr_set_tuner_bandwidth` resolution in `utils/rtl_tcp_source.cpp` uses the
+existing architecture-checked receiver `HMODULE` already loaded by
+`LoadRtlLibrary`. Both `x64` and `Win32` Release builds and all 48 CTest suites
+pass.
 
 ## 3 December 2026 v5.5.5 dependency and defensive security refresh
 

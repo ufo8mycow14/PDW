@@ -452,6 +452,7 @@ class FLEX
 				void show_phase_speed(int vt);
 	public:
 				char block[256];		// was 300
+				unsigned char block_rel[256];
 				long int frame[200];
 				char ppp;
 				FLEX();
@@ -470,6 +471,7 @@ class POCSAG
 				bool bAddressWord; // Will be set if last word was an address flag
 				int  alp[MAX_STR_LEN], num[40];
 				int  function;
+				unsigned char ob_rel[32];
 
 				void show_addr(bool bAlpha);
 				void show_message();
@@ -521,6 +523,7 @@ void setupecc();
 void frame_flex(char gin);
 void flex_reset(void);
 void flex_fragment_reassembly_reset(void);
+void flex_fragment_reassembly_service(bool flushAll);
 int  nOnes(int k);
 int  bit10(int gin);
 int  ecd();

@@ -72,6 +72,7 @@ public:
 	unsigned char SliceFourLevel(float sample);
 	unsigned char CurrentTwoLevelSymbol() const;
 	unsigned char CurrentFourLevelSymbol() const;
+	std::uint8_t QuantizeSymbolReliability(float centeredSample) const;
 	const AdaptiveSlicerState& state() const;
 
 private:
@@ -110,6 +111,28 @@ private:
 	std::size_t position_;
 	float cutoffHz_;
 };
+
+// Thread-local soft-decision reliability staging for extended BCH(32,21,6)
+// paging codewords. Only 2-FSK enhanced RTL paging populates non-zero symbol
+// reliabilities; legacy audio, serial and un-staged codewords bypass Chase-ML.
+void SetCurrentPagingSymbolReliability(std::uint8_t reliability);
+std::uint8_t CurrentPagingSymbolReliability();
+void StageCodewordReliability(const std::uint8_t reliability[32]);
+void ClearStagedCodewordReliability();
+void ClearPagingSoftReliability();
+bool TrySoftRecoverBch3221(
+	const char rawOb[32],
+	char currentOb[32],
+	int currentErrors,
+	const std::uint8_t reliability[32],
+	const unsigned int bchTable[1025],
+	const unsigned int ecsTable[25]);
+bool TrySoftRecoverStagedBch3221(
+	const char rawOb[32],
+	char currentOb[32],
+	int currentErrors,
+	const unsigned int bchTable[1025],
+	const unsigned int ecsTable[25]);
 
 } // namespace signal
 } // namespace pdw

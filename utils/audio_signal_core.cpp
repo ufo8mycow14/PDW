@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace pdw
 {
@@ -200,11 +201,20 @@ double AdaptiveSlicer::ResyncLockedClock(double wantedCentre,
 		return wantedCentre;
 	double error = wantedCentre - currentCentre;
 	error -= std::floor(error / effectivePeriod + 0.5) * effectivePeriod;
+	// In 2-FSK all genuine +/-outer transitions cross at the exact symbol boundary;
+	// mid-symbol crossings (> 0.40 symbol from the established eye) come from
+	// brief simulcast carrier-cancellation clicks and are ignored completely so
+	// they cannot nudge phase or wind up clockTrimPpm_. (4-FSK retains full range
+	// because +3/-1 asymmetric crossings sit +/-0.25 symbol off midpoint.)
+	if (twoLevelModulation && std::fabs(error) > 0.40 * effectivePeriod)
+	{
+		return currentCentre;
+	}
 	// Critically-damped 2nd-order timing loop:
-	// - 2-FSK: alpha=0.10, beta=1200 ppm/symbol (zeta ~ 0.9, 20-edge lock)
-	// - 4-FSK: alpha=0.05, beta=400 ppm/symbol (zeta ~ 0.9, 40-edge lock) so
-	//   asymmetric +3/-1 zero crossings (+/-0.25 symbol) average out cleanly
-	//   without perturbing the narrow 4-level sampling eye.
+	// - 2-FSK: alpha=0.08, beta=450 ppm/symbol
+	// - 4-FSK: alpha=0.05, beta=250 ppm/symbol so asymmetric +3/-1 zero
+	//   crossings (+/-0.25 symbol) average out cleanly without perturbing the
+	//   narrow 4-level sampling eye.
 	const double phaseGain = twoLevelModulation ? 0.08 : 0.05;
 	const double rateGainPpm = twoLevelModulation ? 450.0 : 250.0;
 	const double ppmDelta = rateGainPpm * (error / nominalSymbolPeriod);
@@ -242,6 +252,15 @@ unsigned char AdaptiveSlicer::CurrentFourLevelSymbol() const
 	if (level >= 0.0f) return 1;
 	if (level >= -2.0f / 3.0f) return 2;
 	return 3;
+}
+
+std::uint8_t AdaptiveSlicer::QuantizeSymbolReliability(float centeredSample) const
+{
+	if (state_.confidence < 0.25f) return 0;
+	const float denom = std::max(config_.minimumEnvelope, state_.envelope);
+	const float scaled = (std::fabs(centeredSample) / denom) * 170.0f;
+	const int rounded = static_cast<int>(Clamp(scaled, 1.0f, 255.0f) + 0.5f);
+	return static_cast<std::uint8_t>(std::max(1, std::min(255, rounded)));
 }
 
 const AdaptiveSlicerState& AdaptiveSlicer::state() const
@@ -337,6 +356,288 @@ unsigned int PagingBasebandFilter::groupDelaySamples() const
 {
 	return coefficients_.empty() ? 0 :
 		static_cast<unsigned int>((coefficients_.size() - 1) / 2);
+}
+
+namespace
+{
+thread_local std::uint8_t g_currentPagingSymbolReliability = 0;
+thread_local bool g_hasStagedCodewordReliability = false;
+thread_local std::uint8_t g_stagedCodewordReliability[32] = {};
+
+int PopCount10(int value)
+{
+	int count = 0;
+	for (int bit = 0; bit < 10; ++bit)
+	{
+		count += (value & 1);
+		value >>= 1;
+	}
+	return count;
+}
+
+bool IsValidExtendedBchCodeword(const char cand[32], const unsigned int ecsTable[25])
+{
+	int ecc = 0;
+	int acc = 0;
+	int parity = 0;
+	for (int i = 0; i <= 20; ++i)
+	{
+		if (cand[i] == 1)
+		{
+			ecc ^= static_cast<int>(ecsTable[i]);
+			parity ^= 1;
+		}
+	}
+	for (int i = 21; i <= 30; ++i)
+	{
+		acc = (acc << 1) ^ (cand[i] == 1 ? 1 : 0);
+	}
+	if ((ecc ^ acc) != 0) return false;
+	return ((parity + PopCount10(ecc)) & 1) == (cand[31] == 1 ? 1 : 0);
+}
+
+int CanonicalHardDecodeBch3221(char cand[32],
+	const unsigned int bchTable[1025],
+	const unsigned int ecsTable[25])
+{
+	int ecc = 0;
+	int acc = 0;
+	int errors = 0;
+	int parity = 0;
+	for (int i = 0; i <= 20; ++i)
+	{
+		if (cand[i] == 1)
+		{
+			ecc ^= static_cast<int>(ecsTable[i]);
+			parity ^= 1;
+		}
+	}
+	for (int i = 21; i <= 30; ++i)
+	{
+		acc = (acc << 1) ^ (cand[i] == 1 ? 1 : 0);
+	}
+	const int synd = ecc ^ acc;
+	if (synd != 0)
+	{
+		const unsigned int entry = bchTable[synd & 0x3ff];
+		if (entry != 0)
+		{
+			const int b1 = static_cast<int>(entry & 0x1fu);
+			const int b2 = static_cast<int>((entry >> 5) & 0x1fu);
+			if (b2 != 0x1f)
+			{
+				cand[b2] ^= 1;
+				ecc ^= static_cast<int>(ecsTable[b2]);
+				parity ^= 1;
+			}
+			if (b1 != 0x1f)
+			{
+				cand[b1] ^= 1;
+				ecc ^= static_cast<int>(ecsTable[b1]);
+				parity ^= 1;
+			}
+			for (int j = 0; j < 10; ++j)
+			{
+				cand[21 + j] = static_cast<char>((ecc >> (9 - j)) & 1);
+			}
+			errors = static_cast<int>(entry >> 12);
+		}
+		else
+		{
+			return 3;
+		}
+	}
+	parity = (parity + PopCount10(ecc)) & 1;
+	if (parity != cand[31])
+	{
+		if (errors <= 1)
+		{
+			cand[31] = static_cast<char>(parity);
+			++errors;
+		}
+		else
+		{
+			return 3;
+		}
+	}
+	return std::min(3, errors);
+}
+} // namespace
+
+void SetCurrentPagingSymbolReliability(std::uint8_t reliability)
+{
+	g_currentPagingSymbolReliability = reliability;
+}
+
+std::uint8_t CurrentPagingSymbolReliability()
+{
+	return g_currentPagingSymbolReliability;
+}
+
+void StageCodewordReliability(const std::uint8_t reliability[32])
+{
+	if (!reliability)
+	{
+		g_hasStagedCodewordReliability = false;
+		return;
+	}
+	bool anyNonZero = false;
+	for (int i = 0; i < 32; ++i)
+	{
+		g_stagedCodewordReliability[i] = reliability[i];
+		if (reliability[i] != 0) anyNonZero = true;
+	}
+	g_hasStagedCodewordReliability = anyNonZero;
+}
+
+void ClearStagedCodewordReliability()
+{
+	g_hasStagedCodewordReliability = false;
+}
+
+void ClearPagingSoftReliability()
+{
+	g_currentPagingSymbolReliability = 0;
+	g_hasStagedCodewordReliability = false;
+	std::memset(g_stagedCodewordReliability, 0, sizeof(g_stagedCodewordReliability));
+}
+
+bool TrySoftRecoverBch3221(
+	const char rawOb[32],
+	char currentOb[32],
+	int currentErrors,
+	const std::uint8_t reliability[32],
+	const unsigned int bchTable[1025],
+	const unsigned int ecsTable[25])
+{
+	if (!rawOb || !currentOb || !reliability || !bchTable || !ecsTable) return false;
+	if (currentErrors < 2) return false;
+
+	int order[32];
+	for (int i = 0; i < 32; ++i) order[i] = i;
+	std::sort(order, order + 32, [&](int a, int b) {
+		return reliability[a] < reliability[b];
+	});
+
+	const int medianRel = static_cast<int>(reliability[order[16]]);
+	// Require an active, well-formed FSK eye across at least 25 of the 32 symbols
+	// so Half-Normal AWGN noise and unmodulated idle blocks cannot false-accept.
+	if (medianRel < 115) return false;
+	if (static_cast<int>(reliability[order[7]]) * 100 < medianRel * 74) return false;
+	if (static_cast<int>(reliability[order[0]]) * 10 > medianRel * 6) return false;
+
+	int secondPenalty = 1000000;
+	char canonicalHard[32] = {};
+	if (currentErrors == 2)
+	{
+		// Extended BCH(32,21,6) has d_min=6, so 51.7% of 4-bit erasure patterns
+		// collide with a 2-bit syndrome of another codeword (4+2=6, even parity).
+		// Reconstruct the full 32-bit canonical codeword (including check/parity bits)
+		// and only challenge a 2-bit hard correction when it flips high-eye bits.
+		int hardEcc = 0;
+		int hardPar = 0;
+		for (int i = 0; i <= 20; ++i)
+		{
+			canonicalHard[i] = currentOb[i];
+			if (canonicalHard[i] == 1)
+			{
+				hardEcc ^= static_cast<int>(ecsTable[i]);
+				hardPar ^= 1;
+			}
+		}
+		for (int j = 0; j < 10; ++j)
+		{
+			canonicalHard[21 + j] = static_cast<char>((hardEcc >> (9 - j)) & 1);
+		}
+		canonicalHard[31] = static_cast<char>((hardPar + PopCount10(hardEcc)) & 1);
+
+		int hardPenalty = 0;
+		for (int i = 0; i < 32; ++i)
+		{
+			if (canonicalHard[i] != rawOb[i])
+			{
+				hardPenalty += static_cast<int>(reliability[i]);
+			}
+		}
+		if (hardPenalty * 100 <= medianRel * 115) return false;
+		secondPenalty = hardPenalty;
+	}
+
+	const int kErasures = 5;
+	int bestPenalty = 1000000;
+	char bestWord[32] = {};
+	bool haveBest = false;
+
+	for (int mask = 1; mask < (1 << kErasures); ++mask)
+	{
+		char cand[32];
+		std::memcpy(cand, rawOb, 32);
+		for (int b = 0; b < kErasures; ++b)
+		{
+			if ((mask & (1 << b)) != 0) cand[order[b]] ^= 1;
+		}
+		if (CanonicalHardDecodeBch3221(cand, bchTable, ecsTable) > 2 ||
+			!IsValidExtendedBchCodeword(cand, ecsTable))
+		{
+			continue;
+		}
+		if (currentErrors == 2 && std::memcmp(cand, canonicalHard, 32) == 0)
+		{
+			continue;
+		}
+
+		int hammingDist = 0;
+		int penalty = 0;
+		for (int i = 0; i < 32; ++i)
+		{
+			if (cand[i] != rawOb[i])
+			{
+				++hammingDist;
+				penalty += static_cast<int>(reliability[i]);
+			}
+		}
+		if (hammingDist < 3 || hammingDist > 4) continue;
+
+		if (haveBest && std::memcmp(cand, bestWord, 32) == 0)
+		{
+			if (penalty < bestPenalty) bestPenalty = penalty;
+			continue;
+		}
+
+		if (!haveBest || penalty < bestPenalty)
+		{
+			if (haveBest) secondPenalty = std::min(secondPenalty, bestPenalty);
+			bestPenalty = penalty;
+			std::memcpy(bestWord, cand, 32);
+			haveBest = true;
+		}
+		else if (penalty < secondPenalty)
+		{
+			secondPenalty = penalty;
+		}
+	}
+
+	if (haveBest && bestPenalty * 100 < medianRel * 95 &&
+		(secondPenalty - bestPenalty) * 100 > medianRel * 45)
+	{
+		std::memcpy(currentOb, bestWord, 32);
+		return true;
+	}
+	return false;
+}
+
+bool TrySoftRecoverStagedBch3221(
+	const char rawOb[32],
+	char currentOb[32],
+	int currentErrors,
+	const unsigned int bchTable[1025],
+	const unsigned int ecsTable[25])
+{
+	if (!g_hasStagedCodewordReliability) return false;
+	const bool recovered = TrySoftRecoverBch3221(
+		rawOb, currentOb, currentErrors, g_stagedCodewordReliability, bchTable, ecsTable);
+	g_hasStagedCodewordReliability = false;
+	return recovered;
 }
 
 } // namespace signal

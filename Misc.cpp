@@ -19,6 +19,7 @@
 #include "headers\gateway_outbox.h"
 #include "utils\binary.h"
 #include "utils\assembled_message_visibility_core.h"
+#include "utils\audio_signal_core.h"
 #include "utils\decoded_event.h"
 #include "utils\filter_match_core.h"
 #include "utils/pane_history.h"
@@ -27,6 +28,7 @@
 #include "utils\multi_channel_manager.h"
 #include "utils\multipart_message_reassembly_core.h"
 
+#include <memory>
 #include <sstream>
 #include "utils/legacy_message_safety.h"
 
@@ -128,8 +130,10 @@ FILE *pBlocked = NULL;						// PH: Used for blocked messages
 // True only during the synchronous copy emitted after a complete FLEX
 // fragment chain.
 static bool g_showingAssembledFlexCopy = false;
+static bool g_bypassMultipartReassembler = false;
+static bool g_dscLastWasCr = false;
 static pdw::multipart::MultipartReassembler g_multipartMessageReassembler(
-	64, 600000, MAX_STR_LEN - 1, 32);
+	64, 45000, MAX_STR_LEN - 1, 32);
 static pdw::assembled::VisibilityGuard g_assembledMessageVisibility(64, 120000);
 
 namespace
@@ -333,20 +337,49 @@ void display_show_char(PaneStruct *pane, char cin)
 	}
 	else
 	{
-		if (cin == '\n')
+		PaneDataGuard guard;
+		const BYTE charColor = pane->currentColor;
+		const unsigned char uch = static_cast<unsigned char>(cin);
+		const unsigned char linefeedGlyph = static_cast<unsigned char>('»');
+		if (charColor == COLOR_BITERRORS && !Profile.monitor_acars && !Profile.monitor_mobitex)
 		{
-			cin = '»';	// PH: Convert 'new line' to '»'
+			g_dscLastWasCr = false;
+			if (uch < 32 || uch >= 127)
+				cin = '?';
 		}
-		else if (cin > 127)
+		else if (uch == '\n' || (uch == '\r' && !Profile.monitor_acars))
 		{
-			cin = '?';	// PH: Display a questionmark instead of 'unknown' characters
+			if (uch == '\n' && iMessageIndex > 0 &&
+				message_buffer[iMessageIndex - 1] == linefeedGlyph &&
+				g_dscLastWasCr)
+			{
+				g_dscLastWasCr = false;
+				return;
+			}
+			g_dscLastWasCr = (uch == '\r');
+			cin = '»';	// PH: Convert CR/LF line breaks to '»'
 		}
-		else if ((cin >  0  && cin < 32 && cin != 10) &&
-				 (cin != 23 && cin != 4 && !Profile.monitor_acars && !Profile.monitor_mobitex))
+		else
 		{
-			cin = '?';	// PH: Display a questionmark instead of 'unknown' characters
+			g_dscLastWasCr = false;
+			if (uch == '\t' && !Profile.monitor_acars)
+			{
+				cin = ' ';
+			}
+			else if (uch >= 127 && uch != linefeedGlyph)
+			{
+				cin = '?';	// Display '?' for DEL (0x7F) and unexpected high bytes
+			}
+			else if (uch > 0 && uch < 32)
+			{
+				if (!((uch == 23 || uch == 4) && Profile.monitor_acars))
+					cin = '?';	// Display '?' instead of raw control characters
+			}
 		}
-		message_buffer[iMessageIndex] = cin;
+		message_buffer[iMessageIndex] = static_cast<unsigned char>(cin);
+		message_color[iMessageIndex] = charColor;
+		if (iMessageIndex < MAX_STR_LEN-1) iMessageIndex++;
+		return;
 	}
 	{
 		PaneDataGuard guard;
@@ -745,6 +778,7 @@ void ShowMessage()
 
 	if (!iConvertingGroupcall)
 	{
+		g_dscLastWasCr = false;
 		message_buffer[iMessageIndex]=0;		// terminate the buffer string
 		message_color[iMessageIndex] = COLOR_UNUSED;
 		iMessageIndex = 0;
@@ -784,7 +818,8 @@ void ShowMessage()
 		strcmp(Current_MSG[MSG_CAPCODE], "2029568") >= 0 &&
 		strcmp(Current_MSG[MSG_CAPCODE], "2029583") <= 0;
 
-	if (!iConvertingGroupcall && !isFlexTempGroupAddress && message_buffer[0] != 0)
+	if (!g_bypassMultipartReassembler && !iConvertingGroupcall &&
+		!isFlexTempGroupAddress && message_buffer[0] != 0)
 	{
 		pdw::multipart::MultipartObservation observation;
 		observation.address = Current_MSG[MSG_CAPCODE];
@@ -799,18 +834,26 @@ void ShowMessage()
 		observation.length = strlen(reinterpret_cast<const char*>(message_buffer));
 		const pdw::multipart::MultipartResult multipart =
 			g_multipartMessageReassembler.Observe(observation);
-		// Buffered originals continue through normal filtering/display/archive.
-		// A later timeout or conflict cannot silently discard received content.
+		for (std::size_t evIdx = 0; evIdx < multipart.evicted.size(); ++evIdx)
+		{
+			extern void ShowFlushedMultipartCopy(const pdw::multipart::MultipartResult& flushed);
+			ShowFlushedMultipartCopy(multipart.evicted[evIdx]);
+		}
 		if (multipart.status == pdw::multipart::MULTIPART_DUPLICATE)
 		{
 			const bool fragmentGroup = iConvertingGroupcall != 0 ||
 				memcmp(Current_MSG[MSG_CAPCODE], "20295", 5) == 0;
 			DecodedMessageNotificationContext fragment = BuildGatewayNotification(
 				false, false, false, false,
-				multipart.status == pdw::multipart::MULTIPART_DUPLICATE,
+				true,
 				fragmentGroup, false, true, false, -1, "",
 				reinterpret_cast<const char*>(message_buffer));
 			GatewayOutboxPublishDecodedMessage(fragment);
+			SuppressCurrentMessage();
+			return;
+		}
+		if (multipart.status == pdw::multipart::MULTIPART_BUFFERED)
+		{
 			SuppressCurrentMessage();
 			return;
 		}
@@ -1531,6 +1574,73 @@ void ShowMessage()
 } // end of ShowMessage()
 
 
+namespace
+{
+	struct SavedMessageDisplayState
+	{
+		char currentMsg[9][MAX_STR_LEN];
+		char previousMsg[2][9][MAX_STR_LEN];
+		unsigned char msgBuf[MAX_STR_LEN + 1];
+		unsigned char mobBuf[MAX_STR_LEN + 1];
+		BYTE msgCol[MAX_STR_LEN + 1];
+		int msgIdx;
+		bool showingFlex;
+		bool bypassMultipart;
+		bool lastCr;
+	};
+}
+
+void ShowFlushedMultipartCopy(const pdw::multipart::MultipartResult& flushed)
+{
+	const unsigned char* text =
+		reinterpret_cast<const unsigned char*>(flushed.text.data());
+	const BYTE* colors = flushed.colors.empty() ? NULL : &flushed.colors[0];
+	size_t length = flushed.text.size();
+	if (text == NULL || length == 0) return;
+	if (length >= MAX_STR_LEN) length = MAX_STR_LEN - 1;
+
+	std::unique_ptr<SavedMessageDisplayState> saved(new SavedMessageDisplayState());
+	memcpy(saved->currentMsg, Current_MSG, sizeof(Current_MSG));
+	memcpy(saved->previousMsg, Previous_MSG, sizeof(Previous_MSG));
+	memcpy(saved->msgBuf, message_buffer, sizeof(message_buffer));
+	memcpy(saved->mobBuf, mobitex_buffer, sizeof(mobitex_buffer));
+	memcpy(saved->msgCol, message_color, sizeof(message_color));
+	saved->msgIdx = iMessageIndex;
+	saved->showingFlex = g_showingAssembledFlexCopy;
+	saved->bypassMultipart = g_bypassMultipartReassembler;
+	saved->lastCr = g_dscLastWasCr;
+
+	memset(message_buffer, 0, sizeof(message_buffer));
+	memset(mobitex_buffer, 0, sizeof(mobitex_buffer));
+	memset(message_color, COLOR_UNUSED, sizeof(message_color));
+	memcpy(message_buffer, text, length);
+	if (colors != NULL) memcpy(message_color, colors, (std::min)(length, flushed.colors.size()));
+	else memset(message_color, COLOR_MESSAGE, length);
+	message_buffer[length] = 0;
+	message_color[length] = COLOR_UNUSED;
+	iMessageIndex = static_cast<int>(length);
+	CopyCurrentMessageField(MSG_CAPCODE, flushed.address);
+	CopyCurrentMessageField(MSG_TIME, flushed.displayTime);
+	CopyCurrentMessageField(MSG_DATE, flushed.displayDate);
+	CopyCurrentMessageField(MSG_MODE, flushed.protocol);
+	CopyCurrentMessageField(MSG_TYPE, flushed.messageType);
+	CopyCurrentMessageField(MSG_BITRATE, flushed.displayBitrate);
+
+	g_showingAssembledFlexCopy = false;
+	g_bypassMultipartReassembler = true;
+	ShowMessage();
+	g_bypassMultipartReassembler = saved->bypassMultipart;
+	g_showingAssembledFlexCopy = saved->showingFlex;
+	g_dscLastWasCr = saved->lastCr;
+
+	memcpy(Current_MSG, saved->currentMsg, sizeof(Current_MSG));
+	memcpy(Previous_MSG, saved->previousMsg, sizeof(Previous_MSG));
+	memcpy(message_buffer, saved->msgBuf, sizeof(message_buffer));
+	memcpy(mobitex_buffer, saved->mobBuf, sizeof(mobitex_buffer));
+	memcpy(message_color, saved->msgCol, sizeof(message_color));
+	iMessageIndex = saved->msgIdx;
+}
+
 void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& result)
 {
 	const unsigned char* text =
@@ -1540,21 +1650,24 @@ void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& result)
 	if (text == NULL || length == 0) return;
 	if (length >= MAX_STR_LEN) length = MAX_STR_LEN - 1;
 
-	// The extra copy is deliberately transactional around legacy globals. It
-	// may be filtered, logged, and routed like any other message, but the final
-	// original fragment remains PDW's previous/current message state.
-	static char savedCurrent[9][MAX_STR_LEN];
-	static char savedPrevious[2][9][MAX_STR_LEN];
-
-	memcpy(savedCurrent, Current_MSG, sizeof(savedCurrent));
-	memcpy(savedPrevious, Previous_MSG, sizeof(savedPrevious));
-	const bool savedAssembledState = g_showingAssembledFlexCopy;
+	// Re-entrancy-safe snapshot so evicted partial flushes emitted before an
+	// incoming message cannot clobber the caller's active message_buffer.
+	std::unique_ptr<SavedMessageDisplayState> saved(new SavedMessageDisplayState());
+	memcpy(saved->currentMsg, Current_MSG, sizeof(Current_MSG));
+	memcpy(saved->previousMsg, Previous_MSG, sizeof(Previous_MSG));
+	memcpy(saved->msgBuf, message_buffer, sizeof(message_buffer));
+	memcpy(saved->mobBuf, mobitex_buffer, sizeof(mobitex_buffer));
+	memcpy(saved->msgCol, message_color, sizeof(message_color));
+	saved->msgIdx = iMessageIndex;
+	saved->showingFlex = g_showingAssembledFlexCopy;
+	saved->bypassMultipart = g_bypassMultipartReassembler;
+	saved->lastCr = g_dscLastWasCr;
 
 	memset(message_buffer, 0, sizeof(message_buffer));
 	memset(mobitex_buffer, 0, sizeof(mobitex_buffer));
 	memset(message_color, COLOR_UNUSED, sizeof(message_color));
 	memcpy(message_buffer, text, length);
-	if (colors != NULL) memcpy(message_color, colors, length);
+	if (colors != NULL) memcpy(message_color, colors, (std::min)(length, result.colors.size()));
 	else memset(message_color, COLOR_MESSAGE, length);
 	message_buffer[length] = 0;
 	message_color[length] = COLOR_UNUSED;
@@ -1566,13 +1679,18 @@ void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& result)
 	CopyCurrentMessageField(MSG_TYPE, result.displayMessageType);
 	CopyCurrentMessageField(MSG_BITRATE, result.displayBitrate);
 
-	g_showingAssembledFlexCopy = true;
+	g_showingAssembledFlexCopy = result.assembled;
 	ShowMessage();
-	g_showingAssembledFlexCopy = savedAssembledState;
+	g_showingAssembledFlexCopy = saved->showingFlex;
+	g_bypassMultipartReassembler = saved->bypassMultipart;
+	g_dscLastWasCr = saved->lastCr;
 
-	memcpy(Current_MSG, savedCurrent, sizeof(savedCurrent));
-	memcpy(Previous_MSG, savedPrevious, sizeof(savedPrevious));
-	SuppressCurrentMessage();
+	memcpy(Current_MSG, saved->currentMsg, sizeof(Current_MSG));
+	memcpy(Previous_MSG, saved->previousMsg, sizeof(Previous_MSG));
+	memcpy(message_buffer, saved->msgBuf, sizeof(message_buffer));
+	memcpy(mobitex_buffer, saved->mobBuf, sizeof(mobitex_buffer));
+	memcpy(message_color, saved->msgCol, sizeof(message_color));
+	iMessageIndex = saved->msgIdx;
 }
 
 
@@ -1620,15 +1738,27 @@ void SuppressCurrentMessage(void)
 {
 	ResetBools();
 	bMobitexReplace = false;
+	g_dscLastWasCr = false;
 	memset(message_buffer, 0, sizeof(message_buffer));
 	memset(mobitex_buffer, 0, sizeof(mobitex_buffer));
 	memset(message_color, COLOR_UNUSED, sizeof(message_color));
 	iMessageIndex = 0;
 }
 
+void multipart_message_reassembly_service(bool flushAll)
+{
+	const std::vector<pdw::multipart::MultipartResult> flushed = flushAll
+		? g_multipartMessageReassembler.DrainAll()
+		: g_multipartMessageReassembler.DrainExpired(MultipartMessageNowMs());
+	for (std::size_t idx = 0; idx < flushed.size(); ++idx)
+	{
+		ShowFlushedMultipartCopy(flushed[idx]);
+	}
+}
 
 void multipart_message_reassembly_reset(void)
 {
+	multipart_message_reassembly_service(true);
 	g_multipartMessageReassembler.Reset();
 	g_assembledMessageVisibility.Reset();
 }
@@ -2379,6 +2509,8 @@ int ecd()
 
 	int ecc = 0x000;
 	int acc = 0;
+	char raw_ob[32];
+	memcpy(raw_ob, ob, 32);
 
 	// run through error detection and correction routine
 
@@ -2435,6 +2567,15 @@ int ecd()
 	if (parity != ob[31]) errors++;
 
 	if (errors > 3) errors = 3;
+
+	if (errors >= 2)
+	{
+		if (pdw::signal::TrySoftRecoverStagedBch3221(raw_ob, ob, errors, bch, ecs))
+		{
+			errors = 2;
+		}
+	}
+	pdw::signal::ClearStagedCodewordReliability();
 
 	CountPagingBchWord(errors);
 

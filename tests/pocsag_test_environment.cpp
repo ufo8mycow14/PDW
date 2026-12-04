@@ -9,6 +9,7 @@
 #include "headers/sound_in.h"
 #include "headers/helper_funcs.h"
 #include "pocsag_test_environment.h"
+#include "utils/audio_signal_core.h"
 
 #include <cstring>
 #include <string>

@@ -379,6 +379,8 @@ namespace
 			if (!UsesRadioPagingClock()) ServiceDecoderProtocolTimers();
 			else if (lastRadioAudioTick_ && GetTickCount64() - lastRadioAudioTick_ >= 2000 && !bMode_IDLE)
 				display_showmo(MODE_IDLE);
+			flex_fragment_reassembly_service(false);
+			multipart_message_reassembly_service(false);
 			check_save_data();
 		}
 
@@ -1674,6 +1676,7 @@ void Reset_ATB(void)
 	process_acars_bit = 0;
 	g_enhancedAudioSlicer.Reset();
 	g_pagingBasebandFilter.Reset();
+	pdw::signal::ClearPagingSoftReliability();
 
 	if (Profile.monitor_mobitex)
 	{
@@ -1782,7 +1785,7 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 			crossing=1;
 		}
 
-		if (crossing && !pocbit)		// Look for POCSAG preamble...
+		if (crossing && !pocbit && !bFlexActive)	// Look for POCSAG preamble (never preempt active FLEX frame)
 		{
 			crossing=0;
 
@@ -1983,6 +1986,12 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 				g_enhancedAudioSlicer.state().confidence >= 0.15f)
 				? ((centeredFloat >= 0.0f) ? high_audio : low_audio)
 				: atb_bit;
+			const bool softReliabilityEligible = enhancedRtlPaging &&
+				(pocbit > 0 || level == 2) &&
+				g_enhancedAudioSlicer.state().confidence >= 0.25f;
+			pdw::signal::SetCurrentPagingSymbolReliability(softReliabilityEligible
+				? g_enhancedAudioSlicer.QuantizeSymbolReliability(centeredFloat)
+				: 0u);
 
 			// Decode POCSAG?
 			if (pocbit)

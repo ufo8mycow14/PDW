@@ -17,6 +17,7 @@
 #include "headers\gfx.h"
 #include "headers\misc.h"
 #include "headers\helper_funcs.h"
+#include "utils\audio_signal_core.h"
 
 #define TYPE_TONE_ONLY	0x01
 #define TYPE_NUMERIC	0x02
@@ -65,6 +66,7 @@ POCSAG::POCSAG()
 	srcn  = 0;
 	srca  = 0;
 	bAddressWord = false;
+	memset(ob_rel, 0, sizeof(ob_rel));
 	pocsag_baud_rate = STAT_POCSAG1200;
 }
 
@@ -127,7 +129,8 @@ void POCSAG::frame(int bit)
 	}
 	else	// format, process 16 by 32 bit paging block
 	{
-		ob[cc] = bit;
+		ob[cc] = static_cast<char>(bit);
+		ob_rel[cc] = pdw::signal::CurrentPagingSymbolReliability();
 		cc++;
 
 		if (cc == 32)	// find idle codeword; strip it out
@@ -166,7 +169,10 @@ void POCSAG::frame(int bit)
 
 void POCSAG::process_word(int fn2)
 {
+	(void)fn2;
 	static unsigned int du;
+	if (bAddressWord && ob[MSB] == 1) pdw::signal::StageCodewordReliability(ob_rel);
+	else pdw::signal::ClearStagedCodewordReliability();
 	int i, errl = ecd();		// run error correcting routine
 
 	if (errl <= 2) pocbit = 170;
@@ -582,5 +588,6 @@ void POCSAG::reset()	 // reset in preperation of next message
 	wordc = 0;
 	bAddressWord = false;
 	bDoubleDisplay = false;
+	memset(ob_rel, 0, sizeof(ob_rel));
 	szRestAlphaBits[0] = '\0';
 }

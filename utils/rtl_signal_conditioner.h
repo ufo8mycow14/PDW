@@ -97,6 +97,9 @@ private:
 	RadioAudioProcessor audioProcessor_;
 	RadioSquelch squelch_;
 	float amCarrier_;
+	float rfNoiseFloor_;
+	float rfAvgEnvelope_;
+	float heldDemod_;
 };
 
 } // namespace signal

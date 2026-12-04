@@ -1128,6 +1128,8 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 						duplicateCache.Expire(iSecondsElapsed, BlockTimer);
 						nCount_BlockBuffer[0] = static_cast<int>(duplicateCache.Count());
 					}
+					flex_fragment_reassembly_service(false);
+					multipart_message_reassembly_service(false);
 				}
 				if (hDebugDlg) SendMessage(hDebugDlg, WM_WININICHANGE, 0, 0L);
 				{
@@ -2404,6 +2406,8 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 				RaiseFailFastException(NULL, NULL, 0);
 			}
 			if (SettingsCenterWindow()) DestroyWindow(SettingsCenterWindow());
+			flex_fragment_reassembly_service(true);
+			multipart_message_reassembly_service(true);
 
 			// Stop background destinations while their configuration and shared state still exist.
 			if (!pdw::multichannel::WorkerActive())

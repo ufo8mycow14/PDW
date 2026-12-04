@@ -52,6 +52,8 @@ struct FragmentResult
 	FragmentStatus status;
 	bool assembled;
 	bool truncated;
+	bool heldInBuffer;
+	bool isPartialFlush;
 	std::string displayAddress;
 	std::string displayTime;
 	std::string displayDate;
@@ -60,17 +62,16 @@ struct FragmentResult
 	std::string displayBitrate;
 	std::string text;
 	std::vector<std::uint8_t> colors;
+	std::vector<FragmentResult> evicted;
 
 	FragmentResult();
 };
 
-// When reassembly is enabled, these statuses represent a valid chain that is
-// still pending, replayed, or complete. Other statuses retain the direct path.
+// When reassembly is enabled, buffered parts, duplicates, and completed chains
+// hold the raw fragment so only one assembled message is emitted on completion,
+// while incomplete chains are flushed losslessly on expiry, conflict, or reset.
 bool ShouldHoldOriginalFragment(FragmentStatus status);
 
-// A bounded reassembler for standard FLEX K/F/C alpha fragments. The caller
-// decides whether each observation is held or retains the established direct
-// decoder path by applying ShouldHoldOriginalFragment to the result status.
 class FragmentReassembler
 {
 public:
@@ -78,9 +79,17 @@ public:
 		std::size_t maximumSlots = 16,
 		std::uint64_t timeoutMs = 120000,
 		std::size_t maximumBytes = 5119,
-		std::size_t maximumCompletedIdentities = 256);
+		std::size_t maximumCompletedIdentities = 256,
+		std::uint64_t completionTimeoutMs = 0);
 
 	FragmentResult Observe(const FragmentObservation& observation);
+	FragmentResult ObserveDamagedHeaderCandidate(const FragmentObservation& observation,
+		std::uint64_t holdWindowMs = 6000);
+	bool FindSingleActiveChainForAddress(std::uint32_t address,
+		unsigned int messageType, std::uint64_t nowMs,
+		unsigned int& outMessageNumber, unsigned int& outNextFragment) const;
+	std::vector<FragmentResult> DrainExpired(std::uint64_t nowMs);
+	std::vector<FragmentResult> DrainAll();
 	void Reset();
 	std::size_t ActiveCount() const;
 	bool HasPending(std::uint32_t address) const;
@@ -89,12 +98,20 @@ private:
 	struct Slot
 	{
 		bool active;
+		bool tentativeDamagedStart;
+		std::uint64_t customTimeoutMs;
 		struct Part
 		{
 			bool present;
 			unsigned int fragmentNumber;
 			bool continuation;
 			std::uint64_t observedAtMs;
+			std::string displayAddress;
+			std::string displayTime;
+			std::string displayDate;
+			std::string displayMode;
+			std::string displayMessageType;
+			std::string displayBitrate;
 			std::string text;
 			std::vector<std::uint8_t> colors;
 
@@ -132,13 +149,17 @@ private:
 		Completion();
 	};
 
-	void Expire(std::uint64_t nowMs);
+	void ExpireInto(std::uint64_t nowMs, std::vector<FragmentResult>& flushed);
+	void FlushSlotInto(std::size_t index, std::vector<FragmentResult>& flushed);
 	std::size_t Find(std::uint32_t address, unsigned int messageNumber,
+		unsigned int messageType) const;
+	std::size_t FindTentativeStartForAddress(std::uint32_t address,
 		unsigned int messageType) const;
 	std::size_t FindFree() const;
 	void Clear(std::size_t index);
 	void Append(Slot& slot, const Slot::Part& part);
 	static Slot::Part MakePart(const FragmentObservation& observation);
+	static FragmentResult MakePartFlushResult(const Slot::Part& part);
 	static bool Matches(const Slot::Part& part,
 		const FragmentObservation& observation);
 	static bool HasPendingParts(const Slot& slot);
@@ -156,6 +177,7 @@ private:
 	bool completionQuarantineSaturated_;
 	std::size_t maximumCompletedIdentities_;
 	std::uint64_t timeoutMs_;
+	std::uint64_t completionTimeoutMs_;
 	std::size_t maximumBytes_;
 };
 
