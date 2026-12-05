@@ -150,7 +150,8 @@ void RtlFmDemodulator::ProcessUnsignedIq(const unsigned char* iqBytes,
 	audio.clear();
 	squelchMask_.clear();
 	if (!iqBytes || !byteCount) return;
-	audio.reserve((byteCount / 2) * audioSampleRate_ / iqSampleRate_ + 2);
+	audio.reserve(static_cast<std::size_t>(
+		static_cast<std::uint64_t>(byteCount / 2) * audioSampleRate_ / iqSampleRate_ + 2u));
 	for (std::size_t byte = 0; byte < byteCount;)
 	{
 		if (!havePendingI_) { pendingI_ = iqBytes[byte++]; havePendingI_ = true; }
@@ -537,8 +538,10 @@ bool RtlSdrSource::Start(const RtlTcpConfig& config, unsigned int deviceIndex, A
 	demodulator_.Configure(config.sampleRate, config.audioSampleRate,
 		config.nfmBandwidthHz, config.signalConditionerEnabled, config.processing);
 	callbackAudio_.clear();
-	callbackAudio_.reserve((32768u / 2u) * config.audioSampleRate /
-		config.sampleRate + 2u);
+	const std::uint32_t asyncBytes = ChooseRtlAsyncTransferBytes(config.sampleRate);
+	callbackAudio_.reserve(static_cast<std::size_t>(
+		static_cast<std::uint64_t>(asyncBytes / 2u) * config.audioSampleRate /
+		config.sampleRate + 16u));
 	stopEvent_ = CreateEvent(NULL, TRUE, FALSE, NULL);
 	readyEvent_ = CreateEvent(NULL, TRUE, FALSE, NULL);
 	if (!stopEvent_ || !readyEvent_)
@@ -687,6 +690,13 @@ bool RtlUsbCallbackGap(std::uint32_t previousTickMs, std::uint32_t nowTickMs,
 	return static_cast<std::uint64_t>(elapsedMs) > expectedMs * 6u + 50u;
 }
 
+std::uint32_t ChooseRtlAsyncTransferBytes(std::uint32_t iqSampleRate)
+{
+	if (iqSampleRate <= 320000u) return 65536u;
+	if (iqSampleRate <= 640000u) return 131072u;
+	return 262144u;
+}
+
 void __cdecl RtlSdrSource::ReadCallback(unsigned char* buffer, std::uint32_t length, void* context)
 {
 	RtlSdrSource* source = static_cast<RtlSdrSource*>(context);
@@ -734,6 +744,7 @@ DWORD RtlSdrSource::DeviceThread()
 	RtlSetUnsignedFunction setTunerBandwidth = PDW_RTL_FUNCTION(RtlSetUnsignedFunction, "rtlsdr_set_tuner_bandwidth");
 	RtlSetIntegerFunction setGainMode = PDW_RTL_FUNCTION(RtlSetIntegerFunction, "rtlsdr_set_tuner_gain_mode");
 	RtlSetIntegerFunction setGain = PDW_RTL_FUNCTION(RtlSetIntegerFunction, "rtlsdr_set_tuner_gain");
+	RtlSetIntegerFunction setAgcMode = PDW_RTL_FUNCTION(RtlSetIntegerFunction, "rtlsdr_set_agc_mode");
 	RtlSetIntegerFunction setCorrection = PDW_RTL_FUNCTION(RtlSetIntegerFunction, "rtlsdr_set_freq_correction");
 	RtlCloseFunction resetBuffer = PDW_RTL_FUNCTION(RtlCloseFunction, "rtlsdr_reset_buffer");
 	RtlReadAsyncFunction readAsync = PDW_RTL_FUNCTION(RtlReadAsyncFunction, "rtlsdr_read_async");
@@ -780,6 +791,12 @@ DWORD RtlSdrSource::DeviceThread()
 	}
 	if (result == 0) result = setGainMode(device, config_.automaticGain ? 0 : 1);
 	if (result == 0 && !config_.automaticGain) result = setGain(device, config_.gainTenthsDb);
+	if (result == 0 && setAgcMode != NULL)
+	{
+		// Keep RTL2832U digital AGC aligned with the gain mode so bursty keyed
+		// paging carriers do not pump digital gain when manual gain is active.
+		(void)setAgcMode(device, config_.automaticGain ? 1 : 0);
+	}
 	if (result == 0) result = resetBuffer(device);
 	if (result != 0)
 	{
@@ -804,7 +821,8 @@ DWORD RtlSdrSource::DeviceThread()
 	LeaveCriticalSection(&lock_);
 	SetState(RTL_TCP_RUNNING, NULL);
 	SetEvent(readyEvent_);
-	readAsync(device, ReadCallback, this, 0, 32768);
+	const std::uint32_t asyncTransferBytes = ChooseRtlAsyncTransferBytes(config_.sampleRate);
+	readAsync(device, ReadCallback, this, 32u, asyncTransferBytes);
 
 	EnterCriticalSection(&lock_);
 	device_ = NULL;

@@ -129,19 +129,20 @@ namespace
 			++offset;
 			return true;
 		}
-		if (EqualsAscii(text, length, offset, "of") &&
-			(offset + 2 >= length || !IsWord(text[offset + 2])))
+		const bool validBoundary = offset + 2 >= length || !IsWord(text[offset + 2]) ||
+			(allowDamagedInBracket && offset + 3 < length &&
+				!std::isdigit(text[offset + 2]) && std::isdigit(text[offset + 3]));
+		if (EqualsAscii(text, length, offset, "of") && validBoundary)
 		{
 			offset += 2;
 			return true;
 		}
-		if (allowDamagedInBracket && offset + 2 <= length)
+		if (allowDamagedInBracket && offset + 2 <= length && validBoundary)
 		{
 			const int c0 = std::tolower(text[offset]);
 			const int c1 = std::tolower(text[offset + 1]);
 			const bool nearOf = (c0 == 'o' || c1 == 'f') &&
-				!std::isdigit(text[offset]) && !std::isdigit(text[offset + 1]) &&
-				(offset + 2 >= length || !IsWord(text[offset + 2]));
+				!std::isdigit(text[offset]) && !std::isdigit(text[offset + 1]);
 			if (nearOf)
 			{
 				offset += 2;
@@ -223,7 +224,19 @@ namespace
 			if (!MatchOfConnector(text, length, offset, true)) continue;
 			SkipMarkerGap(text, length, offset);
 			unsigned int total = 0;
-			if (!ReadNumber(text, length, offset, total)) continue;
+			if (!ReadNumber(text, length, offset, total))
+			{
+				// Allow a single corrupted non-digit separator byte after "of"
+				// when a closing bracket immediately follows the total digit
+				// (e.g. "(Part 1 o.a2)" from a 1-bit error on ASCII space).
+				if (offset + 2 < length && !std::isdigit(text[offset]) &&
+					!IsCloseBracket(text[offset]))
+				{
+					++offset;
+					if (!ReadNumber(text, length, offset, total)) continue;
+				}
+				else continue;
+			}
 			SkipSpaces(text, length, offset);
 			if (offset >= length || !IsCloseBracket(text[offset])) continue;
 			if (part == 0 || total < 2 || part > total || total > 32) continue;
@@ -235,11 +248,57 @@ namespace
 			return true;
 		}
 
-		// 3. Anchored bracketed "[1/2]" / "(1/2)" / "(1 of 2)" strictly at trimmed start or end.
+		// 3. Anchored bracketed "[1/2]" / "(1/2)" / "(1 of 2)" strictly at trimmed start or end,
+		//    plus bit-error-damaged trailing "... 2 of 2)" where the opening "(Part" was corrupted.
 		std::size_t trimBegin = 0;
 		std::size_t trimEnd = length;
 		while (trimBegin < trimEnd && std::isspace(text[trimBegin])) ++trimBegin;
 		while (trimEnd > trimBegin && std::isspace(text[trimEnd - 1])) --trimEnd;
+
+		if (trimEnd >= trimBegin + 8 && IsCloseBracket(text[trimEnd - 1]))
+		{
+			const std::size_t scanFrom = trimEnd > 14 ? trimEnd - 14 : trimBegin;
+			for (std::size_t pos = scanFrom; pos + 6 < trimEnd; ++pos)
+			{
+				if (pos > trimBegin && std::isalnum(text[pos - 1])) continue;
+				std::size_t offset = pos;
+				unsigned int part = 0;
+				if (!ReadNumber(text, trimEnd - 1, offset, part)) continue;
+				SkipMarkerGap(text, trimEnd - 1, offset);
+				if (!EqualsAscii(text, trimEnd - 1, offset, "of") ||
+					(offset + 2 < trimEnd - 1 && IsWord(text[offset + 2]))) continue;
+				offset += 2;
+				SkipMarkerGap(text, trimEnd - 1, offset);
+				unsigned int total = 0;
+				if (!ReadNumber(text, trimEnd - 1, offset, total)) continue;
+				SkipSpaces(text, trimEnd - 1, offset);
+				if (offset != trimEnd - 1) continue;
+				if (part == 0 || total < 2 || total > 9 || part > total) continue;
+
+				// Require a damaged prefix marker (e.g. '?' or stray bracket) immediately
+				// preceding the trailing " X of Y)" so normal prose never triggers this.
+				std::size_t markerStart = pos;
+				while (markerStart > trimBegin && std::isspace(text[markerStart - 1])) --markerStart;
+				bool sawDamage = false;
+				std::size_t probe = markerStart;
+				for (int step = 0; step < 8 && probe > trimBegin; ++step)
+				{
+					const unsigned char ch = text[probe - 1];
+					if (std::isspace(ch)) break;
+					--probe;
+					if (ch == '?' || ch == ']' || ch == '}' || ch == '`' || IsOpenBracket(ch))
+						sawDamage = true;
+				}
+				if (sawDamage)
+				{
+					marker.part = part;
+					marker.total = total;
+					marker.begin = probe;
+					marker.end = trimEnd;
+					return true;
+				}
+			}
+		}
 
 		const std::size_t candidates[2] = { trimBegin, trimEnd > 12 ? trimEnd - 12 : trimBegin };
 		for (int pass = 0; pass < 2; ++pass)

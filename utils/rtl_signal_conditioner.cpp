@@ -452,8 +452,9 @@ void RtlSignalConditioner::ProcessUnsignedIq(const unsigned char* iqBytes,
 	if (channelFilterEnabled_)
 	{
 		decimatedIqScratch_.clear();
-		decimatedIqScratch_.reserve(static_cast<std::size_t>(inputScratch_.size()) *
-			demodulatorSampleRate_ / iqSampleRate_ + 2);
+		decimatedIqScratch_.reserve(static_cast<std::size_t>(
+			static_cast<std::uint64_t>(inputScratch_.size()) *
+			demodulatorSampleRate_ / iqSampleRate_ + 2u));
 		iqResampler_.Process(&inputScratch_[0], inputScratch_.size(), decimatedIqScratch_);
 		if (decimatedIqScratch_.empty()) return;
 		filteredIqScratch_.clear();
@@ -464,8 +465,9 @@ void RtlSignalConditioner::ProcessUnsignedIq(const unsigned char* iqBytes,
 	else
 	{
 		filteredIqScratch_.clear();
-		filteredIqScratch_.reserve(static_cast<std::size_t>(inputScratch_.size()) *
-			demodulatorSampleRate_ / iqSampleRate_ + 2);
+		filteredIqScratch_.reserve(static_cast<std::size_t>(
+			static_cast<std::uint64_t>(inputScratch_.size()) *
+			demodulatorSampleRate_ / iqSampleRate_ + 2u));
 		iqResampler_.Process(&inputScratch_[0], inputScratch_.size(), filteredIqScratch_);
 	}
 	if (filteredIqScratch_.empty()) return;
@@ -523,7 +525,8 @@ void RtlSignalConditioner::ProcessUnsignedIq(const unsigned char* iqBytes,
 				{
 					// Limit Rice/simulcast 2-pi phase clicks before the post-detection
 					// FIR resampler so +/-48 kHz impulses cannot smear across symbols,
-					// and soft-hold across brief anti-phase simulcast envelope nulls.
+					// and attenuate deep anti-phase simulcast envelope nulls toward 0.0
+					// rather than holding stale polarity across alternating Sync-1 edges.
 					d = (std::max)(-1.15f, (std::min)(1.15f, d));
 					const float activeFloor = (std::max)(0.004f, rfNoiseFloor_ * 2.2f);
 					if (rfAvgEnvelope_ > activeFloor)
@@ -531,21 +534,13 @@ void RtlSignalConditioner::ProcessUnsignedIq(const unsigned char* iqBytes,
 						const float prevEnv = std::sqrt(
 							previousIq_.i * previousIq_.i + previousIq_.q * previousIq_.q);
 						const float minPairEnv = (std::min)(currentEnv, prevEnv);
-						const float ratio = minPairEnv / (rfAvgEnvelope_ * 0.30f);
+						const float ratio = minPairEnv / (rfAvgEnvelope_ * 0.20f);
 						if (ratio < 1.0f)
 						{
-							const float weight = ratio * ratio;
-							d = weight * d + (1.0f - weight) * heldDemod_;
-						}
-						else
-						{
-							heldDemod_ += 0.25f * (d - heldDemod_);
+							d *= ratio * ratio;
 						}
 					}
-					else
-					{
-						heldDemod_ = 0.0f;
-					}
+					heldDemod_ = 0.0f;
 				}
 				demodulated.i = d;
 			}

@@ -384,6 +384,16 @@ int main(int argc, char** argv)
 		"tick wrap still flags a long USB stall");
 	Expect(!RtlUsbCallbackGap(1000, 2000, 0, 1024000),
 		"empty USB callback cannot establish a gap");
+	Expect(ChooseRtlAsyncTransferBytes(256000) == 65536u &&
+		(ChooseRtlAsyncTransferBytes(256000) % 512u) == 0u,
+		"low IQ rate selects 64 KB 512-byte-aligned USB async transfers");
+	Expect(ChooseRtlAsyncTransferBytes(512000) == 131072u &&
+		(ChooseRtlAsyncTransferBytes(512000) % 512u) == 0u,
+		"mid IQ rate selects 128 KB 512-byte-aligned USB async transfers");
+	Expect(ChooseRtlAsyncTransferBytes(1024000) == 262144u &&
+		ChooseRtlAsyncTransferBytes(2400000) == 262144u &&
+		(ChooseRtlAsyncTransferBytes(1024000) % 512u) == 0u,
+		"high IQ rates select 256 KB 512-byte-aligned USB async transfers");
 
 	const std::uint32_t iqRate = 960000;
 	const std::uint32_t audioRate = 48000;

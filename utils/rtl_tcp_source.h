@@ -103,6 +103,10 @@ bool RtlThreadResourcesMayBeReleased(DWORD waitResult);
 bool RtlUsbCallbackGap(std::uint32_t previousTickMs, std::uint32_t nowTickMs,
 	std::uint32_t bufferBytes, std::uint32_t iqSampleRate);
 
+// Choose a 512-byte-aligned USB async transfer size (~128 ms of IQ) so the
+// RTL2832U 4 KB hardware bulk FIFO does not starve on shared USB host controllers.
+std::uint32_t ChooseRtlAsyncTransferBytes(std::uint32_t iqSampleRate);
+
 #if defined(PDW_RTL_SOURCE_TEST_HOOKS)
 typedef DWORD (WINAPI *RtlStopThreadWaitFunction)(HANDLE, DWORD);
 void SetRtlStopThreadWaitFunctionForTesting(RtlStopThreadWaitFunction waitFunction);

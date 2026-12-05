@@ -734,6 +734,45 @@ int main(int argc,char** argv) {
             Require(message==displayedMessages.size(),"Unexpected impaired-fixture row");
             ++messageCases;
         }
+        // Regression: 256 kHz low-USB-rate FLEX-1600 IQ with deep anti-phase simulcast
+        // envelope nulls hitting alternating Sync-1 transitions must stay locked and clean.
+        {
+            std::cout<<"Impaired 256 kHz simulcast-null Sync-1 fixture 1600 sps 2 levels"<<std::endl;
+            ResetFixture(5);
+            const auto symbols=Symbols(false,false,true);
+            std::vector<unsigned char> iq256;
+            double angle=0.0, nextSample=0.0;
+            const double deviation[]={4500,1500,-1500,-4500};
+            for (size_t s=0;s<symbols.size();++s) {
+                nextSample+=160.0; // 256000 / 1600 = 160 IQ samples per symbol
+                while (iq256.size()/2<static_cast<size_t>(nextSample)) {
+                    const size_t n=iq256.size()/2;
+                    angle+=2*3.14159265358979323846*deviation[symbols[s]]/256000.0;
+                    // Two-tower simulcast interference (6 Hz carrier offset, 0.96 ratio)
+                    // producing genuine anti-phase nulls and +/-48 kHz phase clicks right
+                    // across the alternating Sync-1 header and payload blocks.
+                    const double beat=2*3.14159265358979323846*6.0*n/256000.0;
+                    const double re=0.10*std::cos(angle)+0.096*std::cos(angle+beat);
+                    const double im=0.10*std::sin(angle)+0.096*std::sin(angle+beat);
+                    iq256.push_back(Quantize(re));
+                    iq256.push_back(Quantize(im));
+                }
+            }
+            pdw::signal::RtlSignalConditioner conditioner(256000,48000,16000);
+            pdw::signal::DecoderAudioAdapter adapter;
+            std::vector<float> audio,reference;
+            for (size_t start=0;start<iq256.size();start+=65536) {
+                conditioner.ProcessUnsignedIq(iq256.data()+start,(std::min)(size_t(65536),iq256.size()-start),audio);
+                if (audio.empty()) continue;
+                bool reset=false; adapter.Process(audio.data(),audio.size(),48000,false,reference,reset);
+                if (reset) Reset_ATB();
+                Feed(reference);
+            }
+            CheckResult(false);
+            Require(displayedMessages.size()==1 && displayedMessages[0]==FixtureText(0),
+                "256 kHz FLEX-1600 IQ under deep simulcast nulls must retain Sync-1 and exact text");
+            ++messageCases;
+        }
         std::cout<<"BCH exhaustive single/double-bit recovery and triple-bit rejection passed; "<<cases
             <<" FLEX IQ cases recovered every word in its expected phase without corrections.\n";
         std::cout<<messageCases<<" synthetic alphanumeric text cases matched exactly through IQ, acquisition, BCH and message formatting in all four modes.\n";

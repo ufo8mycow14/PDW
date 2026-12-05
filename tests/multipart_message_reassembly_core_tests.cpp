@@ -174,6 +174,22 @@ int main()
 		Expect(result.assembled &&
 			result.text == "SYNTHETIC BRACKET START AND BRACKET FINISH",
 			"anchored [1/2] + [2/2] markers assemble cleanly");
+
+		// Corrupted separator byte after "of" ("(Part 1 o.a2)") and corrupted opening
+		// "(Part" prefix ("??a.a?] 2 of 2)") must still pair without false positives on prose.
+		Expect(Observe(lossyCheck, "8880005", "FLEX-A", "ALPHA",
+			"SYNTHETIC BODY ONE (Part 1 o.a2)", 500).status ==
+			pdw::multipart::MULTIPART_BUFFERED,
+			"bit-error corrupted space after 'of' in edge bracket is recognized");
+		result = Observe(lossyCheck, "8880005", "FLEX-A", "ALPHA",
+			"SYNTHETIC BODY TWO ??a.a?] 2 of 2)", 505);
+		Expect(result.assembled &&
+			result.text == "SYNTHETIC BODY ONE SYNTHETIC BODY TWO",
+			"damaged-prefix trailing '2 of 2)' pairs with Part 1 cleanly");
+		Expect(Observe(lossyCheck, "8880006", "FLEX-A", "ALPHA",
+			"SYNTHETIC CREW OUT OF 2 UNITS)", 510).status ==
+			pdw::multipart::MULTIPART_NOT_RECOGNIZED,
+			"ordinary prose ending near 'of 2' without damaged marker is never buffered");
 	}
 
 	std::cout << "Multipart message reassembly core tests passed\n";

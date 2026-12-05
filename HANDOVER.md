@@ -1,6 +1,44 @@
-# PDW v5.5.6 2026 Release handover
+# PDW v5.5.7 2026 Release handover
 
-Updated: 4 December 2026 (v5.5.6 simulcast RF/DSP conditioning, Chase-ML soft-decision BCH recovery, Mojibake & lossless reassembly fixes, dual-arch verification)
+Updated: 5 December 2026 (v5.5.7 direct RTL-SDR USB FIFO drop elimination, simulcast Sync-1 null attenuation, exact zero-crossing slicer timing, edge reassembly fixes, dual-arch verification & 77-minute live soak)
+
+## Direct RTL-SDR USB FIFO drops, simulcast Sync-1 recovery & exact zero-crossing timing — 5 December 2026
+
+PDW v5.5.7 eliminates the silent hardware USB bulk FIFO drops, simulcast null
+Sync-1 frame misses, hysteresis-delayed zero-crossing bias, and remaining
+damaged-edge fragment/multipart splits diagnosed on live shared-xHCI VHF paging
+capture:
+
+- **Direct RTL-SDR async USB ring & digital AGC alignment (`utils/rtl_tcp_source.*`)**:
+  replaces `rtlsdr_read_async(..., 0, 32768)` with `32` buffers sized by IQ rate
+  (`ChooseRtlAsyncTransferBytes`: `65536` for `<= 320 kHz`, `131072` for
+  `<= 640 kHz`, `262144` for `> 640 kHz`), aligns optional `rtlsdr_set_agc_mode`
+  with manual/auto gain mode, and uses 64-bit `reserve()` arithmetic across
+  Win32 and x64. Hardware `rtlsdr_set_testmode(1)` verification on a shared
+  Intel USB 3.0 xHCI controller improved from `5` silent 4 KB RTL2832U FIFO
+  drops per 10 seconds at `1,024,000 sps` (`0 × 32768`) to `0` drops across
+  `60` continuous seconds at `256,000`–`288,000 sps` (`32 × 65536`) and `0`
+  steady-state drops at `1,024,000 sps` (`32 × 262144`).
+- **Simulcast null zero-attenuation (`utils/rtl_signal_conditioner.cpp`)**:
+  replaces `heldDemod_` stale-polarity holding with quadratic deep-null
+  zero-attenuation (`< 20%` RF envelope) plus the `+/-1.15 * nfmCutoffHz` FM
+  click clamp so alternating `Sync-1` transitions are never latched to stale
+  polarity during anti-phase simulcast nulls.
+- **Exact zero-crossing slicer & edge reassembly (`utils/audio_signal_core.*`, `sound_in.cpp`, `Flex.cpp`, `utils/multipart_message_reassembly_core.cpp`)**:
+  tracks exact `0.0` crossings across hysteresis with buffer-origin shifting,
+  prevents premature closing of full-frame (`w2 >= 84`) damaged FLEX
+  continuations without a terminator, and handles 1-byte corrupted post-`of`
+  edge separators and damaged-prefix trailing `X of Y)` markers without matching
+  ordinary prose.
+- **Validation**: `scripts/audit-release.ps1` passes, both `x64` and `Win32`
+  Release builds pass `48/48` CTests (including the new `256 kHz` simulcast-null
+  Sync-1 IQ fixture), and a `77`-minute content-free live `148.8125 MHz` soak
+  at `RtlSampleRate=256000` (`observe-receiver-health.ps1`, `223.7M` audio
+  samples, `n = 145` decoded rows) confirmed `drops = 0`, `resetDiscard = 0`,
+  `maxLagMs = 16`, heavy Mojibake reduced from `8.6%` (`80/932`) to `0.00%`
+  (`0/145`), `181–240`-char message errors reduced from `46.2%` to `0.0%`
+  (`0/11`), and split `fragmented=1` rows reduced from `4.2%` to `0.00%`
+  (`0/145`, with `10` cleanly assembled messages).
 
 ## Simulcast RF/DSP, Chase-ML BCH & lossless reassembly — 4 December 2026
 

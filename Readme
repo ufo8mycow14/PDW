@@ -6,7 +6,7 @@
 
 A modernised native Windows decoder for POCSAG, FLEX, ERMES, ACARS and MOBITEX.
 
-![Version](https://img.shields.io/badge/version-v5.5.6%202026%20Release-2E74B5)
+![Version](https://img.shields.io/badge/version-v5.5.7%202026%20Release-2E74B5)
 ![Status](https://img.shields.io/badge/status-development%20candidate%20awaiting%20validation-F0A000)
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D4)
 ![Architecture](https://img.shields.io/badge/architecture-x64%20%7C%20Win32-555555)
@@ -20,14 +20,14 @@ A modernised native Windows decoder for POCSAG, FLEX, ERMES, ACARS and MOBITEX.
 
 ## About PDW
 
-I am preparing **PDW v5.5.6 2026 Release** with R820T/R828D hardware IF blocker
-filtering, simulcast anti-phase FM click blanking, 2-FSK symbol-clock click
-gating, reliability-gated Chase-ML `BCH(32,21,6)` soft-decision recovery, clean
-CR/LF/control-byte normalization, and lossless hold-until-complete FLEX fragment
-and `"Part X of Y"` multipart reassembly, building on v5.5.5's USB SDR catalog
-handoff, SIMD DSP/UI speedups, and OpenSSL 3.5.10 refresh. Current build, dependency, packaging and
-acceptance evidence is tracked in `HANDOVER.md`. Stable publication remains
-subject to the documented release and signing gates.
+I am preparing **PDW v5.5.7 2026 Release** with rate-scaled 32-buffer direct
+RTL-SDR USB async transfers, RTL2832U digital AGC gain-mode alignment,
+deep-null quadratic zero-attenuation for simulcast `Sync-1` lock, exact
+`0.0` zero-crossing slicer timing, and edge-case FLEX/multipart continuation
+hardening, building on v5.5.6's R820T/R828D 250 kHz IF filtering, Chase-ML
+`BCH(32,21,6)` soft-decision recovery, and lossless reassembly. Current build,
+dependency, packaging and acceptance evidence is tracked in `HANDOVER.md`.
+Stable publication remains subject to the documented release and signing gates.
 
 PDW—Paging Decoder for Windows—is a native Windows application for receiving, decoding, displaying, filtering, logging and securely routing supported digital radio messages.
 
@@ -77,10 +77,10 @@ Configuration and decoder behaviour are shared between the builds. Native DLLs m
 
 ## Install on Windows
 
-I am validating **PDW v5.5.6 2026 Release** as the current maintenance release candidate.
+I am validating **PDW v5.5.7 2026 Release** as the current maintenance release candidate.
 There is no approved public download for this candidate. Trusted signing and
 the complete release/physical acceptance gates remain required for publication.
-The candidate installer is **PDW-v5.5.6-2026-Release-Setup.exe**. The guided Setup contains both
+The candidate installer is **PDW-v5.5.7-2026-Release-Setup.exe**. The guided Setup contains both
 architectures, keeps the executable, `PDW.INI`, Capcode Directory database, any
 existing legacy `filters.ini` recovery file, receivers, WAV files and logs
 together in one PDW folder, creates normal Windows shortcuts, preserves
@@ -96,7 +96,7 @@ uninstall. Use **Settings > General
 > I record current build, package and device evidence in `HANDOVER.md`; earlier
 > release results do not certify this candidate. Direct RTL-SDR needs no SDRSharp
 > or Airspy application. Content-free feedback can use
-> [the feedback form](https://github.com/ufo8mycow14/PDW/issues/new?template=pdw-v5.5.6-feedback.yml); never attach private
+> [the feedback form](https://github.com/ufo8mycow14/PDW/issues/new?template=pdw-v5.5.7-feedback.yml); never attach private
 > pager traffic, recordings, credentials, endpoint IDs or operator settings.
 
 Setup enforces Windows build 10586 as the technical API floor. Production use
@@ -305,17 +305,19 @@ PDW is being modernised conservatively.
 
 ### Current maintenance candidate
 
-PDW v5.5.6 builds on v5.5.5's USB SDR catalog handoff, SIMD FIR & ListView
-optimizations, and OpenSSL 3.5.10 refresh by adding 250 kHz hardware IF blocker
-filtering on R820T/R828D tuners, simulcast anti-phase FM click blanking, 2-FSK
-clock-slip click gating, Chase-ML `BCH(32,21,6)` soft-decision erasure recovery,
-control-character Mojibake fixes, and lossless hold-and-reassemble buffering for
-both FLEX fragments and `"Part X of Y"` multipart messages. Local rollout
+PDW v5.5.7 builds on v5.5.6's simulcast RF/DSP conditioning, Chase-ML soft BCH
+recovery, and lossless fragment/multipart reassembly by eliminating silent
+RTL2832U USB bulk FIFO drops (`32` rate-scaled async transfers and digital AGC
+alignment), replacing simulcast null polarity-hold with deep-null
+zero-attenuation for reliable `Sync-1` lock, computing exact linear `0.0`
+zero-crossings across slicer hysteresis, and hardening damaged full-frame FLEX
+continuations and edge-bracket `"Part X of Y"` parsing. Local rollout
 validation remains separate from signed public release promotion.
 
 | Version | Status | Highlights |
 | --- | --- | --- |
-| **PDW v5.5.6 2026 Release** | **Current maintenance candidate** | R820T/R828D 250 kHz IF filter, simulcast null/click blanker, Chase-ML soft-decision BCH recovery, CR/LF/control Mojibake fixes, and lossless FLEX & multipart reassembly. |
+| **PDW v5.5.7 2026 Release** | **Current maintenance candidate** | Rate-scaled 32-buffer RTL-SDR USB transfers, digital AGC alignment, simulcast deep-null zero-attenuation, exact zero-crossing slicer timing, and edge-case FLEX/multipart hardening. |
+| **PDW v5.5.6 2026 Release** | **4 December 2026 maintenance release** | R820T/R828D 250 kHz IF filter, simulcast null/click blanker, Chase-ML soft-decision BCH recovery, CR/LF/control Mojibake fixes, and lossless FLEX & multipart reassembly. |
 | **PDW v5.5.5 2026 Release** | **3 December 2026 maintenance release** | USB SDR catalog handoff, live dB gain preview, Message History -> Directory workflow, SIMD FIR & batch ListView speedups, ACARS/MOBITEX/ERMES regression tests, and OpenSSL 3.5.10. |
 | **PDW v5.5.4 2026 Release** | **25-28 November 2026 local release** | Direct-USB stall/crash recovery, 41-tap paging baseband filter, logical message-pane reflow, Add missing CSV import, and faster Capcode imports. |
 | **PDW v5.5.3 2026 Release** | **Local recovery candidate; acceptance in progress** | Direct RTL-SDR zero-PPM startup, automatic receiver recovery, retained audit repairs and security dependency refresh. |

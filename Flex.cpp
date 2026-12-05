@@ -568,7 +568,9 @@ void FLEX::showframe(int asa, int vsa)
 							((tailWord & 0x7fl) == 0x03) || ((tailWord & 0x7fl) == 0x00) ||
 							(((tailWord >> 7) & 0x7fl) == 0x03) || (((tailWord >> 7) & 0x7fl) == 0x00) ||
 							(((tailWord >> 14) & 0x7fl) == 0x03) || (((tailWord >> 14) & 0x7fl) == 0x00));
-						iContinuationFlag = tailHasTerminator ? 0 : (iContinuationFlag & 0x01);
+						const bool tailReachedFrameEnd = (w2 >= 84) && !tailHasTerminator;
+						iContinuationFlag = tailHasTerminator ? 0 :
+							(tailReachedFrameEnd ? 1 : (iContinuationFlag & 0x01));
 					}
 					else
 					{

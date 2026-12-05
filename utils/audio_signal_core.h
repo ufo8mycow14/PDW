@@ -62,6 +62,8 @@ public:
 	float CenteredSample(float sample) const;
 	float previousCentered() const;
 	void UpdatePreviousCentered(float centered);
+	void UpdatePreviousCentered(float centered, long currentIndex);
+	void ShiftSampleOrigin(double deltaSamples);
 	double InterpolateZeroCrossing(float previousCenteredSample,
 		float currentCentered, long currentIndex) const;
 	double ResyncLockedClock(double wantedCentre, double currentCentre,
@@ -84,6 +86,8 @@ private:
 	float recentMin_;
 	float prevCentered_;
 	bool havePrevCentered_;
+	bool haveLastZeroCrossing_;
+	double lastZeroCrossingPos_;
 	double clockTrimPpm_;
 };
 

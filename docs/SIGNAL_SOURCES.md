@@ -1,7 +1,7 @@
 # Radio, recording, and replay
 
 Open **Settings > Signal & radio > Signal source, receiver and replay** (or **Monitor > Radio and replay...**). These inputs are
-additional choices inside the same `PDW v5.5.6 2026 Release.exe`; no separate radio edition or service is required.
+additional choices inside the same `PDW v5.5.7 2026 Release.exe`; no separate radio edition or service is required.
 
 For direct RTL-SDR operation, I select the USB receiver source inside PDW; SDRSharp
 and Airspy applications are not required. In v5.5.3 I accept the RTL-SDR driver's
@@ -201,7 +201,7 @@ Use **Add receiver...** to import a matching-architecture `rtlsdr.dll` or
 `librtlsdr.dll`. PDW checks the PE architecture and required receive API, then
 copies the primary library and neighbouring DLL dependencies into a portable
 `Receivers\Custom` package. Existing compatible DLLs beside
-`PDW v5.5.6 2026 Release.exe` remain selectable as a legacy fallback. Arbitrary vendor
+`PDW v5.5.7 2026 Release.exe` remain selectable as a legacy fallback. Arbitrary vendor
 APIs are not loaded as if they were librtlsdr; those receivers can feed PDW
 through local/virtual audio or an RTL-TCP-compatible bridge.
 

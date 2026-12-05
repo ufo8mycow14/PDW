@@ -1,6 +1,6 @@
 # PDW product roadmap
 
-Updated: 4 December 2026
+Updated: 5 December 2026
 
 This is the concise delivery roadmap. `MODERNIZATION.md` contains the detailed
 technical strategy, while the root `HANDOVER.md` records exact repository,
@@ -12,17 +12,18 @@ Deliver one dependable Windows PDW application that keeps the proven legacy
 decoders, hardware paths, layout, and outputs while adding current Windows
 input, diagnostics, secure delivery, and maintainable test boundaries.
 
-## December maintenance release (v5.5.6)
+## December maintenance release (v5.5.7)
 
-PDW v5.5.6 builds on the 3 December v5.5.5 release (USB SDR handoff, live dB
-gain preview, complete Settings Center navigation, Message History -> Capcode
-Directory workflow, SIMD FIR & ListView speedups, ACARS/MOBITEX/ERMES fixture
-regressions, and OpenSSL 3.5.10) with 250 kHz R820T/R828D hardware IF blocker
-filtering, simulcast anti-phase FM click blanking, 2-FSK clock-slip protection,
-reliability-gated Chase-ML `BCH(32,21,6)` soft-decision erasure recovery,
-control-character Mojibake fixes, and lossless hold-until-complete FLEX fragment
-and `"Part X of Y"` multipart reassembly. Both x64 and Win32 build and pass all
-48 CTests locally and target Visual Studio 2026 (`v145`) in GitHub Actions CI.
+PDW v5.5.7 builds on the 4 December v5.5.6 release (250 kHz R820T/R828D
+hardware IF blocker filtering, simulcast FM click blanking, Chase-ML soft BCH
+recovery, Mojibake fixes, and lossless FLEX/multipart reassembly) by
+eliminating silent RTL2832U USB bulk FIFO drops with rate-scaled 32-buffer
+async transfers and digital AGC alignment, replacing simulcast null
+polarity-hold with deep-null zero-attenuation for `Sync-1` lock, tracking exact
+`0.0` zero-crossings across slicer hysteresis, and hardening damaged full-frame
+FLEX continuations and edge-bracket `"Part X of Y"` parsing. Both x64 and Win32
+build and pass all 48 CTests locally and target Visual Studio 2026 (`v145`) in
+GitHub Actions CI.
 
 The release work includes both portable packages and the combined Setup, exact
 commit provenance, current dependency review, signing and installation evidence.
@@ -67,12 +68,12 @@ delivery stages and do not establish acceptance of the current development tree.
 | Repository hygiene | File-by-file x64/Win32 audit complete; obsolete VC6/VS2017 state, caches, duplicate archive, and unused code/assets removed; CMake is authoritative | Enforce `scripts/audit-release.ps1` and repeat the review when adding native dependencies or release-only assets |
 | Local operations | Capcode Directory with CSV upsert/deduplication, independent lower-panel filtering, explicit multi-output routing, optional bounded history, loopback-only dashboard, one-way Local Gateway Outbox, spectrum/waterfall, isolated multi-channel workers, and optional RTL conditioning are implemented | Complete operator UI and physical multi-receiver/output acceptance without changing decoder behavior |
 | Named local-input profile | Public Beta 2 retains the explicit clean-install Adelaide FLEX profile, stable exact endpoint identity, fail-closed capture, default-No verified-backup apply action and passing automated installer/profile smoke; SDR# and VB-CABLE remain external | Collect licensed physical-workflow and dual native-UI feedback without changing operator data |
-| Release packaging | v5.5.6 metadata aligned; OpenSSL 3.5.10 & 48-test suite verified | Complete exact-commit CI, package/source-tamper, Setup, signing and acceptance gates |
+| Release packaging | v5.5.7 metadata aligned; OpenSSL 3.5.10 & 48-test suite verified | Complete exact-commit CI, package/source-tamper, Setup, signing and acceptance gates |
 | x64 | Full local v143 build and 38/38 tests pass before the November dependency refresh | Final clean-commit v145 CI and physical receiver/UI acceptance while keeping Win32 available |
 
 ## Safe integration sequence
 
-The v5.5.6 maintenance candidate is maintained on canonical `master`; publication
+The v5.5.7 maintenance candidate is maintained on canonical `master`; publication
 requires the gates recorded in `HANDOVER.md`. The approved
 interface, defaults, and legacy behavior remain authoritative. The `spiral` remote is
 fetch-only; work is selectively adopted and independently tested rather than

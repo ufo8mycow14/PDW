@@ -1818,7 +1818,7 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 						config_index=INDEX512;
 						clkt_hi = COURSE_CLKT_HI;
 						clkt_lo = COURSE_CLKT_LO;
-						g_enhancedAudioSlicer.UpdatePreviousCentered(centeredFloat);
+						g_enhancedAudioSlicer.UpdatePreviousCentered(centeredFloat, atb_ctr);
 						continue;
 					}
 				}
@@ -1838,7 +1838,7 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 						nSamples = 0;
 						pocbit=1250;
 						config_index=INDEX1200;
-						g_enhancedAudioSlicer.UpdatePreviousCentered(centeredFloat);
+						g_enhancedAudioSlicer.UpdatePreviousCentered(centeredFloat, atb_ctr);
 						continue;
 					}
 				}
@@ -1858,7 +1858,7 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 						nSamples = 0;
 						pocbit=1250;
 						config_index=INDEX2400;
-						g_enhancedAudioSlicer.UpdatePreviousCentered(centeredFloat);
+						g_enhancedAudioSlicer.UpdatePreviousCentered(centeredFloat, atb_ctr);
 						continue;
 					}
 				}                
@@ -1885,6 +1885,11 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 		else bMode_IDLE = true;
 
 		atb_len++; // Keep count of number of 1/0 samples.
+
+		// Update the true 0.0 crossing tracker before hysteresis edge resync so
+		// InterpolateZeroCrossing sees the exact zero crossing even when hysteresis
+		// triggers on the same sample or several samples later.
+		g_enhancedAudioSlicer.UpdatePreviousCentered(centeredFloat, atb_ctr);
 
 		// Resync on 0/1 and 1/0 crossings.
 		if (enhancedRtlPaging)
@@ -1948,7 +1953,6 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 			}
 			atb_len=0;
 		}
-		g_enhancedAudioSlicer.UpdatePreviousCentered(centeredFloat);
 
 		// If found 1600/3200 crossover point, increment counter to skip unreadable data.
 		// This unreadble data consists of around 80 bits of (3200 baud) two/four level data.
@@ -2046,6 +2050,7 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 		}
 	} // endof main "for" loop.
 	if (WatchCtr != -1) WatchCtr -= static_cast<double>(LenAudioBuffer);
+	g_enhancedAudioSlicer.ShiftSampleOrigin(static_cast<double>(LenAudioBuffer));
 }
 
 /* MOBITEX To Bits
@@ -2130,6 +2135,7 @@ void MOBITEX_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 		}
 	} // endof main "for" loop.
 	if (WatchCtr != -1) WatchCtr = WatchCtr - (double)LenAudioBuffer;
+	g_enhancedAudioSlicer.ShiftSampleOrigin(static_cast<double>(LenAudioBuffer));
 }
 
 
@@ -2244,6 +2250,8 @@ void ERMES_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 		atb_value = val;
 		atb_len++;
 
+		g_enhancedAudioSlicer.UpdatePreviousCentered(centeredFloat, atb_ctr);
+
 		const float adaptiveHyst = (std::max)(0.015f, g_enhancedAudioSlicer.state().envelope * 0.20f);
 		const bool fallingEdge = (centeredFloat < -adaptiveHyst) && (atb_bit == high_audio);
 		const bool risingEdge = !fallingEdge && (centeredFloat > adaptiveHyst) && (atb_bit == low_audio);
@@ -2267,7 +2275,6 @@ void ERMES_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 			}
 			atb_len = 0;
 		}
-		g_enhancedAudioSlicer.UpdatePreviousCentered(centeredFloat);
 
 		if (WatchCtr - atb_ctr < 1 && WatchCtr != -1)
 		{
@@ -2287,6 +2294,7 @@ void ERMES_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 		}
 	}
 	if (WatchCtr != -1) WatchCtr = WatchCtr - (double)LenAudioBuffer;
+	g_enhancedAudioSlicer.ShiftSampleOrigin(static_cast<double>(LenAudioBuffer));
 }
 
 // Sets the correct audio input configuration based on users selection from Interface dialog.

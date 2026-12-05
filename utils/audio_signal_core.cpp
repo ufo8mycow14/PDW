@@ -79,6 +79,8 @@ AdaptiveSlicer::AdaptiveSlicer(const AdaptiveSlicerConfig& config)
 	  recentMin_(0.0f),
 	  prevCentered_(0.0f),
 	  havePrevCentered_(false),
+	  haveLastZeroCrossing_(false),
+	  lastZeroCrossingPos_(0.0),
 	  clockTrimPpm_(0.0)
 {
 	Reset();
@@ -96,6 +98,8 @@ void AdaptiveSlicer::Reset()
 	recentMin_ = 0.0f;
 	prevCentered_ = 0.0f;
 	havePrevCentered_ = false;
+	haveLastZeroCrossing_ = false;
+	lastZeroCrossingPos_ = 0.0;
 	clockTrimPpm_ = 0.0;
 }
 
@@ -177,15 +181,50 @@ void AdaptiveSlicer::UpdatePreviousCentered(float centered)
 	havePrevCentered_ = true;
 }
 
+void AdaptiveSlicer::UpdatePreviousCentered(float centered, long currentIndex)
+{
+	if (havePrevCentered_ &&
+		((prevCentered_ <= 0.0f && centered > 0.0f) ||
+		 (prevCentered_ >= 0.0f && centered < 0.0f)))
+	{
+		const double delta = static_cast<double>(centered) -
+			static_cast<double>(prevCentered_);
+		const double fraction = (std::fabs(delta) >= 1.0e-6)
+			? Clamp(static_cast<float>(-static_cast<double>(prevCentered_) / delta),
+				0.0f, 1.0f)
+			: 0.5;
+		lastZeroCrossingPos_ = static_cast<double>(currentIndex - 1) + fraction;
+		haveLastZeroCrossing_ = true;
+	}
+	prevCentered_ = centered;
+	havePrevCentered_ = true;
+}
+
+void AdaptiveSlicer::ShiftSampleOrigin(double deltaSamples)
+{
+	if (haveLastZeroCrossing_)
+	{
+		lastZeroCrossingPos_ -= deltaSamples;
+		if (lastZeroCrossingPos_ < -12.0) haveLastZeroCrossing_ = false;
+	}
+}
+
 double AdaptiveSlicer::InterpolateZeroCrossing(float previousCenteredSample,
 	float currentCentered, long currentIndex) const
 {
+	// Hysteresis triggers a few samples after the waveform actually crossed 0.0,
+	// so prefer the true interpolated 0.0 crossing recorded on sign change when
+	// it occurred within the recent edge window.
+	if (haveLastZeroCrossing_ &&
+		static_cast<double>(currentIndex) >= lastZeroCrossingPos_ &&
+		(static_cast<double>(currentIndex) - lastZeroCrossingPos_) <= 12.0)
+	{
+		return lastZeroCrossingPos_;
+	}
 	if (!havePrevCentered_) return static_cast<double>(currentIndex);
 	const double delta = static_cast<double>(currentCentered) -
 		static_cast<double>(previousCenteredSample);
 	if (std::fabs(delta) < 1.0e-6) return static_cast<double>(currentIndex);
-	// Project linearly from previous sample (currentIndex - 1) to 0.0 crossing
-	// so Schmitt-trigger hysteresis never introduces timing phase lag.
 	const double fraction = Clamp(
 		static_cast<float>(-static_cast<double>(previousCenteredSample) / delta),
 		0.0f, 1.0f);

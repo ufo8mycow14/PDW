@@ -1,5 +1,32 @@
 # Changelog
 
+## PDW v5.5.7 2026 Release
+
+**5 December 2026 - direct RTL-SDR USB bulk FIFO drop elimination, simulcast Sync-1 null recovery, exact zero-crossing slicer timing, and edge reassembly fixes**
+
+### Fixed
+
+- **Silent RTL2832U USB bulk FIFO drops causing mid-frame FLEX symbol shifts, tail Mojibake, and `br=1601` split fragments**:
+  - Replaced hardcoded `rtlsdr_read_async(..., 0, 32768)` with `32` async USB buffers sized by IQ sample rate (`ChooseRtlAsyncTransferBytes`: `65536` bytes for `<= 320 kHz`, `131072` bytes for `<= 640 kHz`, `262144` bytes for `> 640 kHz`) in `utils/rtl_tcp_source.h` and `utils/rtl_tcp_source.cpp`, eliminating hardware 4 KB RTL2832U FIFO overflows on shared USB 3.0 xHCI host controllers.
+  - Dynamically resolved optional `rtlsdr_set_agc_mode` on the existing verified receiver `HMODULE` and aligned RTL2832U digital AGC with manual vs. automatic gain mode so keyed paging bursts do not pump digital gain when manual gain is active.
+  - Hardened `std::vector::reserve()` sizing in `utils/rtl_tcp_source.cpp` and `utils/rtl_signal_conditioner.cpp` with 64-bit arithmetic so larger Win32 async transfer buffers cannot overflow 32-bit `size_t`.
+- **Simulcast null Sync-1 frame misses (`utils/rtl_signal_conditioner.cpp`)**:
+  - Replaced `heldDemod_` stale-polarity holding during `< 30%` RF-envelope simulcast nulls with quadratic deep-null zero-attenuation (`< 20%` local carrier envelope) while retaining the `+/-1.15 * nfmCutoffHz` pre-resampler FM click clamp, preventing alternating `Sync-1` transitions from being locked to stale polarity across deep simulcast fades.
+- **Hysteresis-delayed slicer timing bias (`utils/audio_signal_core.h`, `utils/audio_signal_core.cpp`, `sound_in.cpp`)**:
+  - Tracked exact linear `0.0` sign-change zero crossings in `AdaptiveSlicer::UpdatePreviousCentered` (`ShiftSampleOrigin(LenAudioBuffer)` across buffer boundaries in `Audio_To_Bits` and `ERMES_To_Bits`) while keeping the 1-argument `UpdatePreviousCentered(float)` overload backwards-compatible, eliminating systematic positive phase bias introduced by hysteresis delay.
+- **Full-frame FLEX continuation & bit-error-damaged multipart edge markers (`Flex.cpp`, `utils/multipart_message_reassembly_core.cpp`)**:
+  - Kept BCH-damaged FLEX continuation headers open when the frame reaches full length (`w2 >= 84`) without a message terminator, preventing premature closing of 3-fragment chains.
+  - Recognized single-byte bit-error-corrupted separators after `of` inside edge brackets (e.g. `(Part 1 o.a2)`) and damaged-prefix trailing `... X of Y)` markers strictly at message end when preceded by a damaged token, without matching ordinary prose.
+
+### Added and Improved
+
+- **Expanded USB transfer, zero-crossing, simulcast-null, and damaged-marker regression tests**:
+  - Added unit and synthetic IQ regression coverage in `tests/rtl_tcp_source_tests.cpp` (`ChooseRtlAsyncTransferBytes`), `tests/audio_signal_core_tests.cpp` (exact zero-crossing recovery after hysteresis delay and buffer-origin shifts), `tests/multipart_message_reassembly_core_tests.cpp` (corrupted post-`of` separator, damaged-prefix trailing marker, and negative prose check), and `tests/flex_iq_fixture_tests.cpp` (`256 kHz` two-tower 6 Hz `0.96`-ratio simulcast interference across `Sync-1` and payload).
+
+### Security and Dependencies
+
+- Re-verified pinned **OpenSSL `3.5.10`**, **curl `8.23.0`** (Schannel), **libssh2 `1.11.1`** (WinCNG), **Inno Setup `6.7.4`**, **RTL-SDR Blog `V1.4.0`**, and **libwdi `1.5.1`** on 5 December 2026 (`docs/DEPENDENCY_SECURITY.md`); added `PDW v5.5.6 2026 Release.exe` predecessor cleanup in `installer/PDW.iss` and `tests/installer_smoke.ps1`.
+
 ## PDW v5.5.6 2026 Release
 
 **4 December 2026 - simulcast RF/DSP conditioning, Chase-ML soft-decision BCH recovery, Mojibake fixes and lossless fragment/multipart reassembly**

@@ -162,12 +162,28 @@ int main()
 			simulcastSlicer.SliceTwoLevel(-0.48f) == 3,
 			"flat idle run must not collapse dual-rail slicing thresholds");
 
-		// Sub-sample zero-crossing interpolation removes hysteresis phase delay.
+		// Sub-sample zero-crossing interpolation removes hysteresis phase delay
+		// both on direct 2-sample straddles and when hysteresis triggers several
+		// samples after the actual 0.0 crossing.
 		simulcastSlicer.UpdatePreviousCentered(-0.05f);
 		const double crossing = simulcastSlicer.InterpolateZeroCrossing(
 			simulcastSlicer.previousCentered(), 0.15f, 100);
 		Expect(std::fabs(crossing - 99.25) < 0.001,
 			"linear zero-crossing interpolation finds exact fractional sample");
+		{
+			AdaptiveSlicer rampSlicer;
+			rampSlicer.UpdatePreviousCentered(-0.03f, 20);
+			rampSlicer.UpdatePreviousCentered(0.01f, 21);  // true 0.0 crossing at 20.75
+			rampSlicer.UpdatePreviousCentered(0.04f, 22);
+			rampSlicer.UpdatePreviousCentered(0.08f, 23);  // hysteresis triggers 2 samples late
+			const double delayedCrossing = rampSlicer.InterpolateZeroCrossing(0.04f, 0.08f, 23);
+			Expect(std::fabs(delayedCrossing - 20.75) < 0.001,
+				"true zero-crossing tracker recovers exact 0.0 crossing after hysteresis delay");
+			rampSlicer.ShiftSampleOrigin(22.0); // buffer boundary shift -> crossing at -1.25
+			const double crossBufferCrossing = rampSlicer.InterpolateZeroCrossing(0.04f, 0.08f, 1);
+			Expect(std::fabs(crossBufferCrossing + 1.25) < 0.001,
+				"true zero-crossing tracker preserves accuracy across audio buffer boundaries");
+		}
 
 		// 2nd-order locked symbol clock converges on -554 ppm and +800 ppm rate drift.
 		for (double truePpm : { -554.0, 800.0 })
