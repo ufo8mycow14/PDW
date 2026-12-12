@@ -91,26 +91,17 @@ int g_sps=1600;
 int g_sps2=1600;
 int level=2;
 int syncs[8] = { 0x870C, 0x7B18, 0xB068, 0xDEA0, 0, 0, 0, 0x4C7C };
-//int syncs[8] = { 0x870C, 0x7B18, 0xB068, 0xDEA0, 0x22B4, 0xE9C4, 0x4C7C, 0x34DF };
 
 char phase;
 
 // When enabled, the reassembler buffers valid FLEX fragment chains so the
 // established display/routing path receives one completed message.
 static pdw::flex::FragmentReassembler g_flexFragmentReassembler(
-	64, 25000, MAX_STR_LEN - 1, 4096, 240000);
+	128, pdw::flex::FragmentWindowMs, MAX_STR_LEN - 1, 8192);
 
 static std::uint64_t FlexFragmentNowMs()
 {
-	// Keep the legacy GetTickCount import while extending its 32-bit wrap for
-	// the protocol-required four-minute fragment window. Decoder callbacks are
-	// serialized.
-	static DWORD previousTick = 0;
-	static std::uint64_t tickEpoch = 0;
-	const DWORD currentTick = GetTickCount();
-	if (currentTick < previousTick) tickEpoch += (static_cast<std::uint64_t>(1) << 32);
-	previousTick = currentTick;
-	return tickEpoch + currentTick;
+	return GetTickCount64();
 }
 
 
@@ -225,7 +216,7 @@ void FLEX::show_address(long int l, long int l2, bool bLongAddress)
 	// capcode is bad if it was derived from a word with uncorrectable
 	// errors or if it is less than zero
 
-	if ((l > 0x3fffffl) || (l2 > 0x3fffffl) || (capcode < 0))
+	if ((l > 0x3fffffl) || (bLongAddress && l2 > 0x3fffffl) || (capcode < 0))
 	{
 		strcpy(Current_MSG[MSG_CAPCODE], bLongAddress ? "?????????" : "???????");
 
@@ -604,7 +595,7 @@ void FLEX::showframe(int asa, int vsa)
 					else display_color(&Pane1, COLOR_MESSAGE);
 
 					// skip over header info (depends on fragment number)
-					if ((k > w1) || (iFragmentNumber != 0x03))
+					if (vt == MODE_SECURE || k > w1 || iFragmentNumber != 0x03)
 					{
 						c = (int) frame[k] & 0x7fl;
 						if ((c == 0x03 || c == 0x00) && stopOnTerminator) break;
@@ -668,7 +659,7 @@ void FLEX::showframe(int asa, int vsa)
 					else
 					{
 						flexFragmentResult =
-							g_flexFragmentReassembler.ObserveDamagedHeaderCandidate(observation, 6000);
+							g_flexFragmentReassembler.ObserveDamagedHeaderCandidate(observation);
 					}
 					bFlexAssembledCopyReady = flexFragmentResult.assembled;
 				}
@@ -899,6 +890,8 @@ void FLEX::showframe(int asa, int vsa)
 					(pdw::flex::ShouldHoldOriginalFragment(flexFragmentResult.status) ||
 					 flexFragmentResult.heldInBuffer);
 				if (suppressOriginalFlex) SuppressCurrentMessage();
+				else if (flexFragmentResult.status == pdw::flex::FRAGMENT_CONFLICT ||
+					flexFragmentResult.status == pdw::flex::FRAGMENT_CAPACITY_REACHED) ShowIncompleteFlexMessage();
 				else ShowMessage();
 				if (bFlexAssembledCopyReady)
 				{
@@ -1112,8 +1105,6 @@ void frame_flex(char gin)
 	extern double rcv_clkt_hi;
 	extern double rcv_clkt_fl;
 
-//	unsigned int sup[4] = { 0x870C, 0xA6C6, 0xAAAA, 0x78F3 };	// Main (1600) sync-code
-
 	char sync[64];
 	
 	extern FLEX phase_A, phase_B, phase_C, phase_D;
@@ -1130,14 +1121,6 @@ void frame_flex(char gin)
 	if (gin < 2) slr[3] |= 0x0001;
 	if (flexSyncBitCount < 64 && ++flexSyncBitCount < 64) return;
 
-//	FILE* pTest=NULL;
-//
-//	if ((pTest = fopen("test.txt", "a")) != NULL)
-//	{
-//		fwrite(gin < 2 ? "1" : "0", 1, 1, pTest);
-//		fclose(pTest);
-//	}
-
 	if (flex_blk == 0) // Need sync-up, or just end of transmission?
 	{
 		if (flex_timer)
@@ -1152,153 +1135,44 @@ void frame_flex(char gin)
 		// center portion always the same
 		nh = nOnes(slr[1] ^ SYNC1) + nOnes(slr[2] ^ SYNC2);
 
-		const bool invertedCandidate = nh > 30 && nOnes(slr[0] ^ slr[3] ^ 0xFFFF) < 2;
-		const int firstWord = slr[0] ^ (invertedCandidate ? 0xFFFF : 0);
-		const int lastWord = slr[3] ^ (invertedCandidate ? 0xFFFF : 0);
-		if (invertedCandidate) nh = 0;
-
-		// NOTE: STILL MISSING SEVERAL REFLEX SYNC UPS
-		// sync up with 1 or less mismatched bits out of center 32
-		// AND 2 or less mismatched bits out of outside 32
-		if (nh < 2)   // guessing we've gotten sync up...
+		const bool invertedCandidate = nh >= 30;
+		const int centreErrors = invertedCandidate ? 32 - nh : nh;
+		if (centreErrors <= 2)
 		{
-//			nh = nOnes(slr[0] ^ slr[3]);
-			if (nOnes(slr[0] ^ slr[3] ^ 0xFFFF) < 2)
+			const int firstWord = slr[0] ^ (invertedCandidate ? 0xFFFF : 0);
+			const int lastWord = slr[3] ^ (invertedCandidate ? 0xFFFF : 0);
+			int speed = -1;
+			for (int candidate = 0; candidate < 8; ++candidate)
 			{
-				int speed;
-				for (speed=0; speed<8; speed++)
+				if (!syncs[candidate]) continue;
+				const int errors = centreErrors + nOnes(firstWord ^ syncs[candidate]) +
+					nOnes(lastWord ^ ~syncs[candidate]);
+				if (errors > 2) continue;
+				if (speed != -1) return;
+				speed = candidate;
+			}
+			if (speed == -1)
+			{
+				if (centreErrors < 2 && nOnes(slr[0] ^ slr[3] ^ 0xFFFF) < 2)
 				{
-					if (syncs[speed] && (nOnes(firstWord ^ syncs[speed]) + nOnes(lastWord ^ ~syncs[speed])) < 2)
-					{
-						if ((speed & 0x03) == 0)
-						{
-							if (!Profile.flex_1600) return;		// FLEX-1600
-							else flex_speed = STAT_FLEX1600;
-						}
-						else if ((speed & 0x03) == 0x03)
-						{
-							if (!Profile.flex_6400) return;		// FLEX-6400
-							else flex_speed = STAT_FLEX6400;
-						}
-						else
-						{
-							if (!Profile.flex_3200) return;		// FLEX-3200
-							else flex_speed = STAT_FLEX3200;
-						}
-
-						if (invertedCandidate) InvertData();
-						bFlexActive = true;
-						flex_timer  = 20;
-
-						g_sps   = (speed & 0x01) ? 3200 : 1600;
-						level   = (speed & 0x02) ? 4 : 2;
-						bReflex = (speed & 0x04) ? true : false;
-
-						if (g_sps == 3200) g_sps2 = 3200;
-
-						break;
-					}
-				}
-				if (speed == 8)		// At this point, we should have a valid FLEX-sync, but no match
-				{					// in loop above. So let's show as unknown sync header :
 					display_color(&Pane1, COLOR_MISC);
 					display_line(&Pane1);
-					sprintf(sync, " UNKNOWN SYNC HEADER : %hX %hX %hX %hX", slr[0], slr[1], slr[2], slr[3]);
+					sprintf_s(sync, " UNKNOWN SYNC HEADER : %hX %hX %hX %hX", slr[0], slr[1], slr[2], slr[3]);
 					display_show_strV2(&Pane1, sync);
 					display_line(&Pane1);
-
-					return;
 				}
+				return;
 			}
-			else return;
-/*
-			if ((nOnes(slr[0] ^ 0x870C) + nOnes(slr[3] ^ 0x78F3)) < 3)	// FLEX 2-level 1600
-			{
-				if (Profile.flex_1600)	// 1000011100001100-0111100011110011
-				{
-					bFlexActive = true;
-					flex_timer = 21;
-					g_sps = 1600;
-					flex_speed = STAT_FLEX1600;
-					level = 2;
-					bReflex = false;
-				}
-				else return;
-			}
-			else if ((nOnes(slr[0] ^ 0xB068) + nOnes(slr[3] ^ 0x4F97)) < 3)	// FLEX 4-level 3200
-			{
-				if (Profile.flex_3200)	// 1011000001101000-0100111110010111
-				{
-					bFlexActive = true;
-					flex_timer = 20;  // 2 seconds
-					g_sps = 1600;
-					flex_speed = STAT_FLEX3200;
-					level = 4;
-					bReflex = false;
-				}
-				else return;
-			}
-			else if ((nOnes(slr[0] ^ 0xDEA0) + nOnes(slr[3] ^ 0x215F)) < 3)	// FLEX 4-level 6400
-			{
-				if (Profile.flex_6400)	// 1101111010100000-0010000101011111
-				{
-					bFlexActive = true;
-					flex_timer = 20;  // 2 seconds
-					g_sps = 3200;
-					g_sps2 = 3200;
-					flex_speed = STAT_FLEX6400;
-					level = 4;
-					bReflex = false;
-				}
-				else return;
-			}
-			else if ((nOnes(slr[0] ^ 0x7B18) + nOnes(slr[3] ^ 0x84E7)) < 3)	// FLEX 2-level 3200
-			{
-				if (Profile.flex_3200)	// 0111101100011000-1000010011100111
-				{
-					bFlexActive = true;
-					flex_timer = 20;	// 2 seconds
-					g_sps = 3200;
-					g_sps2 = 3200;
-					flex_speed = STAT_FLEX3200;
-					level = 2;
-					bReflex = false;
-				}
-				else return;
-			}
-			else if ((nOnes(slr[0] ^ 0x4C7C) + nOnes(slr[3] ^ 0xB383)) < 3)	// REFLEX 4-level 6400
-			{
-				if (Profile.flex_3200)	// 0100110001111100-1011001110000011
-				{
-					bFlexActive = true;
-					flex_timer = 20;  // 2 seconds
-					g_sps = 3200;
-					g_sps2 = 3200;
-					flex_speed = STAT_FLEX6400;
-					level = 4;
-					bReflex = true;
-				}
-				else return;
-			}
-			else if (((slr[0] ^ slr[3]) & 0xFFFF) == 0xFFFF)
-			{
-				bFlexActive = true;
-				flex_timer = 20;  // 2 seconds
-				g_sps = 3200;
-				g_sps2 = 3200;
-				flex_speed = STAT_FLEX3200;
-				level = 2;
-				bReflex = true;
-
-				display_color(&Pane1, COLOR_MISC);
-				display_line(&Pane1);
-				sprintf(sync, " UNKNOWN SYNC HEADER : %X %X %X %X", slr[0], slr[1], slr[2], slr[3]);
-				display_show_strV2(&Pane1, sync);
-				display_line(&Pane1);
-				display_line(&Pane1);
-			}
-			else return;
-*/
+			const int mode = speed & 3;
+			if (!(mode == 0 ? Profile.flex_1600 : mode == 3 ? Profile.flex_6400 : Profile.flex_3200)) return;
+			flex_speed = mode == 0 ? STAT_FLEX1600 : mode == 3 ? STAT_FLEX6400 : STAT_FLEX3200;
+			if (invertedCandidate) InvertData();
+			bFlexActive = true;
+			flex_timer = 20;
+			g_sps = (speed & 1) ? 3200 : 1600;
+			level = (speed & 2) ? 4 : 2;
+			bReflex = (speed & 4) != 0;
+			if (g_sps == 3200) g_sps2 = 3200;
 			// Commit the holdoff only after a supported, enabled header has
 			// passed both outer-word checks. A centre-only match in noise
 			// must not manufacture a FIW, frame or decoder error statistics.

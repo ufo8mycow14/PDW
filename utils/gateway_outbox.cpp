@@ -147,9 +147,7 @@ namespace
 		event.source = "PDW local decoder";
 		if (synthetic)
 		{
-			event.frequencyHz = 148337500;
-			event.frequencyProvenance = "synthetic_fixture";
-			event.frequencyEffectiveUtc = decoded.timestamp;
+			event.frequencyProvenance = "synthetic_no_receiver";
 		}
 		else if (Profile.audioSource == AUDIO_SOURCE_RTL_TCP ||
 			Profile.audioSource == AUDIO_SOURCE_RTL_SDR)

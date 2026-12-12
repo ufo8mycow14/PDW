@@ -18,7 +18,7 @@ function fixture(index) {
     return {
         timestamp: new Date(Date.UTC(2026, 11, 12, 4, 18, 25) - index * 68000).toISOString(),
         mode, address: String(9000000 + index), address_name: name, agency, message,
-        message_type: 'ALPHA', filtered: index % 4 === 0, filter_label: 'Training', assembled: index === 1
+        message_type: 'ALPHA', filtered: index % 4 === 0, filter_label: 'Training', assembled: index === 1, fragmented: index === 2
     };
 }
 
@@ -97,7 +97,9 @@ async function check(browser, origin) {
     await page.locator('#pause').click();
     await first.getByText('North Station').waitFor();
     assert.equal(await page.locator('#rows tr').count(), 50);
-    for (const width of [1366, 768, 375, 320]) {
+    await page.locator('#rows tr').nth(1).getByText('Joined', { exact: true }).waitFor();
+    await page.locator('#rows tr').nth(2).getByText('Incomplete', { exact: true }).waitFor();
+    for (const width of [1366, 1185, 1024, 897, 768, 609, 375, 320]) {
         for (const theme of ['light', 'dark']) await checkLayout(page, width, theme);
         assert.equal(await page.getByRole('table').getByRole('columnheader').count(), 5);
         assert.equal(await first.getByRole('cell').count(), 5);
@@ -130,6 +132,8 @@ async function check(browser, origin) {
     await page.locator('#newer').click();
     await first.getByText('9000000').waitFor();
     await page.locator('#protocol').selectOption('FLEX');
+    await page.getByLabel('Assembly').selectOption('incomplete');
+    await page.getByRole('combobox', { name: 'Received' }).selectOption('24');
     await page.locator('#filtered').check();
     const slow = page.waitForRequest(request => new URL(request.url()).searchParams.get('q') === 'slow');
     await search.fill('slow');
@@ -140,6 +144,8 @@ async function check(browser, origin) {
     release();
     assert.equal(await first.locator('b').count(), 0);
     assert.equal(requests.at(-1).get('protocol'), 'FLEX');
+    assert.equal(requests.at(-1).get('assembly'), 'incomplete');
+    assert.equal(requests.at(-1).get('hours'), '24');
     assert.equal(requests.at(-1).get('filtered'), '1');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
     await search.fill('empty');
@@ -148,6 +154,8 @@ async function check(browser, origin) {
     await first.getByText('9000000').waitFor();
     assert.equal(await search.inputValue(), '');
     assert.equal(await page.locator('#protocol').inputValue(), '');
+    assert.equal(await page.locator('#assembly').inputValue(), '');
+    assert.equal(await page.locator('#hours').inputValue(), '');
     assert.equal(await page.locator('#filtered').isChecked(), false);
     assert.equal(await page.evaluate(() => document.activeElement.id), 'q');
     await page.keyboard.press('Tab');

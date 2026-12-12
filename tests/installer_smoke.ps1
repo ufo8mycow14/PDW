@@ -12,8 +12,7 @@ $setupPath = (Resolve-Path -LiteralPath $Setup).Path
 $sourceRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $preserveFixture = Join-Path $PSScriptRoot "fixtures\installer\PDW-upgrade-preserve.INI"
 $standardProfile = Join-Path $sourceRoot "packaging\PDW.INI"
-$adelaideProfile = Join-Path $sourceRoot "packaging\PDW-Adelaide-FLEX.INI"
-foreach ($required in @($preserveFixture, $standardProfile, $adelaideProfile)) {
+foreach ($required in @($preserveFixture, $standardProfile)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "Required installer smoke input is missing: $required"
     }
@@ -38,7 +37,7 @@ $displayName = Read-StringMacro "PDW_DISPLAY_VERSION"
 $productVersion = Read-StringMacro "PDW_VERSION_STRING"
 $resourceVersion = Read-StringMacro "PDW_VERSION_RESOURCE_STRING"
 $standardProfileHash = (Get-FileHash -LiteralPath $standardProfile -Algorithm SHA256).Hash
-$adelaideProfileHash = (Get-FileHash -LiteralPath $adelaideProfile -Algorithm SHA256).Hash
+if ([IO.File]::ReadAllText($standardProfile) -cnotmatch '\A\[PDW\](?:\r?\n)?\z') { throw 'Unexpected fresh settings.' }
 $sourceCommitText = & git -C $sourceRoot rev-parse HEAD
 if ($LASTEXITCODE -ne 0) {
     throw "Unable to resolve the source commit for installer provenance smoke."
@@ -101,7 +100,7 @@ function Invoke-Setup {
         [string]$Architecture,
         [Parameter(Mandatory = $true)]
         [string]$InstallDirectory,
-        [ValidateSet("standard", "adelaide-flex")]
+        [ValidateSet("standard")]
         [string]$Profile = "",
         [switch]$UseInstalledArchitecture
     )
@@ -321,12 +320,12 @@ function Assert-InstalledApplication {
     return $version
 }
 
-function Assert-InvalidProfileRejected {
-    $installDirectory = Join-Path $root "invalid-profile"
-    $log = Join-Path $root "setup-invalid-profile.log"
+function Assert-InvalidProfileRejected([string]$InvalidProfile) {
+    $installDirectory = Join-Path $root "invalid-$InvalidProfile"
+    $log = Join-Path $root "setup-invalid-$InvalidProfile.log"
     $arguments = @(
         "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOICONS",
-        "/ARCH=Win32", "/PROFILE=not-a-profile",
+        "/ARCH=Win32", "/PROFILE=$InvalidProfile",
         ('/DIR="' + $installDirectory + '"'), ('/LOG="' + $log + '"')
     )
     $process = Start-Process -FilePath $setupPath -ArgumentList $arguments -Wait -PassThru
@@ -404,7 +403,7 @@ function Test-Architecture([string]$Architecture, [uint16]$ExpectedMachine) {
         Set-Content -LiteralPath $predecessorExecutable -Value "synthetic predecessor executable" -Encoding Ascii
     }
 
-    Invoke-Setup $Architecture $standardDirectory "adelaide-flex"
+    Invoke-Setup $Architecture $standardDirectory "standard"
     foreach ($path in $operatorHashes.Keys) {
         Assert-FileHash $path $operatorHashes[$path] "Upgrade changed operator data for $Architecture."
     }
@@ -425,25 +424,25 @@ function Test-Architecture([string]$Architecture, [uint16]$ExpectedMachine) {
         Assert-FileHash $path $operatorHashes[$path] "Uninstall changed operator data for $Architecture."
     }
 
-    $adelaideDirectory = Join-Path $root "$Architecture-adelaide-flex"
-    Invoke-Setup $Architecture $adelaideDirectory "adelaide-flex"
-    [void](Assert-InstalledApplication $Architecture $ExpectedMachine $adelaideDirectory)
-    $adelaideIni = Join-Path $adelaideDirectory "PDW.INI"
-    Assert-FileHash $adelaideIni $adelaideProfileHash `
-        "Clean Adelaide profile install used the wrong PDW.INI for $Architecture."
-    $namedDatabase = Join-Path $adelaideDirectory "pdw-history.sqlite3"
+    $namedDirectory = Join-Path $root "$Architecture-legacy-profile"
+    New-Item -ItemType Directory -Path $namedDirectory | Out-Null
+    $namedIni = Join-Path $namedDirectory "PDW.INI"
+    Set-Content -LiteralPath $namedIni -Encoding Ascii -Value "[PDW]`r`nRtlFrequencyHz=1000000`r`n[InputProfile]`r`nPresetId=sdrsharp-vbcable-adelaide-flex-v1"
+    $namedHash = (Get-FileHash -LiteralPath $namedIni -Algorithm SHA256).Hash
+    $namedDatabase = Join-Path $namedDirectory "pdw-history.sqlite3"
     Set-Content -LiteralPath $namedDatabase -Value "synthetic named-profile Capcode Directory" -Encoding Ascii
     $namedDatabaseHash = (Get-FileHash -LiteralPath $namedDatabase -Algorithm SHA256).Hash
 
-    Invoke-Setup $Architecture $adelaideDirectory "standard"
-    Assert-FileHash $adelaideIni $adelaideProfileHash `
-        "Opposite-profile reinstall replaced the Adelaide PDW.INI for $Architecture."
+    Invoke-Setup $Architecture $namedDirectory "standard"
+    [void](Assert-InstalledApplication $Architecture $ExpectedMachine $namedDirectory)
+    Assert-FileHash $namedIni $namedHash `
+        "Setup replaced the existing receiver settings for $Architecture."
     Assert-FileHash $namedDatabase $namedDatabaseHash `
-        "Opposite-profile reinstall changed the Capcode Directory for $Architecture."
-    Invoke-Uninstall $adelaideDirectory
-    Assert-AppOwnedFilesRemoved $adelaideDirectory $Architecture
-    Assert-FileHash $adelaideIni $adelaideProfileHash `
-        "Uninstall changed the Adelaide PDW.INI for $Architecture."
+        "Setup changed the Capcode Directory for $Architecture."
+    Invoke-Uninstall $namedDirectory
+    Assert-AppOwnedFilesRemoved $namedDirectory $Architecture
+    Assert-FileHash $namedIni $namedHash `
+        "Uninstall changed the pre-existing PDW.INI for $Architecture."
     Assert-FileHash $namedDatabase $namedDatabaseHash `
         "Uninstall changed the Capcode Directory for $Architecture."
 
@@ -452,7 +451,7 @@ function Test-Architecture([string]$Architecture, [uint16]$ExpectedMachine) {
         Machine = ("0x{0:X4}" -f $ExpectedMachine)
         Version = $standardVersion.ProductVersion
         StandardProfile = "Passed"
-        AdelaideProfile = "Passed"
+        LegacyProfilePreserved = "Passed"
         DefaultUpgradeArchitecture = "Passed"
         UpgradePreservation = "Passed"
         CapcodeDirectoryPreservation = "Passed"
@@ -681,5 +680,6 @@ Test-ArchitectureMarkerWriteRollback
 Test-CleanArchitectureMarkerWriteFailure
 Test-FinalDirectoryArchitectureRefresh
 Test-CrossArchitectureReceiverBackup
-Assert-InvalidProfileRejected
+Assert-InvalidProfileRejected "not-a-profile"
+Assert-InvalidProfileRejected "adelaide-flex"
 Assert-InvalidArchitectureRejected

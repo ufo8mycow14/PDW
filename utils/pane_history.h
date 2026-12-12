@@ -4,8 +4,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <deque>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -33,15 +33,19 @@ class PaneHistory
 	struct Anchor { std::uint64_t id; int offset; };
 
 	Line pending_;
+	std::vector<Line> message_;
+	bool batching_ = false;
+	bool separator_ = false;
 	std::deque<Line> lines_;
 	std::deque<Anchor> visible_;
 	std::size_t retainedCells_ = 0;
 	std::uint64_t sequence_ = 0;
 	int columns_ = 0;
+	int head_ = 0;
 
 	static int Indent(int desired, int width)
 	{
-		return desired <= width - 8 ? desired : 0;
+		return desired <= width - 8 && (desired < 16 || desired <= width - 24) ? desired : 0;
 	}
 
 	static void Wrap(const Line& line, int width, std::vector<Row>& rows)
@@ -55,33 +59,19 @@ class PaneHistory
 			int end = (std::min)(length, begin + width - indent);
 			if (end < length && line.wrapWords && line.cells[end].text != ' ')
 			{
-				for (int pos = end - 1; pos > begin && pos >= line.bodyStart; --pos)
+				for (int pos = end - 1; pos > begin; --pos)
 					if (line.cells[pos].text == ' ') { end = pos; break; }
 			}
 			rows.push_back({&line, begin, end, indent});
 			begin = end;
-			if (line.wrapWords && begin >= line.bodyStart)
+			if (line.wrapWords)
 				while (begin < length && line.cells[begin].text == ' ') ++begin;
 		} while (begin < length);
 	}
 
-	std::vector<Row> Tail(int width, int capacity) const
-	{
-		std::vector<Row> result, parts;
-		for (auto line = lines_.rbegin(); line != lines_.rend() && static_cast<int>(result.size()) < capacity; ++line)
-		{
-			parts.clear();
-			Wrap(*line, width, parts);
-			const auto take = (std::min)(parts.size(), static_cast<std::size_t>(capacity) - result.size());
-			result.insert(result.end(), parts.rbegin(), parts.rbegin() + take);
-		}
-		std::reverse(result.begin(), result.end());
-		return result;
-	}
-
 	void Write(const PaneSurface& surface, int index, const Row& row)
 	{
-		const auto offset = static_cast<std::size_t>(index) * surface.stride;
+		const auto offset = static_cast<std::size_t>(Slot(index, surface.capacity)) * surface.stride;
 		char* text = surface.text + offset;
 		unsigned char* colors = surface.colors + offset;
 		std::fill_n(text, row.indent, ' ');
@@ -94,16 +84,36 @@ class PaneHistory
 		}
 		text[dest] = '\0';
 		colors[dest] = surface.endColor;
-		visible_.push_back({row.line->id, row.begin});
 	}
 
 public:
+	std::vector<std::string> RecentLines(std::size_t limit, std::size_t byteBudget) const
+	{
+		std::vector<std::string> snapshot;
+		snapshot.reserve((std::min)(limit, lines_.size()));
+		for (auto line = lines_.begin(); line != lines_.end() && limit; ++line)
+		{
+			if (line->cells.empty()) continue;
+			if (line->cells.size() > byteBudget) break;
+			byteBudget -= line->cells.size();
+			--limit;
+			snapshot.emplace_back();
+			auto& text = snapshot.back();
+			text.reserve(line->cells.size());
+			for (const auto& cell : line->cells) text.push_back(cell.text);
+		}
+		return snapshot;
+	}
+
 	int Columns() const { return columns_; }
+	int Slot(int row, int capacity) const { return capacity > 0 && row >= 0 ? (head_ + row) % capacity : 0; }
 	int Rows() const { return static_cast<int>(visible_.size()); }
 	int Position() const { return pending_.firstIndent + static_cast<int>(pending_.cells.size()); }
 	void Append(char text, unsigned char color) { pending_.cells.push_back({text, color}); }
 	void BeginIndented(int indent) { pending_.firstIndent = (std::max)(0, indent); }
 	void ClearPending() { pending_ = Line{}; }
+	void BeginMessage() { batching_ = true; separator_ = false; }
+	void Separate() { separator_ = !lines_.empty(); }
 
 	int Resize(const PaneSurface& surface, int columns, int top)
 	{
@@ -111,52 +121,74 @@ public:
 		if (columns == columns_) return top;
 		const Anchor anchor = top >= 0 && top < Rows() ? visible_[top] : Anchor{};
 		columns_ = columns;
-		const auto rows = Tail(columns_, surface.capacity);
+		head_ = 0;
 		visible_.clear();
-		int mapped = 0;
-		for (int index = 0; index < static_cast<int>(rows.size()); ++index)
+		int mapped = top > 0 ? surface.capacity - 1 : 0;
+		std::vector<Row> rows;
+		for (const auto& line : lines_)
 		{
-			const Row& row = rows[index];
-			Write(surface, index, row);
-			if (row.line->id < anchor.id || (row.line->id == anchor.id && row.begin <= anchor.offset)) mapped = index;
+			rows.clear();
+			Wrap(line, columns_, rows);
+			for (const auto& row : rows)
+			{
+				if (line.id == anchor.id && row.begin <= anchor.offset) mapped = Rows();
+				Write(surface, Rows(), row);
+				visible_.push_back({line.id, row.begin});
+				if (Rows() == surface.capacity) break;
+			}
+			if (Rows() == surface.capacity) break;
 		}
-		return top < 0 ? top : mapped;
+		return top < 0 ? top : (std::min)(mapped, (std::max)(0, Rows() - 1));
 	}
 
 	int Finish(const PaneSurface& surface, int bodyColumn, int extraIndent, bool wrapWords)
 	{
 		if (!columns_) columns_ = surface.stride - 1;
-		pending_.id = ++sequence_;
 		pending_.bodyStart = (std::max)(0, bodyColumn - pending_.firstIndent);
 		pending_.wrapIndent = (std::max)(0, bodyColumn + extraIndent);
 		pending_.wrapWords = wrapWords;
-		retainedCells_ += pending_.cells.size();
-		lines_.push_back(std::move(pending_));
+		message_.push_back(std::move(pending_));
 		pending_ = Line{};
+		return batching_ ? 0 : EndMessage(surface);
+	}
+
+	int EndMessage(const PaneSurface& surface)
+	{
+		batching_ = false;
+		if (message_.empty()) return 0;
+		if (separator_) message_.emplace_back();
+		separator_ = false;
+		const auto previous = sequence_;
+		for (auto part = message_.rbegin(); part != message_.rend(); ++part)
+		{
+			part->id = ++sequence_;
+			retainedCells_ += part->cells.size();
+			lines_.push_front(std::move(*part));
+		}
+		message_.clear();
 		const auto budget = static_cast<std::size_t>(surface.capacity) * (surface.stride - 1);
 		while (lines_.size() > static_cast<std::size_t>(surface.capacity) ||
-			(lines_.size() > 1 && retainedCells_ - lines_.front().cells.size() >= budget))
+			(lines_.size() > 1 && retainedCells_ - lines_.back().cells.size() >= budget))
 		{
-			retainedCells_ -= lines_.front().cells.size();
-			lines_.pop_front();
+			retainedCells_ -= lines_.back().cells.size();
+			lines_.pop_back();
 		}
 		std::vector<Row> rows;
-		Wrap(lines_.back(), columns_, rows);
-		const int added = (std::min)(surface.capacity, static_cast<int>(rows.size()));
-		int removed = (std::max)(0, Rows() - (surface.capacity - added));
-		while (removed < Rows() && visible_[removed].id < lines_.front().id) ++removed;
-		const int keep = Rows() - removed;
-		if (removed && keep)
+		for (const auto& line : lines_)
 		{
-			const auto from = static_cast<std::size_t>(removed) * surface.stride;
-			const auto bytes = static_cast<std::size_t>(keep) * surface.stride;
-			std::memmove(surface.text, surface.text + from, bytes);
-			std::memmove(surface.colors, surface.colors + from, bytes);
+			if (line.id <= previous || static_cast<int>(rows.size()) >= surface.capacity) break;
+			Wrap(line, columns_, rows);
 		}
-		for (int index = 0; index < removed; ++index) visible_.pop_front();
-		for (int index = 0; index < added; ++index)
-			Write(surface, keep + index, rows[rows.size() - added + index]);
-		return removed;
+		const int added = (std::min)(surface.capacity, static_cast<int>(rows.size()));
+		while (!visible_.empty() && (Rows() + added > surface.capacity || visible_.back().id < lines_.back().id))
+			visible_.pop_back();
+		head_ = (head_ + surface.capacity - added) % surface.capacity;
+		for (int index = added - 1; index >= 0; --index)
+		{
+			Write(surface, index, rows[index]);
+			visible_.push_front({rows[index].line->id, rows[index].begin});
+		}
+		return added;
 	}
 };
 

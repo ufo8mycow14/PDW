@@ -229,18 +229,13 @@ IQ callbacks or a moving signal meter are not sufficient evidence of health.
 
 ## SDR# and VB-Audio Virtual Cable
 
-For a new `PDW.INI`, Setup offers an explicit **SDR# + VB-Audio Cable
-(Adelaide FLEX)** local-input profile. SDR# and VB-Audio Cable remain separate,
-operator-installed products. Before named-profile capture, PDW must resolve one
-unique active `CABLE Output (VB-Audio Virtual Cable)` recording endpoint and
-persist its exact Windows identity. `AudioDevice=0` remains only as a legacy
-compatibility value; a missing, ambiguous, invalid, or changed saved identity
-fails closed instead of selecting another input. Existing and portable users
-can preview and explicitly apply the same preset from this dialog; the action
-creates a verified settings backup and does not touch filters, the Capcode
-Directory, message history, receivers, or WAV files. See
-[`SDRSHARP_VBCABLE_PROFILE.md`](SDRSHARP_VBCABLE_PROFILE.md) for the exact SDR#
-and decoder settings.
+No receiver preset or pager frequency is included in a new installation.
+Choose the intended recording device in **Interface**. **Apply** uses your
+selection and does not reset the decoder or slicer to a regional profile.
+SDR# and VB-Audio Cable remain separate, operator-installed products.
+Older named configurations still require one exact active Windows endpoint.
+An unavailable saved identity is not replaced by the system default. See
+the [saved audio endpoint guide](SDRSHARP_VBCABLE_PROFILE.md).
 
 ## Diagnostic WAV and SigMF
 

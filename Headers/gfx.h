@@ -1,7 +1,8 @@
 #ifndef PDW_GFX_H
 #define PDW_GFX_H
 
-#define TITLE_BAR_SIZE   18   // Size of pane1/pane2 title bars.
+#include "../utils/workspace_layout.h"
+
 #define DIVIDER_OFFSET   12
 
 /*
@@ -63,8 +64,6 @@ extern int NewLinePoint;
 extern int PL1_SCount;
 extern int PL2_SCount;
 
-extern int iItemPositions[8];
-extern int iItemWidths[7];
 
 // Functions
 bool SetBoxFONT(void);
@@ -74,14 +73,13 @@ bool GetLogFONTS(void);
 void FreeLogFONTS(void);
 void FreeSysObjects(void);
 void Free_Drawing_Objects(void);
-void Draw3D_Box(HDC hdc, int x, int y, int w, int h, int item);
 void Draw3D_Box_INV(HDC hdc,int x, int y, int w, int h);
 void DrawTitleBarGfx(HWND hwnd);
 void SetAPEN(HDC hdc,int fpen, int bpen);
 void SetAPEN_SYS(HDC hdc, int fpen);
 void DrawPaneLabels(HWND hwnd, int pane);
 void copy_logfont(LOGFONT *from,LOGFONT *to);
-void SetMessageItemPositionsWidth();
+pdw::display::MessageColumns CurrentMessageColumns();
 
 HWND TmpDlgChildWin(HWND phwnd, HINSTANCE hInstance, int rc_index, int x, int y);
 LRESULT CALLBACK TmpDlgChildWinProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);

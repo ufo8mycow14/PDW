@@ -14,8 +14,13 @@ input, diagnostics, secure delivery, and maintainable test boundaries.
 
 ## Major candidate (v6.0.0)
 
-The local review workflow now spans native History, dashboard setup and a
-responsive read-only browser. Preserve the decoder pipeline and API v1.
+The native monitor now switches views, covers text, searches scrollback without
+retention and shows join and queue health. Native History, CSV and the optional
+read-only browser share assembly and received-time predicates. Keep API v1
+compatible and preserve original text when a chain cannot be completed.
+New arrivals are committed at the top of each routed pane without an animated
+scroll. A new installation has no preset, selected receiver or frequency;
+**Apply** acts on the chosen source. Upgrades retain saved configuration.
 Before promotion, complete clean dual-architecture CI, assistive-technology
 and physical input acceptance, installer verification and trusted signing.
 
@@ -74,7 +79,7 @@ delivery stages and do not establish acceptance of the current development tree.
 | Pager fragments | Non-group FLEX K/F/C and explicit `Part X of Y` text reassembly are bounded, replay-safe, and emit one joined message; FLEX header joining remains opt-in and Group Mode remains legacy | Recording-backed live acceptance |
 | Repository hygiene | File-by-file x64/Win32 audit complete; obsolete VC6/VS2017 state, caches, duplicate archive, and unused code/assets removed; CMake is authoritative | Enforce `scripts/audit-release.ps1` and repeat the review when adding native dependencies or release-only assets |
 | Local operations | Capcode Directory with CSV upsert/deduplication, independent lower-panel filtering, explicit multi-output routing, optional bounded history, loopback-only dashboard, one-way Local Gateway Outbox, spectrum/waterfall, isolated multi-channel workers, and optional RTL conditioning are implemented | Complete operator UI and physical multi-receiver/output acceptance without changing decoder behavior |
-| Named local-input profile | Public Beta 2 retains the explicit clean-install Adelaide FLEX profile, stable exact endpoint identity, fail-closed capture, default-No verified-backup apply action and passing automated installer/profile smoke; SDR# and VB-CABLE remain external | Collect licensed physical-workflow and dual native-UI feedback without changing operator data |
+| Local input | Fresh profiles are empty. Existing named profiles retain exact endpoint identity and fail-closed capture. SDR# and VB-CABLE remain external. | Verify operator-selected and legacy saved endpoints on representative hardware |
 | Release packaging | v6.0.0 source candidate; curl 8.24.0 | Complete exact-commit CI, package/source-tamper, Setup, signing and acceptance gates |
 | x64 | Full local v143 build and 38/38 tests pass before the November dependency refresh | Final clean-commit v145 CI and physical receiver/UI acceptance while keeping Win32 available |
 

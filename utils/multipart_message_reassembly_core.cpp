@@ -38,6 +38,12 @@ namespace
 		return value == ']' || value == ')' || value == '}';
 	}
 
+	bool MatchingBrackets(unsigned char opening, unsigned char closing)
+	{
+		return (opening == '[' && closing == ']') || (opening == '(' && closing == ')') ||
+			(opening == '{' && closing == '}');
+	}
+
 	bool EqualsAscii(const unsigned char* text, std::size_t length,
 		std::size_t offset, const char* expected)
 	{
@@ -92,7 +98,7 @@ namespace
 			if (!EqualsAscii(text, length, start, kw)) continue;
 			std::size_t next = start + kwLen;
 			if (kwLen == 2 && next < length && text[next] == '.') ++next; // "Pg."
-			if (next < length && IsWord(text[next])) continue;
+			if (next < length && IsWord(text[next]) && !std::isdigit(text[next])) continue;
 			afterKeyword = next;
 			return true;
 		}
@@ -101,24 +107,22 @@ namespace
 
 	bool IsDamagedPartToken(const unsigned char* text, std::size_t tokenLen)
 	{
-		// Accept 3..4 byte damaged "Part"/"Page" inside an edge bracket when at
-		// least one character matches "part"/"page" or '?'/bit-error punctuation
-		// is present (e.g. "(P)rt 1 of 2)", "(#A? 1 of 2)", "(`a# 1 of 2)").
 		if (tokenLen < 3 || tokenLen > 4) return false;
 		const char* targetA = tokenLen == 4 ? "part" : "prt";
 		const char* targetB = tokenLen == 4 ? "page" : "pge";
 		unsigned int matchA = 0;
 		unsigned int matchB = 0;
-		bool hasDigits = false;
-		for (std::size_t i = 0; i < tokenLen; ++i)
+		bool hasDamage = false;
+		for (std::size_t index = 0; index < tokenLen; ++index)
 		{
-			if (std::isdigit(text[i])) hasDigits = true;
-			const int lo = std::tolower(text[i]);
-			if (lo == targetA[i]) ++matchA;
-			if (lo == targetB[i]) ++matchB;
+			if (std::isdigit(text[index])) return false;
+			if (std::ispunct(text[index])) hasDamage = true;
+			const int lower = std::tolower(text[index]);
+			if (lower == targetA[index]) ++matchA;
+			if (lower == targetB[index]) ++matchB;
 		}
-		if (hasDigits) return false;
-		return matchA >= 1 || matchB >= 1;
+		const auto matches = (std::max)(matchA, matchB);
+		return matches == tokenLen || (hasDamage && matches + 1 == tokenLen);
 	}
 
 	bool MatchOfConnector(const unsigned char* text, std::size_t length,
@@ -130,6 +134,7 @@ namespace
 			return true;
 		}
 		const bool validBoundary = offset + 2 >= length || !IsWord(text[offset + 2]) ||
+			std::isdigit(text[offset + 2]) ||
 			(allowDamagedInBracket && offset + 3 < length &&
 				!std::isdigit(text[offset + 2]) && std::isdigit(text[offset + 3]));
 		if (EqualsAscii(text, length, offset, "of") && validBoundary)
@@ -164,7 +169,7 @@ namespace
 			if (!MatchKeywordPrefix(text, length, start, offset)) continue;
 
 			SkipMarkerGap(text, length, offset);
-			if (offset < length && text[offset] == '#')
+			if (offset < length && (text[offset] == '#' || text[offset] == ':'))
 			{
 				++offset;
 				SkipMarkerGap(text, length, offset);
@@ -177,14 +182,22 @@ namespace
 			unsigned int total = 0;
 			if (!ReadNumber(text, length, offset, total)) continue;
 			if (offset < length && IsWord(text[offset])) continue;
+			if (offset + 1 < length && text[offset] == '/' && std::isdigit(text[offset + 1])) continue;
 
 			marker.part = part;
 			marker.total = total;
 			marker.begin = start;
 			marker.end = offset;
 
-			if (marker.begin != 0 && IsOpenBracket(text[marker.begin - 1])) --marker.begin;
-			if (marker.end < length && IsCloseBracket(text[marker.end])) ++marker.end;
+			std::size_t left = start;
+			while (left && std::isspace(text[left - 1])) --left;
+			SkipSpaces(text, length, offset);
+			if (left && IsOpenBracket(text[left - 1]) && offset < length && IsCloseBracket(text[offset]))
+			{
+				if (!MatchingBrackets(text[left - 1], text[offset])) return false;
+				marker.begin = left - 1;
+				marker.end = offset + 1;
+			}
 			return true;
 		}
 
@@ -239,6 +252,7 @@ namespace
 			}
 			SkipSpaces(text, length, offset);
 			if (offset >= length || !IsCloseBracket(text[offset])) continue;
+			if (!MatchingBrackets(text[openPos], text[offset])) return false;
 			if (part == 0 || total < 2 || part > total || total > 32) continue;
 
 			marker.part = part;
@@ -286,7 +300,7 @@ namespace
 					const unsigned char ch = text[probe - 1];
 					if (std::isspace(ch)) break;
 					--probe;
-					if (ch == '?' || ch == ']' || ch == '}' || ch == '`' || IsOpenBracket(ch))
+					if (ch == '?' || ch == ']' || ch == '}' || ch == '`')
 						sawDamage = true;
 				}
 				if (sawDamage)
@@ -317,10 +331,10 @@ namespace
 				unsigned int total = 0;
 				if (!ReadNumber(text, trimEnd, offset, total)) continue;
 				SkipSpaces(text, trimEnd, offset);
-				if (offset >= trimEnd || !IsCloseBracket(text[offset])) continue;
+				if (offset >= trimEnd || !MatchingBrackets(text[pos], text[offset])) continue;
 				const std::size_t closeEnd = offset + 1;
 				if (pass == 1 && closeEnd != trimEnd) continue;
-				if (part == 0 || total < 2 || total > 9 || part > total) continue;
+				if (part == 0 || total < 2 || total > 32 || part > total) continue;
 
 				marker.part = part;
 				marker.total = total;
@@ -342,6 +356,31 @@ namespace
 	{
 		while (begin < end && std::isspace(text[begin])) ++begin;
 		while (end > begin && std::isspace(text[end - 1])) --end;
+	}
+
+	std::string NormalizeProtocolKey(const std::string& protocol)
+	{
+		// Group FLEX phase labels (FLEX-A/B/C/D and FLEX) together so multi-phase
+		// FLEX transmissions reassemble cleanly while keeping other protocols isolated.
+		if (protocol.size() == 4 &&
+			std::toupper(static_cast<unsigned char>(protocol[0])) == 'F' &&
+			std::toupper(static_cast<unsigned char>(protocol[1])) == 'L' &&
+			std::toupper(static_cast<unsigned char>(protocol[2])) == 'E' &&
+			std::toupper(static_cast<unsigned char>(protocol[3])) == 'X')
+		{
+			return "FLEX";
+		}
+		if (protocol.size() == 6 &&
+			std::toupper(static_cast<unsigned char>(protocol[0])) == 'F' &&
+			std::toupper(static_cast<unsigned char>(protocol[1])) == 'L' &&
+			std::toupper(static_cast<unsigned char>(protocol[2])) == 'E' &&
+			std::toupper(static_cast<unsigned char>(protocol[3])) == 'X' &&
+			protocol[4] == '-')
+		{
+			const int phase = std::toupper(static_cast<unsigned char>(protocol[5]));
+			if (phase >= 'A' && phase <= 'D') return "FLEX";
+		}
+		return protocol;
 	}
 
 	void PreparePart(const MultipartObservation& observation, const Marker& marker,
@@ -417,9 +456,18 @@ MultipartReassembler::Slot::Slot()
 {
 }
 
+MultipartReassembler::Completion::Completion()
+	: totalParts(0), observedAtMs(0)
+{
+}
+
 MultipartReassembler::MultipartReassembler(std::size_t maximumSlots,
-	std::uint64_t timeoutMs, std::size_t maximumBytes, unsigned int maximumParts)
-	: slots_(maximumSlots), timeoutMs_(timeoutMs), maximumBytes_(maximumBytes),
+	std::uint64_t timeoutMs, std::size_t maximumBytes, unsigned int maximumParts,
+	std::size_t maximumCompletedChains, std::uint64_t completionTimeoutMs)
+	: slots_(maximumSlots), maximumCompletedChains_(maximumCompletedChains),
+	  timeoutMs_(timeoutMs),
+	  completionTimeoutMs_(completionTimeoutMs ? completionTimeoutMs : timeoutMs),
+	  maximumBytes_(maximumBytes),
 	  maximumParts_(maximumParts)
 {
 }
@@ -439,7 +487,8 @@ MultipartResult MultipartReassembler::Observe(const MultipartObservation& observ
 	result.partNumber = marker.part;
 	result.totalParts = marker.total;
 	if (marker.total < 2 || marker.total > maximumParts_ || marker.part == 0 ||
-		marker.part > marker.total || observation.address.empty())
+		marker.part > marker.total || observation.address.empty() ||
+		observation.address.find('?') != std::string::npos)
 	{
 		result.status = MULTIPART_INVALID;
 		result.evicted.swap(evicted);
@@ -466,6 +515,12 @@ MultipartResult MultipartReassembler::Observe(const MultipartObservation& observ
 	}
 	PreparePart(observation, marker, incoming.text, incoming.colors);
 
+	if (MatchesRecentCompletion(observation, marker.part, marker.total, incoming.text))
+	{
+		result.status = MULTIPART_DUPLICATE;
+		result.evicted.swap(evicted);
+		return result;
+	}
 	std::size_t slotIndex = Find(observation, marker.total);
 	if (slotIndex == kNoSlot)
 	{
@@ -480,6 +535,7 @@ MultipartResult MultipartReassembler::Observe(const MultipartObservation& observ
 		slot.active = true;
 		slot.address = observation.address;
 		slot.protocol = observation.protocol;
+		slot.protocolKey = NormalizeProtocolKey(observation.protocol);
 		slot.messageType = observation.messageType;
 		slot.totalParts = marker.total;
 		slot.observedAtMs = observation.observedAtMs;
@@ -510,6 +566,7 @@ MultipartResult MultipartReassembler::Observe(const MultipartObservation& observ
 		replacement.active = true;
 		replacement.address = observation.address;
 		replacement.protocol = observation.protocol;
+		replacement.protocolKey = NormalizeProtocolKey(observation.protocol);
 		replacement.messageType = observation.messageType;
 		replacement.totalParts = marker.total;
 		replacement.observedAtMs = observation.observedAtMs;
@@ -554,6 +611,7 @@ std::vector<MultipartResult> MultipartReassembler::DrainAll()
 void MultipartReassembler::Reset()
 {
 	for (std::size_t index = 0; index < slots_.size(); ++index) Clear(index);
+	completions_.clear();
 }
 
 std::size_t MultipartReassembler::ActiveCount() const
@@ -576,6 +634,14 @@ void MultipartReassembler::ExpireInto(std::uint64_t nowMs,
 			FlushSlotInto(index, flushed);
 		}
 	}
+	completions_.erase(
+		std::remove_if(completions_.begin(), completions_.end(),
+			[nowMs, this](const Completion& completion)
+			{
+				return nowMs >= completion.observedAtMs &&
+					nowMs - completion.observedAtMs >= completionTimeoutMs_;
+			}),
+		completions_.end());
 }
 
 void MultipartReassembler::FlushSlotInto(std::size_t index,
@@ -610,15 +676,57 @@ void MultipartReassembler::FlushSlotInto(std::size_t index,
 std::size_t MultipartReassembler::Find(const MultipartObservation& observation,
 	unsigned int totalParts) const
 {
+	const std::string protocolKey = NormalizeProtocolKey(observation.protocol);
 	for (std::size_t index = 0; index < slots_.size(); ++index)
 	{
 		const Slot& slot = slots_[index];
 		if (slot.active && slot.address == observation.address &&
-			slot.protocol == observation.protocol &&
+			slot.protocolKey == protocolKey &&
 			slot.messageType == observation.messageType &&
 			slot.totalParts == totalParts) return index;
 	}
 	return kNoSlot;
+}
+
+bool MultipartReassembler::MatchesRecentCompletion(
+	const MultipartObservation& observation, unsigned int partNumber,
+	unsigned int totalParts, const std::string& preparedText) const
+{
+	if (partNumber == 0 || partNumber > totalParts) return false;
+	const std::string protocolKey = NormalizeProtocolKey(observation.protocol);
+	for (std::size_t index = 0; index < completions_.size(); ++index)
+	{
+		const Completion& completion = completions_[index];
+		if (completion.address == observation.address &&
+			completion.protocolKey == protocolKey &&
+			completion.messageType == observation.messageType &&
+			completion.totalParts == totalParts &&
+			partNumber <= completion.partTexts.size() &&
+			completion.partTexts[partNumber - 1] == preparedText)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void MultipartReassembler::RememberCompletion(const Slot& slot)
+{
+	if (maximumCompletedChains_ == 0) return;
+	if (completions_.size() >= maximumCompletedChains_)
+	{
+		completions_.erase(completions_.begin());
+	}
+	Completion completion;
+	completion.address = slot.address;
+	completion.protocolKey = slot.protocolKey;
+	completion.messageType = slot.messageType;
+	completion.totalParts = slot.totalParts;
+	completion.observedAtMs = slot.observedAtMs;
+	completion.partTexts.reserve(slot.parts.size());
+	for (std::size_t index = 0; index < slot.parts.size(); ++index)
+		completion.partTexts.push_back(slot.parts[index].text);
+	completions_.push_back(completion);
 }
 
 std::size_t MultipartReassembler::FindFree() const
@@ -675,6 +783,7 @@ MultipartResult MultipartReassembler::Complete(std::size_t index)
 			result.colors.push_back(result.colors.empty() ? 0 : result.colors.back());
 		if (copyLength != part.text.size()) result.truncated = true;
 	}
+	RememberCompletion(slot);
 	Clear(index);
 	result.status = MULTIPART_ASSEMBLED;
 	result.assembled = true;

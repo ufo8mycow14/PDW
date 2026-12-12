@@ -1,4 +1,5 @@
 #include "multi_channel_core.h"
+#include "receiver_frequency.h"
 
 #include <cctype>
 #include <iomanip>
@@ -28,7 +29,7 @@ namespace
 
 ChannelConfig::ChannelConfig()
 	: enabled(false), source(RECEIVER_SOURCE_RTL_TCP), host("127.0.0.1"),
-	  port(1234), deviceIndex(0), frequencyHz(148000000)
+	  port(1234), deviceIndex(0), frequencyHz(0)
 {
 }
 
@@ -87,7 +88,7 @@ bool ValidateChannels(const std::vector<ChannelConfig>& channels,
 			return false;
 		}
 		if (!channel.enabled) continue;
-		if (channel.frequencyHz < 100000 || channel.frequencyHz > 2000000000U)
+		if (!pdw::signal::ValidFrequency(channel.frequencyHz))
 		{
 			error = "Enabled channel frequencies must be between 100 kHz and 2 GHz.";
 			return false;

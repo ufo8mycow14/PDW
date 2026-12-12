@@ -1,4 +1,5 @@
 #include "multi_channel_manager.h"
+#include "receiver_frequency.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -155,7 +156,7 @@ std::vector<ChannelConfig> LoadChannels()
 		channel.host = ReadText(section, "Host", "127.0.0.1");
 		channel.port = GetPrivateProfileIntA(section.c_str(), "Port", 1234, szIniPathName);
 		channel.deviceIndex = GetPrivateProfileIntA(section.c_str(), "DeviceIndex", index, szIniPathName);
-		channel.frequencyHz = GetPrivateProfileIntA(section.c_str(), "FrequencyHz", 148000000, szIniPathName);
+		channel.frequencyHz = pdw::signal::ReadFrequency(ReadText(section, "FrequencyHz", "").c_str());
 	}
 	return channels;
 }
@@ -184,7 +185,8 @@ bool SaveChannels(const std::vector<ChannelConfig>& channels, std::string& error
 			WritePrivateProfileStringA(section.c_str(), "Host", channel.host.c_str(), szIniPathName) != FALSE &&
 			WriteNumber(section, "Port", channel.port) &&
 			WriteNumber(section, "DeviceIndex", channel.deviceIndex) &&
-			WriteNumber(section, "FrequencyHz", channel.frequencyHz);
+			(channel.frequencyHz ? WriteNumber(section, "FrequencyHz", channel.frequencyHz) :
+				WritePrivateProfileStringA(section.c_str(), "FrequencyHz", nullptr, szIniPathName) != FALSE);
 		if (!written)
 		{
 			error = "Windows could not persist the guarded channel configuration.";

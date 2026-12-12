@@ -71,7 +71,9 @@ public:
 		std::size_t maximumSlots = 64,
 		std::uint64_t timeoutMs = 600000,
 		std::size_t maximumBytes = 5119,
-		unsigned int maximumParts = 32);
+		unsigned int maximumParts = 32,
+		std::size_t maximumCompletedChains = 256,
+		std::uint64_t completionTimeoutMs = 0);
 
 	MultipartResult Observe(const MultipartObservation& observation);
 	std::vector<MultipartResult> DrainExpired(std::uint64_t nowMs);
@@ -104,6 +106,7 @@ private:
 		bool active;
 		std::string address;
 		std::string protocol;
+		std::string protocolKey;
 		std::string messageType;
 		unsigned int totalParts;
 		std::uint64_t observedAtMs;
@@ -112,16 +115,35 @@ private:
 		Slot();
 	};
 
+	struct Completion
+	{
+		std::string address;
+		std::string protocolKey;
+		std::string messageType;
+		unsigned int totalParts;
+		std::uint64_t observedAtMs;
+		std::vector<std::string> partTexts;
+
+		Completion();
+	};
+
 	void ExpireInto(std::uint64_t nowMs, std::vector<MultipartResult>& flushed);
 	void FlushSlotInto(std::size_t index, std::vector<MultipartResult>& flushed);
 	std::size_t Find(const MultipartObservation& observation,
 		unsigned int totalParts) const;
+	bool MatchesRecentCompletion(const MultipartObservation& observation,
+		unsigned int partNumber, unsigned int totalParts,
+		const std::string& preparedText) const;
+	void RememberCompletion(const Slot& slot);
 	std::size_t FindFree() const;
 	void Clear(std::size_t index);
 	MultipartResult Complete(std::size_t index);
 
 	std::vector<Slot> slots_;
+	std::vector<Completion> completions_;
+	std::size_t maximumCompletedChains_;
 	std::uint64_t timeoutMs_;
+	std::uint64_t completionTimeoutMs_;
 	std::size_t maximumBytes_;
 	unsigned int maximumParts_;
 };

@@ -10,7 +10,7 @@ class MOBITEX
 			int mb_bs(int st);
 			unsigned int mb_crc(signed int bit);
 			void barfrog(void);
-			char *GetBaseID(char *szBaseID, char *szBaseIdName);
+			void GetBaseID(const char* code, char (&name)[128]);
 			void GetLinkControlInfo(void);
 			void GetFrameHeader(void);
 			bool GetMpakHeader();

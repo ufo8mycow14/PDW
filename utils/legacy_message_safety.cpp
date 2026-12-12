@@ -23,6 +23,26 @@ const char* DuplicateStatus(bool group)
     return group ? "Blocked Duplicate GroupMessage" : "Blocked Duplicate Message";
 }
 
+bool ReadSettingNumber(const char* input, int base, int minimum, int maximum, int& destination)
+{
+    if (!input || (base != 10 && base != 16) || minimum < 0 || maximum < minimum) return false;
+    if (base == 16 && input[0] == '0' && (input[1] == 'x' || input[1] == 'X')) input += 2;
+    if (!*input) return false;
+    int value = 0;
+    for (; *input; ++input)
+    {
+        int digit = -1;
+        if (Digit(*input)) digit = *input - '0';
+        else if (*input >= 'A' && *input <= 'F') digit = *input - 'A' + 10;
+        else if (*input >= 'a' && *input <= 'f') digit = *input - 'a' + 10;
+        if (digit < 0 || digit >= base || digit > maximum || value > (maximum - digit) / base) return false;
+        value = value * base + digit;
+    }
+    if (value < minimum) return false;
+    destination = value;
+    return true;
+}
+
 std::uint32_t DuplicateChecksum(const std::string& message)
 {
     std::uint32_t sum = 0;
@@ -62,30 +82,39 @@ std::uint32_t DuplicateAddress(int function, const std::string& address)
 bool DuplicateCache::Contains(std::uint32_t address, std::uint32_t checksum,
     std::uint32_t now, std::uint32_t duration) const
 {
-    for (std::size_t i = 0; i < count_; ++i)
-        if (entries_[i].address == address && entries_[i].checksum == checksum &&
-            entries_[i].time + duration > now) return true;
+    for (std::size_t offset = 0; offset < count_; ++offset)
+    {
+        const Entry& entry = entries_[(first_ + offset) % Capacity];
+        if (entry.address == address && entry.checksum == checksum &&
+            static_cast<std::uint64_t>(entry.time) + duration > now) return true;
+    }
     return false;
 }
 void DuplicateCache::RemoveFirst()
 {
     if (!count_) return;
-    for (std::size_t i = 1; i < count_; ++i) entries_[i - 1] = entries_[i];
-    entries_[--count_] = {};
+    entries_[first_] = {};
+    first_ = (first_ + 1) % Capacity;
+    --count_;
 }
 void DuplicateCache::Append(std::uint32_t address, std::uint32_t checksum, std::uint32_t now)
 {
     if (!address) return; // Zero remains the legacy non-cacheable address.
     if (count_ == Capacity) RemoveFirst();
-    entries_[count_++] = {address, checksum, now};
+    entries_[(first_ + count_) % Capacity] = {address, checksum, now};
+    ++count_;
 }
 void DuplicateCache::RejectLast(std::uint32_t checksum)
 {
-    if (count_ && entries_[count_ - 1].checksum == checksum) entries_[--count_] = {};
+    if (!count_) return;
+    Entry& last = entries_[(first_ + count_ - 1) % Capacity];
+    if (last.checksum != checksum) return;
+    last = {};
+    --count_;
 }
 void DuplicateCache::Expire(std::uint32_t now, std::uint32_t duration)
 {
-    while (count_ && now > entries_[0].time + duration) RemoveFirst();
+    while (count_ && now > static_cast<std::uint64_t>(entries_[first_].time) + duration) RemoveFirst();
 }
 
 std::string LogLine(const MessageFields& fields, const std::string& columns,

@@ -89,6 +89,26 @@ private:
 // A/B validation; the user explicitly chooses whether to apply the suggestion.
 CalibrationResult CalibrateLegacySlicer(const std::vector<float>& samples);
 
+// Bounded sliding-window RX quality estimator for PDW's header RX-Q readout.
+// Distinguishes BCH-repaired 1-bit/2-bit words from uncorrectable word loss so
+// healthy simulcast channels do not monotonically sink from ~92% to ~72% over
+// time while genuine word errors and protocol penalties remain prominent.
+class DecodeQualityTracker
+{
+public:
+	explicit DecodeQualityTracker(double maxWindowChecks = 500.0);
+
+	void Reset();
+	double Observe(int errors, bool pagingBch);
+	double quality() const;
+
+private:
+	double maxWindowChecks_;
+	double weightedErrors_;
+	double weightedChecks_;
+	double quality_;
+};
+
 } // namespace signal
 } // namespace pdw
 

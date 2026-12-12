@@ -1,22 +1,37 @@
 # Optional FLEX fragment assembly
 
-PDW can assemble a complete standard FLEX alpha or secure fragment chain and
-emit one joined message. Received parts remain visible while the chain is
-incomplete, so a missing final part cannot hide the received text. This
-additive compatibility mode remains disabled by default.
+PDW can hold related FLEX alpha or secure parts and route a single joined
+message instead of displaying a start, a continuation and a third combined
+copy. The optional FLEX header setting starts off. Explicitly numbered text is
+handled separately, including when the header setting is off.
 
-Enable it under **Settings > Display and behavior > Screen and columns** with
-**Join split FLEX alpha/secure messages (keep received parts visible)**.
+In **Settings > View and columns**, turn off FLEX Group Mode and select
+**Join FLEX alpha/secure parts (show incomplete text on timeout)**. This
+changes *when* filters, logging and any enabled outputs receive held text.
 
-## Compatibility guarantee
+## What happens to a message
 
-When the option is enabled, a valid fragment start or continuation is copied
-into the bounded reassembler and also enters PDW's normal display, filter,
-logging and enabled output paths. When the chain completes, one joined
-message enters that established path without a joined-message
-status label. That event is marked `assembled=true` for structured outputs.
-Standalone FLEX messages and invalid, conflicting, or capacity-rejected
-observations retain the established direct path so PDW never guesses a join.
+Unnumbered standalone text follows the normal path immediately. A buffered
+chain is not shown or routed until complete, expired, displaced by conflicting
+input or flushed on a normal reset or shutdown. A completed chain can itself
+be a numbered text part. A known partial bypasses the second hold so it cannot
+be mistaken for a complete numbered part. A contiguous prefix without its
+final fragment is still incomplete. Unknown addresses cannot form a shared key.
+
+```mermaid
+flowchart TD
+    Input[Decoded observation] --> Header{Eligible FLEX chain?}
+    Header -->|No| Text{Explicit text marker?}
+    Header -->|Yes| Buffer[Bounded FLEX buffer]
+    Buffer -->|Complete| Text
+    Buffer -->|Gap on flush| Incomplete[Incomplete text]
+    Text -->|Yes| Parts[Numbered parts by recipient and protocol]
+    Text -->|No| Normal[Ordinary or joined text]
+    Parts -->|Complete| Normal
+    Parts -->|Missing on flush| Incomplete
+    Incomplete --> Route[Existing filters and enabled outputs]
+    Normal --> Route
+```
 
 Fragments are paired by capcode, the protocol's six-bit message number, and
 message type. Reordered fragments are buffered until the sequence is complete;
@@ -41,25 +56,42 @@ The implementation uses the standard FLEX K/F/C header fields:
 - a non-`3` fragment with continuation clear completes the chain only when it
   is the expected next fragment.
 
-At most 64 message chains and 4,096 completed identities are retained. Duplicate
+At most 128 message chains and 8,192 completed identities are retained. Duplicate
 tracking uses one fixed start record plus the last accepted and pending record
 for each `0`, `1`, and `2` position; it does not grow with the number of wrapped
-fragments. Incomplete chains and completed-identity quarantine entries expire
-after four minutes as required by FLEX, and assembled text is bounded by PDW's
-existing message limit. If the bounded completion quarantine is full, new
-observations fall back to the established direct path rather than being guessed
-or silently joined. Resetting the decoder, changing input mode, disabling the
-option, or enabling FLEX Group Mode clears transient fragment state.
+fragments. A matching, clean continuation can arrive up to **four minutes**
+after the previous part (one FLEX cycle). The earlier one-minute cutoff could
+split valid late traffic. Completed identities expire after 240 seconds.
+The next service tick performs the flush. This is an inactivity limit, not a
+delay for complete messages. A truly missing part now takes longer to report.
+See [TI SPRA193, §§2.4–2.6](https://www.ti.com/lit/ml/spra193/spra193.pdf#page=27).
+Tables 2-5, 2-6 and 2-8 distinguish the alphanumeric signature from secure
+payload. PDW skips the signature only for alpha starts. Section 2.6 describes
+both provider intervals (32 or 128 frames) and the decoder tolerance.
+If capacity is exhausted, PDW falls back to incomplete delivery. Truncation at
+the normal message-size limit is not classified as a successful join.
+
+An uncorrectable header can be held as a tentative start for up to 12 seconds.
+A clean first continuation for the same address and type can adopt it if no
+exact chain exists. Otherwise the candidate is released as standalone text.
+For a damaged continuation the decoder considers the next expected position
+only if one active start matches the address and type and its last part was
+observed within 12 seconds. This is recovery from
+partial evidence, not proof that damaged words match the original transmission.
+An abrupt loss of power or process crash can lose in-memory parts.
 
 ## Text marked Part X of Y
 
 PDW also recognises explicit message text such as **Part 1 of 2** (case
-insensitive, with optional `#` and brackets). It buffers 2-32 parts for the
+insensitive, with optional `#`, `:` and brackets), compact `Part2of2` or an
+edge marker such as `[2/3]`. It buffers 2–32 parts for the
 same capcode, protocol, message type, and advertised total, accepts reordered
 parts, removes the markers, and emits one ordinary message when every part is
-present. Received parts also follow the normal display, filtering and archive
-path while waiting; the completing part is represented by the joined result.
-Neither assembly path adds a multipart status label to panes or logs.
+present. FLEX phases A–D share a protocol key; a different recipient or a
+different protocol does not. The first part supplies display metadata. A raw
+numbered part that times out retains its marker. The complete body has no
+synthetic prefix. A partial is identified separately in the display and by
+`fragmented=true` in structured events.
 If an identical message and type was already accepted during the preceding two
 minutes, a reconstructed repeat is discarded even when it arrived on another
 capcode. Ordinary repeated traffic is unaffected. This applies to paging
@@ -69,10 +101,31 @@ explicitly advertised the part sequence.
 The text marker does not contain a unique message identifier. PDW therefore
 allows only one active chain for the same visible identity. Identical repeats
 are ignored, a changed Part 1 starts a new chain, and conflicting later parts
-are not combined. Chains are bounded to 64 active messages, 32 parts, the
-existing message-size limit, and ten minutes. Incomplete expired chains are
-discarded from the transient assembly cache; their already-routed originals
-remain available subject to normal filters and retention settings.
+are not combined. Up to 128 active chains wait for 180 seconds of inactivity.
+Up to 512 recent completions retain part identities for 240 seconds so an
+isolated retransmission does not reappear later as a split half. The same
+check protects a newer active chain from a late replay of an older first or
+last part. An identical reused part during that period is ambiguous and will
+not be guessed into the new chain. PDW does not infer missing text from a
+different recipient or nearby timestamp. Mismatched brackets are not markers.
+
+## Investigating a split
+
+1. Use **View > Activity summary**. **Joined** and **Incomplete** count accepted
+   display rows for this process. **Drops** counts discarded audio blocks,
+   not missing messages. No queue drops does not prove perfect RF reception.
+2. With History enabled, use **Ctrl+H**, choose a time range, then **Incomplete**.
+   Compare with **Joined** for the same interval. Earlier versions did not flag
+   every expired start or numbered half. Do not compare raw percentages across
+   versions or infer that a line wrapped to the next screen row is a fragment.
+3. With History off, **Ctrl+Shift+F** searches committed logical lines without
+   enabling storage. Refresh after the timeout. Do not share operator text.
+4. For content-free troubleshooting, `scripts/observe-receiver-health.ps1`
+   reports `joinedRows`, `incompleteRows`, `flexPrefixes`,
+   `unmatchedContinuations` and `numberedParts`. The last three are subsets
+   of incomplete rows, not additional rows. Truncation, direct fallback or
+   legacy delivery can account for a remainder. Look at lag, sample progress,
+   uncorrectable words and resets alongside these counters.
 
 ## FLEX Group Mode
 
@@ -93,6 +146,15 @@ timeouts, bounded active/completion capacity, color alignment, truncation,
 independent active/completion capacities, addresses, and reset behavior.
 `multipart-message-reassembly` covers explicit marker parsing, ordered and
 reordered parts, duplicates, identity isolation, conflicts, expiry, capacity,
-truncation, invalid counts, and reset. Live-network acceptance still
+truncation, invalid counts, and reset. `receiver-native-split-messages` feeds
+synthetic IQ through the receiver DLL and real executable. A header pair and
+two reversed numbered parts must produce just two complete FLEX rows, with an
+independent POCSAG control row, matching health counters and searchable text.
+`receiver-native-filtered-feed` repeats the same input with two synthetic
+directory rules. The monitor must start with the control row and the lower
+pane with the newer join; the older join must occur only once. Without rules
+the lower pane must be empty.
+`paging-stream-boundaries` also checks neighbouring address corruption and
+two-bit sync recovery with three-bit rejection. Live-network acceptance still
 requires licensed, synthetic, or redacted recordings; private pager traffic
 must not be committed.

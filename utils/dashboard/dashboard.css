@@ -62,7 +62,7 @@ h1 { font-size: clamp(1.8rem, 3.5vw, 2.25rem); letter-spacing: -.036em; line-hei
 #mode, .tag { display: inline-block; background: var(--tint); color: var(--positive); }
 #mode { border-radius: 2rem; padding-inline: .75rem; }
 #mode::before { content: ""; display: inline-block; background: currentColor; width: .54rem; height: .54rem; border-radius: 50%; margin-right: .4rem; }
-#mode:not([data-state="live"]) { background: var(--warning); color: var(--warn); }
+#mode:not([data-state="live"]), .tag.incomplete { background: var(--warning); color: var(--warn); }
 button, input, select {
     min-height: 44px;
     min-width: 44px;
@@ -92,7 +92,7 @@ a { color: var(--accent); text-underline-offset: .22em; }
     border-radius: .9rem;
     box-shadow: 0 2px 4px #02163308;
 }
-.filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(11rem, 19%) auto auto; align-items: end; padding: 1.25rem; gap: 1rem; }
+.filters { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, minmax(10rem, 14%)) auto auto; align-items: end; padding: 1.25rem; gap: 1rem; }
 label { font-weight: 600; font-size: .94rem; }
 .filters label:not(.check) { display: grid; gap: .4rem; }
 .filters input[type=search], .filters select { font-size: 1rem; font-weight: 400; width: 100%; }
@@ -125,11 +125,12 @@ tbody tr:hover { background: var(--canvas); }
 .text { display: block; white-space: pre-wrap; }
 footer { font-size: .93rem; color: var(--muted); padding: .9rem .25rem 2rem; }
 footer a { display: inline-flex; align-items: center; min-height: 44px; }
-@media (max-width: 67rem) {
+@media (max-width: 74rem) {
     th, td { padding-inline: .65rem; }
-    .filters { grid-template-columns: 1fr 1fr; }
+    .filters { grid-template-columns: 1fr 1fr 1fr; }
 }
 @media (max-width: 56rem) {
+    .filters { grid-template-columns: 1fr 1fr; }
     table, tbody { display: block; }
     thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     tbody tr { display: grid; grid-template-columns: 1fr 1fr; padding: 1rem; gap: .7rem; border-top: 1px solid var(--rule); }

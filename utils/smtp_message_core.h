@@ -6,6 +6,21 @@
 
 namespace pdw {
 
+class SmtpReply
+{
+public:
+	int Append(const char* bytes, std::size_t length);
+
+private:
+	std::size_t received_ = 0;
+	unsigned int column_ = 0;
+	int code_ = 0;
+	int expected_ = 0;
+	bool continuation_ = false;
+	bool carriageReturn_ = false;
+	int result_ = 0;
+};
+
 struct SmtpMessageParts
 {
 	std::string subject;

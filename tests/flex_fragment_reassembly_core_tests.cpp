@@ -65,6 +65,23 @@ int main()
 		"unsafe FLEX states fall back to the direct display path");
 
 	FragmentReassembler normal;
+	FragmentReassembler delayed;
+	Observe(delayed, 100, 3, true, 5000, "late-", 5, 63);
+	unsigned int delayedNumber = 0, delayedPosition = 0;
+	Expect(!delayed.FindSingleActiveChainForAddress(100, 5, 17001, delayedNumber, delayedPosition),
+		"a damaged header must not be guessed from a stale start");
+	Expect(delayed.DrainExpired(65001).empty(), "a clean chain must survive a gap longer than a minute");
+	Expect(Observe(delayed, 100, 0, true, 245000, "middle-", 5, 63).heldInBuffer,
+		"matching continuation at four minutes refreshes the chain");
+	const auto atDeadline = Observe(delayed, 100, 1, false, 485000, "end", 5, 63);
+	Expect(atDeadline.assembled && atDeadline.text == "late-middle-end", "exact joins allow a full FLEX cycle per part");
+	Observe(delayed, 101, 0, false, 500000, "end");
+	const auto reverse = Observe(delayed, 101, 3, true, 739999, "start-");
+	Expect(reverse.assembled && reverse.text == "start-end", "a late retransmitted start can close a reordered gap");
+	Observe(delayed, 102, 3, true, 750000, "old-");
+	const auto afterDeadline = Observe(delayed, 102, 0, false, 990001, "tail");
+	Expect(!afterDeadline.assembled && afterDeadline.evicted.size() == 1 &&
+		afterDeadline.evicted[0].text == "old-", "a stale clean chain is released rather than joined");
 	Expect(Observe(normal, 1234567, 3, false, 100, "standalone").status ==
 		FRAGMENT_STANDALONE, "K-type message remains standalone");
 	Expect(normal.ActiveCount() == 0, "standalone message creates no chain");
@@ -337,6 +354,30 @@ int main()
 
 	preserved.Reset();
 	Expect(preserved.ActiveCount() == 0, "reset clears every pending chain");
+	Expect(Observe(preserved, 1, 3, true, 8000, "bad", 5, 64).status == FRAGMENT_INVALID,
+		"message numbers outside the six-bit identity are not candidates");
+	{
+		FragmentReassembler incomplete(8, 60000, 5119, 32, 240000);
+		Observe(incomplete, 123, 3, true, 1, "start ");
+		Observe(incomplete, 123, 0, true, 2, "middle");
+		const auto partial = incomplete.DrainExpired(60003);
+		Expect(partial.size() == 1 && partial.front().text == "start middle" &&
+			partial.front().isPartialFlush && !partial.front().assembled && !partial.front().unmatchedContinuation,
+			"a missing end is not a completed assembly even with a contiguous prefix");
+		for (bool deliverStartLast : {false, true})
+		{
+			incomplete.Reset();
+			if (!deliverStartLast) Observe(incomplete, 123, 3, true, 1, "start ");
+			Observe(incomplete, 123, 2, false, 2, "unexpected");
+			FragmentResult observed = Observe(incomplete, 123, 0, false, 3, "end");
+			if (deliverStartLast) observed = Observe(incomplete, 123, 3, true, 4, "start ");
+			Expect(observed.status == FRAGMENT_CONFLICT && observed.heldInBuffer &&
+				observed.evicted.size() == 2 && observed.evicted[0].text == "start end" &&
+				observed.evicted[1].text == "unexpected" && observed.evicted[1].unmatchedContinuation &&
+				incomplete.DrainAll().empty(),
+				"conflict flush includes the triggering input once, never again as a raw fragment");
+		}
+	}
 	Expect(Observe(preserved, 1, 4, true, 8000, "bad").status == FRAGMENT_INVALID,
 		"out-of-range fragment number is rejected");
 

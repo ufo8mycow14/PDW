@@ -192,6 +192,88 @@ int main()
 			"ordinary prose ending near 'of 2' without damaged marker is never buffered");
 	}
 
+	{
+		// Regression: retransmitted Part 1 or Part 2 arriving after clean assembly
+		// must be suppressed as MULTIPART_DUPLICATE rather than flushed as a stray
+		// split half, while distinct new messages to the same capcode still assemble.
+		pdw::multipart::MultipartReassembler dedup(128, 180000, 5119, 32, 256, 240000);
+		Expect(Observe(dedup, "9990001", "FLEX-A", "ALPHA",
+			"SYNTHETIC INCIDENT FIRST HALF (Part 1 of 2)", 1000).status ==
+			pdw::multipart::MULTIPART_BUFFERED,
+			"initial Part 1 buffered");
+		result = Observe(dedup, "9990001", "FLEX-A", "ALPHA",
+			"SYNTHETIC INCIDENT SECOND HALF (Part 2 of 2)", 105000);
+		Expect(result.assembled &&
+			result.text == "SYNTHETIC INCIDENT FIRST HALF SYNTHETIC INCIDENT SECOND HALF",
+			"busy-period 104-second delayed Part 2 assembles within extended window");
+
+		Expect(Observe(dedup, "9990001", "FLEX-A", "ALPHA",
+			"SYNTHETIC INCIDENT SECOND HALF (Part 2 of 2)", 110000).status ==
+			pdw::multipart::MULTIPART_DUPLICATE && dedup.ActiveCount() == 0,
+			"retransmitted Part 2 after completion is suppressed instead of becoming a stray half");
+		Expect(Observe(dedup, "9990001", "FLEX-A", "ALPHA",
+			"SYNTHETIC INCIDENT FIRST HALF (Part 1 of 2)", 112000).status ==
+			pdw::multipart::MULTIPART_DUPLICATE && dedup.ActiveCount() == 0,
+			"retransmitted Part 1 after completion is suppressed instead of becoming a stray half");
+
+		// A new distinct message to the same capcode shortly afterward must NOT be dropped.
+		Expect(Observe(dedup, "9990001", "FLEX-A", "ALPHA",
+			"DIFFERENT DISPATCH ONE (Part 1 of 2)", 115000).status ==
+			pdw::multipart::MULTIPART_BUFFERED,
+			"distinct new multipart message on same capcode is never blocked by completion cache");
+		for (const char* repeated : {"SYNTHETIC INCIDENT SECOND HALF [2/2]", "[1/2] SYNTHETIC INCIDENT FIRST HALF"})
+		{
+			result = Observe(dedup, "9990001", "FLEX-D", "ALPHA", repeated, 116000);
+			Expect(result.status == pdw::multipart::MULTIPART_DUPLICATE && result.evicted.empty() &&
+				dedup.ActiveCount() == 1, "a late repeat cannot finish or replace a newer chain");
+		}
+		result = Observe(dedup, "9990001", "FLEX-C", "ALPHA",
+			"DIFFERENT DISPATCH TWO (Part 2 of 2)", 120000);
+		Expect(result.assembled && result.protocol == "FLEX-A" &&
+			result.text == "DIFFERENT DISPATCH ONE DIFFERENT DISPATCH TWO",
+			"cross-phase FLEX-A + FLEX-C multipart parts assemble cleanly while keeping Part 1 phase");
+
+		// POCSAG stays isolated from FLEX even for the same capcode.
+		Expect(Observe(dedup, "9990002", "FLEX-A", "ALPHA",
+			"FLEX PART ONE (Part 1 of 2)", 130000).status ==
+			pdw::multipart::MULTIPART_BUFFERED, "FLEX part buffered");
+		Expect(Observe(dedup, "9990002", "POCSAG", "ALPHA",
+			"POCSAG PART TWO (Part 2 of 2)", 131000).status ==
+			pdw::multipart::MULTIPART_BUFFERED && dedup.ActiveCount() == 2,
+			"FLEX and POCSAG multipart chains remain isolated");
+
+		// Expiry of completion cache permits exact replay later.
+		Expect(Observe(dedup, "9990001", "FLEX-A", "ALPHA",
+			"SYNTHETIC INCIDENT FIRST HALF (Part 1 of 2)", 400000).status ==
+			pdw::multipart::MULTIPART_BUFFERED,
+			"expired completion entry permits later reuse");
+	}
+
+	{
+		pdw::multipart::MultipartReassembler compact;
+		Observe(compact, "1000001", "FLEX-B", "ALPHA", "(Part2of2) tail", 100);
+		result = Observe(compact, "1000001", "FLEX-D", "ALPHA", "Part: 1/2 head", 101);
+		Expect(result.assembled && result.text == "head tail" && result.colors.size() == 9,
+			"compact reversed markers survive a change of FLEX phase");
+		Expect(Observe(compact, "???????", "FLEX-A", "ALPHA", "[1/2] one", 102).status ==
+			pdw::multipart::MULTIPART_INVALID && compact.ActiveCount() == 0,
+			"unknown recipients do not share a multipart key");
+		Expect(Observe(compact, "1000002", "POCSAG", "ALPHA", "sparepart1of2 stock", 103).status ==
+			pdw::multipart::MULTIPART_NOT_RECOGNIZED, "embedded words do not trigger a hold");
+		for (const char* ordinary : {"Meet (Gate 1 of 2)", "SYNTHETIC (Park 1 of 2)",
+			"Page 1/2/2026 issued", "SYNTHETIC (unit 1 of 2)", "cost [1/2)",
+			"test [Part 1 of 2)", "test (P)rt 1 of 2]", "test ( Part 1 / 2 ]"})
+			Expect(Observe(compact, "1000002", "FLEX-A", "ALPHA", ordinary, 104).status ==
+				pdw::multipart::MULTIPART_NOT_RECOGNIZED, "unrelated prose, dates and mismatched brackets are not parts");
+		Observe(compact, "1000002", "FLEX-D", "ALPHA", "head ( Part 1 / 2 )", 105);
+		result = Observe(compact, "1000002", "FLEX-B", "ALPHA", "[ Page 2 of 2 ] tail", 106);
+		Expect(result.assembled && result.text == "head tail", "spaced brackets are removed as a pair");
+		for (int number = 12; number > 0; --number)
+			result = Observe(compact, "1000002", "POCSAG", "ALPHA",
+				"[" + std::to_string(number) + "/12] unit", 200 - number);
+		Expect(result.assembled && result.totalParts == 12, "double digit bounded bracket fragments join");
+	}
+
 	std::cout << "Multipart message reassembly core tests passed\n";
 	return 0;
 }

@@ -81,6 +81,49 @@ int main()
 	Expect(std::fabs(result.measuredDcOffset - 0.04f) < 0.02f,
 		"calibration measures DC offset");
 
+	{
+		// Regression: DecodeQualityTracker must not monotonically sink from ~92%
+		// to ~72% under healthy BCH-repaired simulcast traffic, must flag real
+		// uncorrectable word loss below 96%, recover smoothly, and reset cleanly.
+		DecodeQualityTracker tracker(500.0);
+		for (int i = 0; i < 500; ++i) tracker.Observe(0, true);
+		Expect(tracker.quality() > 99.9, "pristine BCH traffic reads 100% RX-Q");
+
+		// Simulate hours of simulcast reception: 20% 1-bit BCH repairs, 2% 2-bit
+		// BCH repairs, 0 uncorrectable words (never hitting 51 consecutive zeros).
+		for (int i = 0; i < 10000; ++i)
+		{
+			int errs = 0;
+			if (i % 50 == 0) errs = 2;
+			else if (i % 5 == 0) errs = 1;
+			tracker.Observe(errs, true);
+		}
+		Expect(tracker.quality() > 96.5 && tracker.quality() < 99.5,
+			"healthy BCH-repaired traffic stays high and never sinks to ~72%");
+
+		// Inject a burst of genuine uncorrectable BCH words: RX-Q must drop red (<96%).
+		for (int i = 0; i < 120; ++i)
+			tracker.Observe((i % 5 == 0) ? 3 : 0, true);
+		Expect(tracker.quality() < 92.0,
+			"real uncorrectable word loss drops RX-Q below the 96% warning threshold");
+
+		// Recover with healthy traffic (still including routine 1-bit BCH repairs).
+		for (int i = 0; i < 2000; ++i)
+			tracker.Observe((i % 6 == 0) ? 1 : 0, true);
+		Expect(tracker.quality() > 97.5,
+			"RX-Q recovers smoothly after a temporary fade without needing 51 zero-error words");
+
+		// Non-BCH protocol penalties retain full impact.
+		DecodeQualityTracker protocolTracker(500.0);
+		for (int i = 0; i < 100; ++i) protocolTracker.Observe(0, false);
+		protocolTracker.Observe(10, false);
+		Expect(protocolTracker.quality() < 92.0,
+			"non-BCH protocol penalties retain full RX-Q impact");
+
+		tracker.Reset();
+		Expect(tracker.quality() == 0.0, "decode quality tracker resets cleanly to 0");
+	}
+
 	std::cout << "Signal diagnostics tests passed\n";
 	return 0;
 }

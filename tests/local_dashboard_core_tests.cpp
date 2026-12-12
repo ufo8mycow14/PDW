@@ -2,6 +2,7 @@
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include "message_archive.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -9,12 +10,12 @@
 #include <thread>
 #include <vector>
 
-std::string MessageArchiveBuildMessagesJson(int limit, int offset, const std::string& search,
-	const std::string& protocol, bool filtered)
+std::string MessageArchiveBuildMessagesJson(const pdw::archive::HistoryQuery& query)
 {
-	if (limit == 50 && offset == 100 && search == "Test & check" && protocol == "FLEX" && filtered)
+	if (query.limit == 50 && query.offset == 100 && query.search == "Test & check" && query.protocol == "FLEX" &&
+		query.filteredOnly && query.assembly == pdw::archive::AssemblyFilter::Incomplete && query.sinceUtc.size() == 24)
 		return "{\"version\":1,\"total\":100,\"offset\":100,\"events\":[]}";
-	if (search == "defaults" && (limit != 200 || offset != 0))
+	if (query.search == "defaults" && (query.limit != 200 || query.offset != 0))
 		return "{\"version\":1,\"error\":\"unexpected pagination\",\"events\":[]}";
 	return "{\"version\":1,\"total\":0,\"offset\":0,\"events\":[]}";
 }
@@ -84,6 +85,13 @@ int main(int argc, char** argv)
 	Expect(pdw::dashboard::QueryValue(query, "q") == "Station Alpha", "query value decoded");
 	Expect(!pdw::dashboard::ParseRequestTarget("POST / HTTP/1.1\r\n\r\n", path, query),
 		"non-GET request rejected");
+	for (const char* request : { "GET / HTTP/1.1", "GET /path\t HTTP/1.1\r\n", "GET / HTTP/1.1 extra\r\n",
+		"GET / HTTP/2.0\r\n", "GET /#fragment HTTP/1.1\r\n", "GET /bad\\path HTTP/1.0\r\n" })
+		Expect(!pdw::dashboard::ParseRequestTarget(request, path, query), "ambiguous request line rejected");
+	for (const char* field : { "Host: localhost\r\n", "Host: localhost\r\n Host: localhost\r\n\r\n",
+		"Host: localhost\r\nHost : localhost\r\n\r\n", "Host: localhost\r\nX-Test: a\nb\r\n\r\n" })
+		Expect(!pdw::dashboard::HasAllowedHostHeader(std::string("GET / HTTP/1.1\r\n") + field, 8090),
+			"incomplete, folded or malformed header rejected");
 	Expect(!pdw::dashboard::ParseRequestTarget("GET /../secret HTTP/1.1\r\n\r\n", path, query),
 		"path traversal rejected");
 	const std::string html = pdw::dashboard::BuildDashboardHtml();
@@ -113,6 +121,18 @@ int main(int argc, char** argv)
 		script.find("/api/v1/messages") != std::string::npos && script.find("address_name") != std::string::npos,
 		"dashboard script renders directory names using the versioned API");
 	const std::string home = Exchange(endpoint, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+	for (const char* route : { "/", "/index.html", "/dashboard.css", "/dashboard.js", "/health",
+		"/api/v1/messages", "/api/v1/capcodes" })
+	{
+		const std::string target = std::string("GET ") + route + " HTTP/1.1\r\n";
+		const std::string response = Exchange(endpoint, target + "Host: 127.0.0.1\r\n\r\n");
+		Expect(response.find("HTTP/1.1 200 OK") == 0 && response.find("Cache-Control: no-store") != std::string::npos &&
+			response.find("Cross-Origin-Resource-Policy: same-origin") != std::string::npos &&
+			response.find("X-Content-Type-Options: nosniff") != std::string::npos &&
+			response.find("Access-Control-Allow-Origin:") == std::string::npos, "local route privacy contract");
+		Expect(Exchange(endpoint, target + "Host: not-local.invalid\r\n\r\n").find("HTTP/1.1 403 ") == 0,
+			"every local route requires an allowed host");
+	}
 	Expect(home.find("Content-Security-Policy: default-src 'none'") != std::string::npos &&
 		home.find("unsafe-inline") == std::string::npos && home.find(html) != std::string::npos,
 		"dashboard content uses the local asset policy");
@@ -122,9 +142,14 @@ int main(int argc, char** argv)
 	Expect(Exchange(endpoint, prefix + "A" + exact.substr(prefix.size())).find("HTTP/1.1 431 ") == 0,
 		"a complete header one byte above 8 KiB is rejected");
 	const std::string page = Exchange(endpoint, "GET /api/v1/messages?limit=50&offset=100&q=Test+%26+check"
-		"&protocol=FLEX&filtered=1 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+		"&protocol=FLEX&filtered=1&assembly=incomplete&hours=24 HTTP/1.1\r\nHost: localhost\r\n\r\n");
 	Expect(page.find("HTTP/1.1 200 OK") == 0 && page.find("Cache-Control: no-store") != std::string::npos &&
 		page.find("\"offset\":100") != std::string::npos, "versioned API forwards every typed page parameter");
+	for (const char* invalid : { "hours=3", "hours=24x", "assembly=unknown", "assembly=joined%00" })
+	{
+		const std::string request = std::string("GET /api/v1/messages?") + invalid + " HTTP/1.1\r\nHost: localhost\r\n\r\n";
+		Expect(Exchange(endpoint, request).find("HTTP/1.1 400 ") == 0, "invalid review filters must not broaden a query");
+	}
 	for (const char* invalid : { "limit=501&offset=100000001", "limit=2%00a&offset=1%00b",
 		"limit=%2B10&offset=+50", "limit=-1&offset=99999999999999999999" })
 	{

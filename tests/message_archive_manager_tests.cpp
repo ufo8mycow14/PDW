@@ -62,6 +62,7 @@ namespace
 			secondWaiting(NULL), waitTimedOut(0) {}
 	};
 
+	_Post_satisfies_(condition)
 	void Expect(bool condition, const char* message)
 	{
 		if (condition) return;
@@ -345,8 +346,11 @@ int main()
 	} while (GetTickCount64() < deadline);
 	Expect(rows.size() == 1 && total == 1, "bounded background queue stored the event");
 	Expect(rows[0].event.message.empty(), "message text remains excluded by default");
-	const std::string historyJson = MessageArchiveBuildMessagesJson(10, 0,
-		std::string(), std::string(), false);
+	const std::string historyJson = MessageArchiveBuildMessagesJson(query);
+	query.assembly = pdw::archive::AssemblyFilter::Incomplete;
+	Expect(MessageArchiveBuildMessagesJson(query).find("\"total\":0") != std::string::npos,
+		"browser assembly filter excludes standalone messages");
+	query.assembly = pdw::archive::AssemblyFilter::All;
 	Expect(historyJson.find("\"address_name\":\"Local Station\"") != std::string::npos,
 		"history JSON includes local alias metadata");
 	Expect(historyJson.find("\"filter_matched\"") == std::string::npos &&

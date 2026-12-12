@@ -14,6 +14,7 @@
 #include "headers\misc.h"
 #include "headers\language.h"
 #include "headers\sound_in.h"
+#include "headers\workspace.h"
 #include "headers\helper_funcs.h"
 #include "headers\message_router.h"
 #include "headers\gateway_outbox.h"
@@ -23,12 +24,15 @@
 #include "utils\decoded_event.h"
 #include "utils\filter_match_core.h"
 #include "utils/pane_history.h"
+#include "utils/monitor_statistics.h"
 #include "utils\flex_fragment_reassembly_core.h"
 #include "utils\message_archive.h"
 #include "utils\multi_channel_manager.h"
 #include "utils\multipart_message_reassembly_core.h"
+#include "utils\signal_diagnostics.h"
 
 #include <memory>
+#include <atomic>
 #include <sstream>
 #include "utils/legacy_message_safety.h"
 
@@ -127,13 +131,9 @@ BYTE *dsc_pcolor;
 
 FILE *pBlocked = NULL;						// PH: Used for blocked messages
 
-// True only during the synchronous copy emitted after a complete FLEX
-// fragment chain.
-static bool g_showingAssembledFlexCopy = false;
-static bool g_bypassMultipartReassembler = false;
 static bool g_dscLastWasCr = false;
 static pdw::multipart::MultipartReassembler g_multipartMessageReassembler(
-	64, 45000, MAX_STR_LEN - 1, 32);
+	128, 180000, MAX_STR_LEN - 1, 32, 512, 240000);
 static pdw::assembled::VisibilityGuard g_assembledMessageVisibility(64, 120000);
 
 namespace
@@ -220,19 +220,8 @@ void PdwHandleDeferredPaneRefresh(PaneStruct *pane)
 	}
 	SetScrollRange(pane->hWnd, SB_VERT, 0, maximum, FALSE);
 	SetScrollPos(pane->hWnd, SB_VERT, position, TRUE);
-	InvalidateRect(pane->hWnd, NULL, TRUE);
+	InvalidateRect(pane->hWnd, NULL, FALSE);
 }
-
-static std::uint64_t MultipartMessageNowMs()
-{
-	static DWORD previousTick = 0;
-	static std::uint64_t tickEpoch = 0;
-	const DWORD currentTick = GetTickCount();
-	if (currentTick < previousTick) tickEpoch += (static_cast<std::uint64_t>(1) << 32);
-	previousTick = currentTick;
-	return tickEpoch + currentTick;
-}
-
 
 void ResetBools();
 bool BlockChecker(char *address, int fnu, char *message, bool reject);
@@ -391,6 +380,17 @@ void display_show_char(PaneStruct *pane, char cin)
 } // end of display_show_char
 
 
+std::vector<std::string> WorkspaceSnapshot(bool filtered)
+{
+	PaneDataGuard guard;
+	return HistoryFor(filtered ? &Pane2 : &Pane1).RecentLines(2000, 512 * 1024);
+}
+
+int PdwPaneRowOffset(const PaneStruct* pane, int row)
+{
+	return HistoryFor(pane).Slot(row, static_cast<int>(pane->buff_lines)) * (LINE_SIZE + 1);
+}
+
 void PdwResetPaneHistory(PaneStruct *pane)
 {
 	PaneDataGuard guard;
@@ -411,11 +411,11 @@ void PdwResizeMessagePane(PaneStruct *pane, int width, int height)
 		auto& history = HistoryFor(pane);
 		const int columns = (std::max)(1, (std::min)(LINE_SIZE, width / static_cast<int>(cxChar)));
 		rewrapped = history.Columns() != columns;
-		const bool follow = pane->iVscrollPos >= pane->iVscrollMax;
+		const bool follow = pane->iVscrollPos == 0;
 		const int anchor = history.Resize(SurfaceFor(pane), columns, follow ? -1 : pane->iVscrollPos);
 		pane->Bottom = history.Rows();
 		maximum = pane->iVscrollMax = (std::max)(0, history.Rows() - static_cast<int>(pane->cyLines));
-		position = pane->iVscrollPos = follow ? maximum : (std::min)(maximum, anchor);
+		position = pane->iVscrollPos = follow ? 0 : (std::min)(maximum, anchor);
 		pane->iHscrollMax = pane->iHscrollPos = 0;
 	}
 	if (rewrapped && select_pane == pane)
@@ -443,18 +443,30 @@ void build_show_line(PaneStruct *pane, char cin, int option)
 	if (option == BUILDSHOWLINE_LINEFEED)
 	{
 		display_line(pane);
-		history.BeginIndented(iItemPositions[MSG_MESSAGE]);
+		history.BeginIndented(CurrentMessageColumns().offsets[MSG_MESSAGE]);
 	}
 	else
 	{
 		if (history.Position() >= MAX_STR_LEN + LINE_SIZE)
 		{
 			display_line(pane);
-			history.BeginIndented(iItemPositions[MSG_MESSAGE]);
+			history.BeginIndented(CurrentMessageColumns().offsets[MSG_MESSAGE]);
 		}
 		history.Append(cin, pane->currentColor);
 	}
 	iPanePos = pane->currentPos = history.Position();
+}
+
+static void PublishPaneRows(PaneStruct* pane, int added)
+{
+	if (!added) return;
+	const int previous = pane->iVscrollPos;
+	pane->Bottom = HistoryFor(pane).Rows();
+	pane->iVscrollMax = (std::max)(0, static_cast<int>(pane->Bottom) - (std::max)(1, static_cast<int>(pane->cyLines)));
+	pane->iVscrollPos = previous ? (std::min)(pane->iVscrollMax, previous + added) : 0;
+	if (select_pane == pane && pane->iVscrollPos != previous + added)
+		select_on = selected = selecting = 0;
+	QueuePaneRefresh(pane);
 }
 
 void display_line(PaneStruct *pane)
@@ -465,19 +477,10 @@ void display_line(PaneStruct *pane)
 	const auto surface = SurfaceFor(pane);
 	if (!history.Columns() && pane->cxClient && cxChar > 0)
 		history.Resize(surface, static_cast<int>(pane->cxClient) / static_cast<int>(cxChar), -1);
-	const int oldVscrollPos = pane->iVscrollPos;
-	const bool follow = pane->iVscrollPos >= pane->iVscrollMax;
-	const int removed = history.Finish(surface, iItemPositions[MSG_MESSAGE],
+	const int added = history.Finish(surface, CurrentMessageColumns().offsets[MSG_MESSAGE],
 		Profile.monitor_acars ? 16 : 0, !Profile.monitor_mobitex && !Profile.monitor_acars);
-	pane->Bottom = history.Rows();
-	pane->iVscrollMax = (std::max)(0, history.Rows() - static_cast<int>(pane->cyLines));
-	pane->iVscrollPos = follow ? pane->iVscrollMax : (std::max)(0, pane->iVscrollPos - removed);
-	if (select_pane == pane && (pane->iVscrollPos != oldVscrollPos || removed > 0))
-	{
-		select_on = selected = selecting = 0;
-	}
 	iPanePos = pane->currentPos = 0;
-	QueuePaneRefresh(pane);
+	PublishPaneRows(pane, added);
 }
 
 
@@ -739,7 +742,7 @@ static DecodedMessageNotificationContext BuildGatewayNotification(
 	return notification;
 }
 
-void ShowMessage()
+static void RouteCurrentMessage(PdwRowState state)
 {
 	int pos, i, j, k, iSepfile, pane;
 	int iMOBITEX=0;							// PH: Set if converting a Mobitex message
@@ -749,9 +752,8 @@ void ShowMessage()
 
 	bool bBlock=false, bSkip_character=false;
 	bool bMATCH=false, bMONITOR_ONLY=false, bFILTERED=false;
-	const bool bAssembledFlexCopy = g_showingAssembledFlexCopy;
-	bool bAssembledTextMessage = false;
-	bool bShowMessage=true, bFragment=false, bGroupcode;
+	bool bFragment = state != PdwRowState::Original && state != PdwRowState::Joined;
+	bool bShowMessage=true, bGroupcode=false;
 	bool bNumeric=false;
 	bool acceptedRowDisplayed=false;
 	bool bNewFile, bNewLine;					// PH: To indicate if the logfile is new / already exists
@@ -818,7 +820,11 @@ void ShowMessage()
 		strcmp(Current_MSG[MSG_CAPCODE], "2029568") >= 0 &&
 		strcmp(Current_MSG[MSG_CAPCODE], "2029583") <= 0;
 
-	if (!g_bypassMultipartReassembler && !iConvertingGroupcall &&
+	const bool rawContinuation = state == PdwRowState::Original &&
+		strncmp(Current_MSG[MSG_MODE], "FLEX", 4) == 0 &&
+		Current_MSG[MSG_BITRATE][3] >= '1' && Current_MSG[MSG_BITRATE][3] <= '3';
+	if (rawContinuation) { bFragment = true; state = PdwRowState::Incomplete; }
+	if (!bFragment && !iConvertingGroupcall &&
 		!isFlexTempGroupAddress && message_buffer[0] != 0)
 	{
 		pdw::multipart::MultipartObservation observation;
@@ -828,7 +834,7 @@ void ShowMessage()
 		observation.displayTime = Current_MSG[MSG_TIME];
 		observation.displayDate = Current_MSG[MSG_DATE];
 		observation.displayBitrate = Current_MSG[MSG_BITRATE];
-		observation.observedAtMs = MultipartMessageNowMs();
+		observation.observedAtMs = GetTickCount64();
 		observation.text = message_buffer;
 		observation.colors = message_color;
 		observation.length = strlen(reinterpret_cast<const char*>(message_buffer));
@@ -876,9 +882,18 @@ void ShowMessage()
 			message_buffer[length] = 0;
 			message_color[length] = COLOR_UNUSED;
 			iMessageIndex = 0;
-			bAssembledTextMessage = true;
+			bFragment = multipart.truncated || length != multipart.text.size();
+			state = bFragment ? PdwRowState::Incomplete : PdwRowState::Joined;
+		}
+		else if (multipart.status == pdw::multipart::MULTIPART_CONFLICT ||
+			multipart.status == pdw::multipart::MULTIPART_CAPACITY_REACHED)
+		{
+			bFragment = true;
+			state = PdwRowState::NumberedPart;
 		}
 	}
+	const bool assembled = state == PdwRowState::Joined;
+	if (bFragment) strcpy_s(szFragment, "[Incomplete message]");
 	
 	if (Profile.lang_mi_index)
 	{
@@ -984,7 +999,7 @@ void ShowMessage()
 				DecodedMessageNotificationContext rejectedEvent = BuildGatewayNotification(
 					bMATCH, bMONITOR_ONLY, bFILTERED, true, false,
 					iConvertingGroupcall != 0 || bGroupcode, bGroupcode,
-					bFragment, bAssembledFlexCopy || bAssembledTextMessage,
+					bFragment, assembled,
 					iMatch, rejectedLabel, NULL);
 				GatewayOutboxPublishDecodedMessage(rejectedEvent);
 				if (Profile.show_rejectblocked)
@@ -1018,7 +1033,7 @@ void ShowMessage()
 		{
 			DecodedMessageNotificationContext instruction = BuildGatewayNotification(
 				false, false, false, false, false, false, false,
-				bFragment, bAssembledFlexCopy || bAssembledTextMessage, -1, "", NULL);
+				bFragment, assembled, -1, "", NULL);
 			GatewayOutboxPublishDecodedMessage(instruction);
 			return;
 		}
@@ -1040,7 +1055,7 @@ void ShowMessage()
 				DecodedMessageNotificationContext blockedEvent = BuildGatewayNotification(
 					bMATCH, bMONITOR_ONLY, bFILTERED, false, true,
 					iConvertingGroupcall != 0 || bGroupcode, bGroupcode,
-					bFragment, bAssembledFlexCopy || bAssembledTextMessage,
+					bFragment, assembled,
 					bMATCH ? iMatch : -1, blockedLabel, NULL);
 				GatewayOutboxPublishDecodedMessage(blockedEvent);
 				if (Profile.show_rejectblocked)			// Show in title bar?
@@ -1081,8 +1096,7 @@ void ShowMessage()
 			}
 		}
 		if (g_assembledMessageVisibility.ShouldSuppress(
-			bAssembledFlexCopy || bAssembledTextMessage,
-			Current_MSG[MSG_MESSAGE], Current_MSG[MSG_TYPE], MultipartMessageNowMs()))
+			assembled, Current_MSG[MSG_MESSAGE], Current_MSG[MSG_TYPE], GetTickCount64()))
 		{
 			DecodedMessageNotificationContext suppressedCopy = BuildGatewayNotification(
 				bMATCH, bMONITOR_ONLY, bFILTERED, false, true,
@@ -1121,6 +1135,12 @@ void ShowMessage()
 			}
 		}
 		if (!bShown[MONITOR] && !bCombine) memset(szSepfilenames, 0, sizeof(szSepfilenames));
+		{
+		PaneDataGuard messageGuard;
+		const auto columns = CurrentMessageColumns();
+		const auto& iItemPositions = columns.offsets;
+		if (bMONITOR) HistoryFor(&Pane1).BeginMessage();
+		if (bFILTERED) HistoryFor(&Pane2).BeginMessage();
 
 		for (pane=0; pane<2; pane++)	// Loop trough messageitems, first show MONITOR,
 		{								// then show FILTER
@@ -1175,7 +1195,7 @@ void ShowMessage()
 				continue;
 			}
 
-			if (!bAssembledFlexCopy && strstr(Current_MSG[MSG_MODE], "FLEX") && (Current_MSG[MSG_BITRATE][3] != '0'))
+			if (rawContinuation || state == PdwRowState::FlexContinuation)
 			{
 				if (Profile.FlexGroupMode)
 				{
@@ -1191,11 +1211,7 @@ void ShowMessage()
 				display_line(pPane);
 			}
 
-			if (bSeparator[pane] && pPane->Bottom) // If pane is not empty, add an empty line
-			{
-				display_show_strV2(pPane, " ");
-				display_line(pPane);	// Ensure last line is displayed.
-			}
+			if (bSeparator[pane]) HistoryFor(pPane).Separate();
 
 			memcpy(Previous_MSG[pane], Current_MSG, (MAX_STR_LEN * 9));
 			display_show_strV2(pPane, " ");
@@ -1203,14 +1219,15 @@ void ShowMessage()
 			// Display&log message
 			for (i=0; i<7; i++)
 			{
-				if (Profile.ScreenColumns[i] == 0) break;
+				const int field = columns.fields[i];
+				if (field == 0) break;
 
-				for (j=PaneCurrentPosition(pPane); j<iItemPositions[Profile.ScreenColumns[i]]; j++)
+				for (j=PaneCurrentPosition(pPane); j<iItemPositions[field]; j++)
 				{
 					display_show_strV2(pPane, " ");
 				}
 
-				if (Profile.ScreenColumns[i] == MSG_MESSAGE)
+				if (field == MSG_MESSAGE)
 				{
 					if (!Profile.FlexGroupMode && bFragment)
 					{
@@ -1287,9 +1304,9 @@ void ShowMessage()
 				}
 				else
 				{
-					display_color(pPane, messageitems_colors[Profile.ScreenColumns[i]]);
+					display_color(pPane, messageitems_colors[field]);
 
-					if (Profile.ScreenColumns[i] == MSG_CAPCODE)
+					if (field == MSG_CAPCODE)
 					{
 						if (Profile.FlexGroupMode)
 						{
@@ -1323,11 +1340,11 @@ void ShowMessage()
 							}
 						}
 					}
-					if (Profile.ScreenColumns[i] == MSG_BITRATE)
+					if (field == MSG_BITRATE)
 					{
 						display_show_strV2(pPane, " ");
 					}
-					display_show_strV2(pPane, Current_MSG[Profile.ScreenColumns[i]]);
+					display_show_strV2(pPane, Current_MSG[field]);
 				}
 			}
 
@@ -1365,7 +1382,7 @@ void ShowMessage()
 
 				for (i=0; i<3; i++)
 				{
-					if (Profile.ScreenColumns[i] == MSG_CAPCODE)
+					if (columns.fields[i] == MSG_CAPCODE)
 					{
 						if (!iConvertingGroupcall && bFragment)
 						{
@@ -1374,7 +1391,7 @@ void ShowMessage()
 							display_show_strV2(pPane, szFragment);
 						}
 
-						for (int j=PaneCurrentPosition(pPane); j<iItemPositions[Profile.ScreenColumns[i]]; j++)
+						for (int j=PaneCurrentPosition(pPane); j<iItemPositions[MSG_CAPCODE]; j++)
 						{
 							display_show_strV2(pPane, " ");
 						}
@@ -1437,6 +1454,9 @@ void ShowMessage()
 
 		if (bMONITOR && PaneCurrentPosition(&Pane1) > 0) display_line(&Pane1);		// Ensure last line is displayed.
 		if (bFILTERED && PaneCurrentPosition(&Pane2) > 0) display_line(&Pane2);	// Ensure last line is displayed.
+		if (bMONITOR) PublishPaneRows(&Pane1, HistoryFor(&Pane1).EndMessage(SurfaceFor(&Pane1)));
+		if (bFILTERED) PublishPaneRows(&Pane2, HistoryFor(&Pane2).EndMessage(SurfaceFor(&Pane2)));
+		}
 
 		if (bMATCH && Profile.filter_cmd_file_enabled) // Activate command file for every matching rule when globally enabled.
 		{
@@ -1548,7 +1568,7 @@ void ShowMessage()
 				if (PlayWaveFile(bMONITOR_ONLY, bFILTERED, false)) bPlayWaveFile=true;
 			}
 		}
-		if (acceptedRowDisplayed) SignalDiagnosticsRecordAcceptedDecodeRow();
+		if (acceptedRowDisplayed) SignalDiagnosticsRecordAcceptedDecodeRow(state);
 	} // if (bShowMessage)
 
 	const bool eventFragmented = bFragment;
@@ -1565,13 +1585,16 @@ void ShowMessage()
 	DecodedMessageNotificationContext notification = BuildGatewayNotification(
 		bMATCH, bMONITOR_ONLY, bFILTERED, false, false,
 		eventGroupCall, bGroupcode, eventFragmented,
-		bAssembledFlexCopy || bAssembledTextMessage,
+		assembled,
 		bMATCH ? iMatch : -1, szRoutedLabel,
 		iMOBITEX ? Current_MSG[MSG_MOBITEX] : Current_MSG[MSG_MESSAGE]);
 	GatewayOutboxPublishDecodedMessage(notification);
 	MessageRouterPublishDecodedMessage(notification);
 
-} // end of ShowMessage()
+}
+
+void ShowMessage() { RouteCurrentMessage(PdwRowState::Original); }
+void ShowIncompleteFlexMessage() { RouteCurrentMessage(PdwRowState::Incomplete); }
 
 
 namespace
@@ -1584,113 +1607,69 @@ namespace
 		unsigned char mobBuf[MAX_STR_LEN + 1];
 		BYTE msgCol[MAX_STR_LEN + 1];
 		int msgIdx;
-		bool showingFlex;
-		bool bypassMultipart;
 		bool lastCr;
+
+		SavedMessageDisplayState() : msgIdx(iMessageIndex), lastCr(g_dscLastWasCr)
+		{
+			memcpy(currentMsg, Current_MSG, sizeof(Current_MSG));
+			memcpy(previousMsg, Previous_MSG, sizeof(Previous_MSG));
+			memcpy(msgBuf, message_buffer, sizeof(message_buffer));
+			memcpy(mobBuf, mobitex_buffer, sizeof(mobitex_buffer));
+			memcpy(msgCol, message_color, sizeof(message_color));
+		}
+
+		~SavedMessageDisplayState()
+		{
+			memcpy(Current_MSG, currentMsg, sizeof(Current_MSG));
+			memcpy(Previous_MSG, previousMsg, sizeof(Previous_MSG));
+			memcpy(message_buffer, msgBuf, sizeof(message_buffer));
+			memcpy(mobitex_buffer, mobBuf, sizeof(mobitex_buffer));
+			memcpy(message_color, msgCol, sizeof(message_color));
+			iMessageIndex = msgIdx;
+			g_dscLastWasCr = lastCr;
+		}
 	};
+
+	void DisplayBufferedMessage(const std::string& text, const std::vector<std::uint8_t>& colors,
+		const std::string& address, const std::string& time, const std::string& date,
+		const std::string& mode, const std::string& type, const std::string& bitrate,
+		PdwRowState state)
+	{
+		if (text.empty()) return;
+		const auto saved = std::make_unique<SavedMessageDisplayState>();
+		const auto length = (std::min)(text.size(), static_cast<std::size_t>(MAX_STR_LEN - 1));
+		memset(message_buffer, 0, sizeof(message_buffer));
+		memset(mobitex_buffer, 0, sizeof(mobitex_buffer));
+		memset(message_color, COLOR_UNUSED, sizeof(message_color));
+		memcpy(message_buffer, text.data(), length);
+		memset(message_color, COLOR_MESSAGE, length);
+		if (!colors.empty()) memcpy(message_color, colors.data(), (std::min)(length, colors.size()));
+		iMessageIndex = static_cast<int>(length);
+		CopyCurrentMessageField(MSG_CAPCODE, address);
+		CopyCurrentMessageField(MSG_TIME, time);
+		CopyCurrentMessageField(MSG_DATE, date);
+		CopyCurrentMessageField(MSG_MODE, mode);
+		CopyCurrentMessageField(MSG_TYPE, type);
+		CopyCurrentMessageField(MSG_BITRATE, bitrate);
+		RouteCurrentMessage(length < text.size() ? PdwRowState::Incomplete : state);
+	}
 }
 
 void ShowFlushedMultipartCopy(const pdw::multipart::MultipartResult& flushed)
 {
-	const unsigned char* text =
-		reinterpret_cast<const unsigned char*>(flushed.text.data());
-	const BYTE* colors = flushed.colors.empty() ? NULL : &flushed.colors[0];
-	size_t length = flushed.text.size();
-	if (text == NULL || length == 0) return;
-	if (length >= MAX_STR_LEN) length = MAX_STR_LEN - 1;
-
-	std::unique_ptr<SavedMessageDisplayState> saved(new SavedMessageDisplayState());
-	memcpy(saved->currentMsg, Current_MSG, sizeof(Current_MSG));
-	memcpy(saved->previousMsg, Previous_MSG, sizeof(Previous_MSG));
-	memcpy(saved->msgBuf, message_buffer, sizeof(message_buffer));
-	memcpy(saved->mobBuf, mobitex_buffer, sizeof(mobitex_buffer));
-	memcpy(saved->msgCol, message_color, sizeof(message_color));
-	saved->msgIdx = iMessageIndex;
-	saved->showingFlex = g_showingAssembledFlexCopy;
-	saved->bypassMultipart = g_bypassMultipartReassembler;
-	saved->lastCr = g_dscLastWasCr;
-
-	memset(message_buffer, 0, sizeof(message_buffer));
-	memset(mobitex_buffer, 0, sizeof(mobitex_buffer));
-	memset(message_color, COLOR_UNUSED, sizeof(message_color));
-	memcpy(message_buffer, text, length);
-	if (colors != NULL) memcpy(message_color, colors, (std::min)(length, flushed.colors.size()));
-	else memset(message_color, COLOR_MESSAGE, length);
-	message_buffer[length] = 0;
-	message_color[length] = COLOR_UNUSED;
-	iMessageIndex = static_cast<int>(length);
-	CopyCurrentMessageField(MSG_CAPCODE, flushed.address);
-	CopyCurrentMessageField(MSG_TIME, flushed.displayTime);
-	CopyCurrentMessageField(MSG_DATE, flushed.displayDate);
-	CopyCurrentMessageField(MSG_MODE, flushed.protocol);
-	CopyCurrentMessageField(MSG_TYPE, flushed.messageType);
-	CopyCurrentMessageField(MSG_BITRATE, flushed.displayBitrate);
-
-	g_showingAssembledFlexCopy = false;
-	g_bypassMultipartReassembler = true;
-	ShowMessage();
-	g_bypassMultipartReassembler = saved->bypassMultipart;
-	g_showingAssembledFlexCopy = saved->showingFlex;
-	g_dscLastWasCr = saved->lastCr;
-
-	memcpy(Current_MSG, saved->currentMsg, sizeof(Current_MSG));
-	memcpy(Previous_MSG, saved->previousMsg, sizeof(Previous_MSG));
-	memcpy(message_buffer, saved->msgBuf, sizeof(message_buffer));
-	memcpy(mobitex_buffer, saved->mobBuf, sizeof(mobitex_buffer));
-	memcpy(message_color, saved->msgCol, sizeof(message_color));
-	iMessageIndex = saved->msgIdx;
+	DisplayBufferedMessage(flushed.text, flushed.colors, flushed.address, flushed.displayTime,
+		flushed.displayDate, flushed.protocol, flushed.messageType, flushed.displayBitrate, PdwRowState::NumberedPart);
 }
 
 void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& result)
 {
-	const unsigned char* text =
-		reinterpret_cast<const unsigned char*>(result.text.data());
-	const BYTE* colors = result.colors.empty() ? NULL : &result.colors[0];
-	size_t length = result.text.size();
-	if (text == NULL || length == 0) return;
-	if (length >= MAX_STR_LEN) length = MAX_STR_LEN - 1;
-
-	// Re-entrancy-safe snapshot so evicted partial flushes emitted before an
-	// incoming message cannot clobber the caller's active message_buffer.
-	std::unique_ptr<SavedMessageDisplayState> saved(new SavedMessageDisplayState());
-	memcpy(saved->currentMsg, Current_MSG, sizeof(Current_MSG));
-	memcpy(saved->previousMsg, Previous_MSG, sizeof(Previous_MSG));
-	memcpy(saved->msgBuf, message_buffer, sizeof(message_buffer));
-	memcpy(saved->mobBuf, mobitex_buffer, sizeof(mobitex_buffer));
-	memcpy(saved->msgCol, message_color, sizeof(message_color));
-	saved->msgIdx = iMessageIndex;
-	saved->showingFlex = g_showingAssembledFlexCopy;
-	saved->bypassMultipart = g_bypassMultipartReassembler;
-	saved->lastCr = g_dscLastWasCr;
-
-	memset(message_buffer, 0, sizeof(message_buffer));
-	memset(mobitex_buffer, 0, sizeof(mobitex_buffer));
-	memset(message_color, COLOR_UNUSED, sizeof(message_color));
-	memcpy(message_buffer, text, length);
-	if (colors != NULL) memcpy(message_color, colors, (std::min)(length, result.colors.size()));
-	else memset(message_color, COLOR_MESSAGE, length);
-	message_buffer[length] = 0;
-	message_color[length] = COLOR_UNUSED;
-	iMessageIndex = static_cast<int>(length);
-	CopyCurrentMessageField(MSG_CAPCODE, result.displayAddress);
-	CopyCurrentMessageField(MSG_TIME, result.displayTime);
-	CopyCurrentMessageField(MSG_DATE, result.displayDate);
-	CopyCurrentMessageField(MSG_MODE, result.displayMode);
-	CopyCurrentMessageField(MSG_TYPE, result.displayMessageType);
-	CopyCurrentMessageField(MSG_BITRATE, result.displayBitrate);
-
-	g_showingAssembledFlexCopy = result.assembled;
-	ShowMessage();
-	g_showingAssembledFlexCopy = saved->showingFlex;
-	g_bypassMultipartReassembler = saved->bypassMultipart;
-	g_dscLastWasCr = saved->lastCr;
-
-	memcpy(Current_MSG, saved->currentMsg, sizeof(Current_MSG));
-	memcpy(Previous_MSG, saved->previousMsg, sizeof(Previous_MSG));
-	memcpy(message_buffer, saved->msgBuf, sizeof(message_buffer));
-	memcpy(mobitex_buffer, saved->mobBuf, sizeof(mobitex_buffer));
-	memcpy(message_color, saved->msgCol, sizeof(message_color));
-	iMessageIndex = saved->msgIdx;
+	PdwRowState state = PdwRowState::Original;
+	if (result.truncated) state = PdwRowState::Incomplete;
+	else if (result.status == pdw::flex::FRAGMENT_ORPHAN)
+		state = result.unmatchedContinuation ? PdwRowState::FlexContinuation : PdwRowState::FlexPrefix;
+	else if (result.assembled) state = PdwRowState::Joined;
+	DisplayBufferedMessage(result.text, result.colors, result.displayAddress, result.displayTime,
+		result.displayDate, result.displayMode, result.displayMessageType, result.displayBitrate, state);
 }
 
 
@@ -1749,7 +1728,7 @@ void multipart_message_reassembly_service(bool flushAll)
 {
 	const std::vector<pdw::multipart::MultipartResult> flushed = flushAll
 		? g_multipartMessageReassembler.DrainAll()
-		: g_multipartMessageReassembler.DrainExpired(MultipartMessageNowMs());
+		: g_multipartMessageReassembler.DrainExpired(GetTickCount64());
 	for (std::size_t idx = 0; idx < flushed.size(); ++idx)
 	{
 		ShowFlushedMultipartCopy(flushed[idx]);
@@ -2656,249 +2635,33 @@ void setupecc()
 
 void WriteStatFileHourly(FILE *fp)
 {
-	long num_msg, num_char, alpha_msg, alpha_char;
-
-	fprintf(fp, "              Numeric   Numeric      Alpha     Alpha\n");
-	fprintf(fp, "                 Msgs     Chars       Msgs     Chars\n");
-
-	fprintf(fp, "POCSAG-512   %8ld %9ld   %8ld %9ld\n",
-				hourly_stat[STAT_POCSAG512][STAT_NUMERIC],
-				hourly_char[STAT_POCSAG512][STAT_NUMERIC],
-				hourly_stat[STAT_POCSAG512][STAT_ALPHA],
-				hourly_char[STAT_POCSAG512][STAT_ALPHA]);
-
-	fprintf(fp ,"POCSAG-1200  %8ld %9ld   %8ld %9ld\n",
-				hourly_stat[STAT_POCSAG1200][STAT_NUMERIC],
-				hourly_char[STAT_POCSAG1200][STAT_NUMERIC],
-				hourly_stat[STAT_POCSAG1200][STAT_ALPHA],
-				hourly_char[STAT_POCSAG1200][STAT_ALPHA]);
-
-	fprintf(fp ,"POCSAG-2400  %8ld %9ld   %8ld %9ld\n",
-				hourly_stat[STAT_POCSAG2400][STAT_NUMERIC],
-				hourly_char[STAT_POCSAG2400][STAT_NUMERIC],
-				hourly_stat[STAT_POCSAG2400][STAT_ALPHA],
-				hourly_char[STAT_POCSAG2400][STAT_ALPHA]);
-
-	fprintf(fp, "FLEX-1600    %8ld %9ld   %8ld %9ld\n",
-				hourly_stat[STAT_FLEX1600][STAT_NUMERIC],
-				hourly_char[STAT_FLEX1600][STAT_NUMERIC],
-				hourly_stat[STAT_FLEX1600][STAT_ALPHA],
-				hourly_char[STAT_FLEX1600][STAT_ALPHA]);
-
-	fprintf(fp, "FLEX-3200    %8ld %9ld   %8ld %9ld\n",
-				hourly_stat[STAT_FLEX3200][STAT_NUMERIC],
-				hourly_char[STAT_FLEX3200][STAT_NUMERIC],
-				hourly_stat[STAT_FLEX3200][STAT_ALPHA],
-				hourly_char[STAT_FLEX3200][STAT_ALPHA]);
-
-	fprintf(fp, "FLEX-6400    %8ld %9ld   %8ld %9ld\n",
-				hourly_stat[STAT_FLEX6400][STAT_NUMERIC],
-				hourly_char[STAT_FLEX6400][STAT_NUMERIC],
-				hourly_stat[STAT_FLEX6400][STAT_ALPHA],
-				hourly_char[STAT_FLEX6400][STAT_ALPHA]);
-
-	fprintf(fp, "ACARS-2400   %8ld %9ld   %8ld %9ld\n",
-				hourly_stat[STAT_ACARS2400][STAT_NUMERIC],
-				hourly_char[STAT_ACARS2400][STAT_NUMERIC],
-				hourly_stat[STAT_ACARS2400][STAT_ALPHA],
-				hourly_char[STAT_ACARS2400][STAT_ALPHA]);
-
-	fprintf(fp, "MOBITEX      %8ld %9ld   %8ld %9ld\n",
-				hourly_stat[STAT_MOBITEX][STAT_NUMERIC],
-				hourly_char[STAT_MOBITEX][STAT_NUMERIC],
-				hourly_stat[STAT_MOBITEX][STAT_ALPHA],
-				hourly_char[STAT_MOBITEX][STAT_ALPHA]);
-
-	fprintf(fp, "ERMES        %8ld %9ld   %8ld %9ld\n",
-				hourly_stat[STAT_ERMES][STAT_NUMERIC],
-				hourly_char[STAT_ERMES][STAT_NUMERIC],
-				hourly_stat[STAT_ERMES][STAT_ALPHA],
-				hourly_char[STAT_ERMES][STAT_ALPHA]);
-
-	fprintf(fp, "             -------- ---------   -------- ---------\n");
-
-	num_msg	=	hourly_stat[STAT_FLEX6400][STAT_NUMERIC] +
-				hourly_stat[STAT_FLEX3200][STAT_NUMERIC] +
-				hourly_stat[STAT_FLEX1600][STAT_NUMERIC] +
-				hourly_stat[STAT_POCSAG2400][STAT_NUMERIC] +
-				hourly_stat[STAT_POCSAG1200][STAT_NUMERIC] +
-				hourly_stat[STAT_POCSAG512][STAT_NUMERIC] +
-				hourly_stat[STAT_ACARS2400][STAT_NUMERIC] +
-				hourly_stat[STAT_MOBITEX][STAT_NUMERIC] +
-				hourly_stat[STAT_ERMES][STAT_NUMERIC];
-	num_char =	hourly_char[STAT_FLEX6400][STAT_NUMERIC] +
-				hourly_char[STAT_FLEX3200][STAT_NUMERIC] +
-				hourly_char[STAT_FLEX1600][STAT_NUMERIC] +
-				hourly_char[STAT_POCSAG2400][STAT_NUMERIC] +
-				hourly_char[STAT_POCSAG1200][STAT_NUMERIC] +
-				hourly_char[STAT_POCSAG512][STAT_NUMERIC] +
-				hourly_char[STAT_ACARS2400][STAT_NUMERIC] +
-				hourly_char[STAT_MOBITEX][STAT_NUMERIC] +
-				hourly_char[STAT_ERMES][STAT_NUMERIC];
-	alpha_msg = hourly_stat[STAT_FLEX6400][STAT_ALPHA] +
-				hourly_stat[STAT_FLEX3200][STAT_ALPHA] +
-				hourly_stat[STAT_FLEX1600][STAT_ALPHA] +
-				hourly_stat[STAT_POCSAG2400][STAT_ALPHA] +
-				hourly_stat[STAT_POCSAG1200][STAT_ALPHA] +
-				hourly_stat[STAT_POCSAG512][STAT_ALPHA] +
-				hourly_stat[STAT_ACARS2400][STAT_ALPHA] +
-				hourly_stat[STAT_MOBITEX][STAT_ALPHA] +
-				hourly_stat[STAT_ERMES][STAT_ALPHA];
-	alpha_char =hourly_char[STAT_FLEX6400][STAT_ALPHA] +
-				hourly_char[STAT_FLEX3200][STAT_ALPHA] +
-				hourly_char[STAT_FLEX1600][STAT_ALPHA] +
-				hourly_char[STAT_POCSAG2400][STAT_ALPHA] +
-				hourly_char[STAT_POCSAG1200][STAT_ALPHA] +
-				hourly_char[STAT_POCSAG512][STAT_ALPHA] +
-				hourly_char[STAT_ACARS2400][STAT_ALPHA] +
-				hourly_char[STAT_MOBITEX][STAT_ALPHA] +
-				hourly_char[STAT_ERMES][STAT_ALPHA];
-
-	fprintf(fp, " Totals      %8ld %9ld   %8ld %9ld\n\n", num_msg, num_char, alpha_msg, alpha_char);
-
-	return;
+	pdw::display::WriteStatistics(fp, hourly_stat, hourly_char, false);
 }
-
 
 void WriteStatFileDaily(FILE *fp)
 {
-	long num_msg, num_char, alpha_msg, alpha_char;
-
-	fprintf(fp, "              Numeric   Numeric      Alpha     Alpha\n");
-	fprintf(fp, "                 Msgs     Chars       Msgs     Chars\n");
-
-	fprintf(fp, "POCSAG-512   %8ld %9ld   %8ld %9ld\n",
-				daily_stat[STAT_POCSAG512][STAT_NUMERIC],
-				daily_char[STAT_POCSAG512][STAT_NUMERIC],
-				daily_stat[STAT_POCSAG512][STAT_ALPHA],
-				daily_char[STAT_POCSAG512][STAT_ALPHA]);
-
-	fprintf(fp, "POCSAG-1200  %8ld %9ld   %8ld %9ld\n",
-				daily_stat[STAT_POCSAG1200][STAT_NUMERIC],
-				daily_char[STAT_POCSAG1200][STAT_NUMERIC],
-				daily_stat[STAT_POCSAG1200][STAT_ALPHA],
-				daily_char[STAT_POCSAG1200][STAT_ALPHA]);
-
-	fprintf(fp, "POCSAG-2400  %8ld %9ld   %8ld %9ld\n",
-				daily_stat[STAT_POCSAG2400][STAT_NUMERIC],
-				daily_char[STAT_POCSAG2400][STAT_NUMERIC],
-				daily_stat[STAT_POCSAG2400][STAT_ALPHA],
-				daily_char[STAT_POCSAG2400][STAT_ALPHA]);
-
-	fprintf(fp, "FLEX-1600    %8ld %9ld   %8ld %9ld\n",
-				daily_stat[STAT_FLEX1600][STAT_NUMERIC],
-				daily_char[STAT_FLEX1600][STAT_NUMERIC],
-				daily_stat[STAT_FLEX1600][STAT_ALPHA],
-				daily_char[STAT_FLEX1600][STAT_ALPHA]);
-
-	fprintf(fp, "FLEX-3200    %8ld %9ld   %8ld %9ld\n",
-				daily_stat[STAT_FLEX3200][STAT_NUMERIC],
-				daily_char[STAT_FLEX3200][STAT_NUMERIC],
-				daily_stat[STAT_FLEX3200][STAT_ALPHA],
-				daily_char[STAT_FLEX3200][STAT_ALPHA]);
-
-	fprintf(fp, "FLEX-6400    %8ld %9ld   %8ld %9ld\n",
-				daily_stat[STAT_FLEX6400][STAT_NUMERIC],
-				daily_char[STAT_FLEX6400][STAT_NUMERIC],
-				daily_stat[STAT_FLEX6400][STAT_ALPHA],
-				daily_char[STAT_FLEX6400][STAT_ALPHA]);
-
-	fprintf(fp, "ACARS-2400   %8ld %9ld   %8ld %9ld\n",
-				daily_stat[STAT_ACARS2400][STAT_NUMERIC],
-				daily_char[STAT_ACARS2400][STAT_NUMERIC],
-				daily_stat[STAT_ACARS2400][STAT_ALPHA],
-				daily_char[STAT_ACARS2400][STAT_ALPHA]);
-
-	fprintf(fp, "MOBITEX      %8ld %9ld   %8ld %9ld\n",
-				daily_stat[STAT_MOBITEX][STAT_NUMERIC],
-				daily_char[STAT_MOBITEX][STAT_NUMERIC],
-				daily_stat[STAT_MOBITEX][STAT_ALPHA],
-				daily_char[STAT_MOBITEX][STAT_ALPHA]);
-
-	fprintf(fp, "ERMES        %8ld %9ld   %8ld %9ld\n",
-				daily_stat[STAT_ERMES][STAT_NUMERIC],
-				daily_char[STAT_ERMES][STAT_NUMERIC],
-				daily_stat[STAT_ERMES][STAT_ALPHA],
-				daily_char[STAT_ERMES][STAT_ALPHA]);
-
-//--Endof ERMES
-
-	fprintf(fp, "             -------- ---------   -------- ---------\n");
-
-	num_msg =	daily_stat[STAT_FLEX6400][STAT_NUMERIC] +
-				daily_stat[STAT_FLEX3200][STAT_NUMERIC] +
-				daily_stat[STAT_FLEX1600][STAT_NUMERIC] +
-				daily_stat[STAT_POCSAG2400][STAT_NUMERIC] +
-				daily_stat[STAT_POCSAG1200][STAT_NUMERIC] +
-				daily_stat[STAT_POCSAG512][STAT_NUMERIC] +
-				daily_stat[STAT_ACARS2400][STAT_NUMERIC] +
-				daily_stat[STAT_MOBITEX][STAT_NUMERIC] +
-				daily_stat[STAT_ERMES][STAT_NUMERIC];
-	num_char =	daily_char[STAT_FLEX6400][STAT_NUMERIC] +
-				daily_char[STAT_FLEX3200][STAT_NUMERIC] +
-				daily_char[STAT_FLEX1600][STAT_NUMERIC] +
-				daily_char[STAT_POCSAG2400][STAT_NUMERIC] +
-				daily_char[STAT_POCSAG1200][STAT_NUMERIC] +
-				daily_char[STAT_POCSAG512][STAT_NUMERIC] +
-				daily_char[STAT_ACARS2400][STAT_NUMERIC] +
-				daily_char[STAT_MOBITEX][STAT_NUMERIC] +
-				daily_char[STAT_ERMES][STAT_NUMERIC];
-	alpha_msg = daily_stat[STAT_FLEX6400][STAT_ALPHA] +
-				daily_stat[STAT_FLEX3200][STAT_ALPHA] +
-				daily_stat[STAT_FLEX1600][STAT_ALPHA] +
-				daily_stat[STAT_POCSAG2400][STAT_ALPHA] +
-				daily_stat[STAT_POCSAG1200][STAT_ALPHA] +
-				daily_stat[STAT_POCSAG512][STAT_ALPHA] +
-				daily_stat[STAT_ACARS2400][STAT_ALPHA] +
-				daily_stat[STAT_MOBITEX][STAT_ALPHA] +
-				daily_stat[STAT_ERMES][STAT_ALPHA];
-	alpha_char= daily_char[STAT_FLEX6400][STAT_ALPHA] +
-				daily_char[STAT_FLEX3200][STAT_ALPHA] +
-				daily_char[STAT_FLEX1600][STAT_ALPHA] +
-				daily_char[STAT_POCSAG2400][STAT_ALPHA] +
-				daily_char[STAT_POCSAG1200][STAT_ALPHA] +
-				daily_char[STAT_POCSAG512][STAT_ALPHA] +
-				daily_char[STAT_ACARS2400][STAT_ALPHA] +
-				daily_char[STAT_MOBITEX][STAT_ALPHA] +
-				daily_char[STAT_ERMES][STAT_ALPHA];
-
-	fprintf(fp, "  Totals     %8ld %9ld   %8ld %9ld\n", num_msg, num_char, alpha_msg, alpha_char);
-
-	return;
+	pdw::display::WriteStatistics(fp, daily_stat, daily_char, true);
 }
 
 
+static pdw::signal::DecodeQualityTracker g_decodeQualityTracker(500.0);
+
+static std::atomic<double> decodeQuality{0.0};
+
+double ReadDecodeQuality(void)
+{
+	return decodeQuality.load(std::memory_order_relaxed);
+}
+
+void ResetDecodeQuality(void)
+{
+	g_decodeQualityTracker.Reset();
+	decodeQuality.store(0.0, std::memory_order_relaxed);
+}
+
 static void CountDecodeCheck(int errors, bool pagingBch)
 {
-	extern double dRX_Quality;
-	static int nErrors=5, nErrorChecks=100, noerrors=0, count=0;
-
-	if (errors)
-	{
-		nErrorChecks+=abs(errors);
-		noerrors=0;
-		count=1;
-	}
-	else
-	{
-		nErrorChecks++;
-		noerrors++;
-	}
-	nErrors+=errors;
-
-	if (nErrorChecks > 10000)
-	{
-		nErrorChecks/=1.999;
-		nErrors/=2;
-	}
-	if (noerrors > 50)
-	{
-		count++;
-		nErrors-=count;
-		if (nErrors < 0) nErrors=0;
-		noerrors=0;
-	}
-	dRX_Quality = 100 - ((double)(nErrors*100)/nErrorChecks);
+	decodeQuality.store(g_decodeQualityTracker.Observe(errors, pagingBch), std::memory_order_relaxed);
 	SignalDiagnosticsRecordDecodeResult(errors, pagingBch);
 }
 

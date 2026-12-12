@@ -27,6 +27,12 @@ stopping reception. The dashboard, history and message text retention remain
 off by default. I record build and acceptance evidence in `HANDOVER.md`.
 Stable publication remains subject to the documented release and signing gates.
 
+Use **Ctrl+1**, **Ctrl+2** and **Ctrl+3** for Split, Monitor and Filtered.
+**Ctrl+Shift+F** searches recent lines without enabling disk history.
+**Ctrl+H** opens local History, including the received-time and assembly
+filters. **Ctrl+Shift+H** covers the main panes, not logs or other outputs.
+See the [workspace guide](README.md) for keyboard controls and diagnostics.
+
 PDW—Paging Decoder for Windows—is a native Windows application for receiving, decoding, displaying, filtering, logging and securely routing supported digital radio messages.
 
 Originally developed by Jason Petty and Peter Hunt, PDW became open source in 2013. Current development modernises the application while preserving its established decoding behaviour, familiar workflows and compatibility with legacy receiving equipment.
@@ -103,16 +109,15 @@ servicing (including applicable ESU or LTSC servicing), or a serviced Windows
 Server 2016-or-newer release. The Visual Studio 2026/MSVC v145 build and Windows
 SQLite binding no longer support Windows 7/8/8.1.
 
-On a clean install, Setup offers **Standard PDW
-settings** or the named
-**SDR# + VB-Audio Cable (Adelaide FLEX)** input profile. The profile resolves
-`CABLE Output (VB-Audio Virtual Cable)` to its stable Windows endpoint identity
-and fails closed, with an operator prompt, if that exact endpoint is no longer
-available. Existing `PDW.INI` always takes precedence on upgrade. The profile
-does not create, replace, import, or modify Capcode Directory entries or
-`filters.ini`. See
-[`docs/SDRSHARP_VBCABLE_PROFILE.md`](docs/SDRSHARP_VBCABLE_PROFILE.md) for the
-SDR# signal path, explicit apply transaction, and upgrade safeguards.
+On a clean install the settings file contains only `[PDW]`. PDW starts idle
+without a preselected input or pager frequency. Choose **Source**, select an
+input and configure it before **Apply**. Use **Interface** to choose a local
+device, serial port or slicer. An upgrade preserves an existing `PDW.INI`,
+including [saved audio endpoint identities](docs/SDRSHARP_VBCABLE_PROFILE.md).
+
+Both message panes put each new block at the top without scrolling it into
+view. Filters still decide which panes receive each block. Wrapped text stays
+in reading order. Scroll back to the top to resume following new messages.
 
 The portable Win32 and x64 packages remain supported for existing deployments,
 recovery, and computers where software installation is restricted. They use
@@ -285,6 +290,11 @@ one complete message through the normal message path.
   guessed joined message
 - FLEX Group Mode remains on its established legacy path
 
+In **Settings > View and columns**, enable **Join FLEX alpha/secure parts**.
+Held parts wait for their matching chain. A gap causes a delayed incomplete
+row rather than a guessed join. The [assembly guide](docs/FLEX_FRAGMENTS.md)
+explains the separate handling of explicitly numbered text and receiver health.
+
 ## Modernisation Principles
 
 PDW is being modernised conservatively.
@@ -314,7 +324,7 @@ validation remains separate from signed public release promotion.
 
 | Version | Status | Highlights |
 | --- | --- | --- |
-| **PDW v6.0.0 2026 Release** | **Major candidate, not published** | Responsive local dashboard, privacy screen, paged review, native history controls and shared directory lookup. |
+| **PDW v6.0.0 2026 Release** | **Major candidate, not published** | Native monitor redesign, scrollback search, split-message recovery and diagnostics, shared history filters, responsive local dashboard and privacy controls. |
 | **PDW v5.5.7 2026 Release** | **5 December 2026 maintenance candidate** | Rate-scaled 32-buffer RTL-SDR USB transfers, digital AGC alignment, simulcast deep-null zero-attenuation, exact zero-crossing slicer timing, and edge-case FLEX/multipart hardening. |
 | **PDW v5.5.6 2026 Release** | **4 December 2026 maintenance release** | R820T/R828D 250 kHz IF filter, simulcast null/click blanker, Chase-ML soft-decision BCH recovery, CR/LF/control Mojibake fixes, and lossless FLEX & multipart reassembly. |
 | **PDW v5.5.5 2026 Release** | **3 December 2026 maintenance release** | USB SDR catalog handoff, live dB gain preview, Message History -> Directory workflow, SIMD FIR & batch ListView speedups, ACARS/MOBITEX/ERMES regression tests, and OpenSSL 3.5.10. |

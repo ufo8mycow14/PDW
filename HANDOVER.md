@@ -1,6 +1,66 @@
 # PDW v6.0.0 2026 Release handover
 
-## Local history and dashboard — 12 December 2026
+## Native workspace and receiver correction — 12 December 2026
+
+This candidate supersedes the dashboard-only scope at `52e689e`. It includes
+the pending receiver and reassembly work, unlike that earlier commit. Local
+analysis utilities, generated output and operator data are not release inputs.
+
+- The Win32 workspace can show both panes or either pane, cover text, search
+  bounded scrollback and report session activity. Pane data is published in
+  whole, newest-first blocks. A buffered repaint uses one locked snapshot;
+  the worker does not wait for GDI to draw it. User scrollback anchors are
+  separate from the live top position.
+- Group Mode stays separate from the optional FLEX header state machine.
+  Clean matching fragments can span four minutes; damaged-header evidence is
+  limited to twelve seconds. An explicit numbered chain is independent of
+  FLEX phase. A repeat from a completed chain cannot supply a later chain's
+  missing part. Do not infer absent transmissions from a partial or mix
+  recipients to improve counts. See [assembly](docs/FLEX_FRAGMENTS.md).
+- Fresh Setup and portable inputs are intentionally empty apart from `[PDW]`.
+  Source selection and tuning are explicit. **Apply** does not impose a
+  preset. Retain the installed architecture, existing INI, local archive,
+  receiver libraries, filters, sounds and other operator files on upgrade.
+- Native History, CSV and the loopback dashboard share received-time and
+  assembly criteria. The API remains read-only and disabled by default.
+  [Data flow and keyboard controls](README.md) and [installation](docs/INSTALLATION.md)
+  supplement the historical F1 manual.
+
+### Developer evidence
+
+- Both local v143 Release targets passed the initial 50-case suite. Added
+  `receiver-native-filtered-feed` to check the real executable with an
+  isolated directory, generated radio data and a control protocol. Both
+  architectures passed the filtered and unfiltered native flows. The
+  strongest regression checks first failed on pre-paint pixel offsets and
+  a late numbered replay interleaved with a fresh chain, then passed after
+  the fixes. The fixtures neither tune a real receiver nor require history.
+- Eight tests repeated 15 times on each target: message-pane reflow, bounded
+  decode worker, SMTP replies, archive, local dashboard, both reassemblers
+  and legacy message safety. All 240 invocations passed. Browser tests passed
+  at 320, 375, 609, 768, 897, 1024, 1185 and 1366 px in both themes on each
+  target. Sampled text contrast exceeded 8:1. This is not a whole-product
+  accessibility certification.
+- Release audit, synthetic provenance and tamper tests passed. Clean MSVC
+  analysis plus incremental rechecks cleared the viewport pointer and copy
+  diagnostics. The broader analysis still reports shadowing, legacy tick
+  and OS API use, ignored bounded text-copy returns, toolchain annotations
+  and stack use in test programs. See the [audit](docs/REPOSITORY_AUDIT.md)
+  and [dependency review](docs/DEPENDENCY_SECURITY.md) for scope and limits.
+
+### Deployment boundary
+
+Do not install the dashboard-only candidate or a dirty developer image.
+Use Setup from the exact pushed commit after dual v145 CI, CodeQL, packaging,
+tamper, install/upgrade/uninstall and Defender checks. Verify the archive and
+Setup hashes. Close the existing receiver normally, make a verified private
+local rollback copy, upgrade in place and compare the operator files before
+relaunch. Check the PE machine, version, `PDW_BUILD_COMMIT.txt`, shortcut,
+receiver watcher and live content-free counters. A passing fixture is not a
+guarantee that a receiver captured every transmitted part. Do not publish
+an unsigned candidate as stable.
+
+## Earlier local history and dashboard review — 12 December 2026
 
 The v6.0.0 source candidate keeps the native application, local-only listener,
 existing archive schema, legacy receivers and both architectures. The embedded

@@ -38,9 +38,9 @@ namespace
 		char directory[MAX_PATH] = {};
 		GetTempPathA(MAX_PATH, directory);
 		char path[MAX_PATH] = {};
-		std::snprintf(path, sizeof(path), "%spdw-gateway-%lu-%lu-%s.sqlite3",
+		std::snprintf(path, sizeof(path), "%spdw-gateway-%lu-%llu-%s.sqlite3",
 			directory, static_cast<unsigned long>(GetCurrentProcessId()),
-			static_cast<unsigned long>(GetTickCount()), suffix);
+			GetTickCount64(), suffix);
 		return path;
 	}
 
@@ -148,34 +148,42 @@ namespace
 		std::string error;
 		Expect(store.Open(path, error), "multiprocess database initialises"); store.Close();
 		char executable[MAX_PATH] = {};
-		GetModuleFileNameA(NULL, executable, MAX_PATH);
-		PROCESS_INFORMATION processes[2] = {};
-		for (int i = 0; i < 2; ++i)
+		const DWORD length = GetModuleFileNameA(NULL, executable, MAX_PATH);
+		if (length == 0 || length >= MAX_PATH) { Expect(false, "writer path is usable"); return; }
+		std::vector<HANDLE> writers;
+		writers.reserve(2);
+		for (int writer = 1; writer <= 2; ++writer)
 		{
-			std::string command = std::string("\"") + executable + "\" --writer \"" + path + "\" " + std::to_string(i + 1);
+			std::string command = std::string("\"") + executable + "\" --writer \"" + path + "\" " + std::to_string(writer);
 			STARTUPINFOA startup = {}; startup.cb = sizeof(startup);
-			Expect(CreateProcessA(executable, &command[0], NULL, NULL, FALSE, CREATE_NO_WINDOW,
-				NULL, NULL, &startup, &processes[i]) != FALSE, "independent synthetic writer process starts");
+			PROCESS_INFORMATION child = {};
+			if (CreateProcessA(executable, &command[0], NULL, NULL, FALSE, CREATE_NO_WINDOW,
+				NULL, NULL, &startup, &child))
+			{
+				CloseHandle(child.hThread);
+				writers.push_back(child.hProcess);
+			}
+			else Expect(false, "independent synthetic writer process starts");
 		}
 		const ULONGLONG processDeadline = GetTickCount64() + 120000;
-		for (auto& process : processes)
+		for (HANDLE process : writers)
 		{
-			if (!process.hProcess) continue;
 			const ULONGLONG now = GetTickCount64();
 			const DWORD waitMs = now < processDeadline ? static_cast<DWORD>(processDeadline - now) : 0;
-			const DWORD waitResult = WaitForSingleObject(process.hProcess, waitMs);
+			const DWORD waitResult = WaitForSingleObject(process, waitMs);
 			Expect(waitResult == WAIT_OBJECT_0, "independent writer completes within deadline");
 			if (waitResult != WAIT_OBJECT_0)
 			{
 				// Only terminate the synthetic child created by this test. Never
 				// inspect or remove its database while it can still be writing.
-				TerminateProcess(process.hProcess, 4);
-				WaitForSingleObject(process.hProcess, INFINITE);
+				TerminateProcess(process, 4);
+				WaitForSingleObject(process, INFINITE);
 			}
-			DWORD code = 1; GetExitCodeProcess(process.hProcess, &code);
+			DWORD code = 1;
+			Expect(GetExitCodeProcess(process, &code) != FALSE, "writer exit status is available");
 			if (code != 0) std::cerr << "Synthetic process writer exit code: " << code << "\n";
 			Expect(code == 0, "independent writer committed its complete event set");
-			CloseHandle(process.hThread); CloseHandle(process.hProcess);
+			CloseHandle(process);
 		}
 		Expect(QueryInteger(path, "SELECT COUNT(*) FROM gateway_events;") == 4200 &&
 			QueryInteger(path, "SELECT COUNT(DISTINCT event_id) FROM gateway_events;") == 4200 &&
@@ -498,11 +506,11 @@ namespace
 			"SELECT COUNT(DISTINCT event_id) FROM gateway_events WHERE synthetic=1;") == 2,
 			"synthetic events receive stable unique event IDs");
 		Expect(QueryInteger(path,
-			"SELECT COUNT(*) FROM gateway_events WHERE synthetic=1 AND frequency_hz=148337500 "
-			"AND frequency_provenance='synthetic_fixture' AND "
+			"SELECT COUNT(*) FROM gateway_events WHERE synthetic=1 AND frequency_hz IS NULL "
+			"AND frequency_provenance='synthetic_no_receiver' AND "
 			"((protocol='POCSAG' AND capcode='1234567' AND bitrate='1200') OR "
 			"(protocol='FLEX' AND capcode='123456789' AND cycle=7 AND frame=42));") == 2,
-			"synthetic control uses only fixed invented protocol and frequency fixtures");
+			"synthetic control never supplies or inherits receiver tuning");
 		const long long firstHighest = QueryInteger(path,
 			"SELECT highest_assigned_sequence FROM gateway_outbox_state WHERE singleton=1;");
 		ConfigureManager(path, true);

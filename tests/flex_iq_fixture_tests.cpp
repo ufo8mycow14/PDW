@@ -112,6 +112,7 @@ void ShowMessage() {
     }
     iMessageIndex=0;
 }
+void ShowIncompleteFlexMessage() { ShowMessage(); }
 void SuppressCurrentMessage() {
     if (!fragmentFixture) throw std::runtime_error("Unexpected suppression in standalone fixture");
     std::memset(message_buffer,0,sizeof(message_buffer));
@@ -234,23 +235,26 @@ unsigned WithChecksum(unsigned word) {
     for (unsigned shift=4;shift<=20;shift+=4) sum+=(word>>shift)&15;
     return (word&~15u)|((15-sum)&15u);
 }
-std::array<unsigned,88> MessageFrame(int p) {
+bool nativeSplitFixture=false;
+std::array<unsigned,88> MessageFrame(int phaseIndex) {
     std::array<unsigned,88> frame; frame.fill(0x155555);
-    frame[0]=WithChecksum(2u<<10); // one short address, followed by its vector
-    frame[1]=32768+123456+p; // synthetic, never sourced from received traffic
-    const std::string text=FixtureText(p);
-    frame[3]=3u<<11; // complete standalone alpha message
-    size_t position=0; int w=4;
-    frame[w]=0;
-    for (int shift=7;shift<=14;shift+=7) frame[w]|=static_cast<unsigned>(text[position++])<<shift;
-    ++w;
+    frame[0]=WithChecksum(2u<<10);
+    frame[1]=32768+123456+(nativeSplitFixture?phaseIndex/2:phaseIndex);
+    const char* splitParts[]={"SYNTHETIC FLEX ","COMPLETE","(Part2of2) COMPLETE","Part: 1/2 SYNTHETIC TEXT"};
+    const std::string text=nativeSplitFixture?std::string(splitParts[phaseIndex]):FixtureText(phaseIndex);
+    const bool continuation=nativeSplitFixture && phaseIndex==1;
+    frame[3]=continuation?0u:(3u<<11);
+    if (nativeSplitFixture && phaseIndex<2) frame[3]|=(17u<<13)|(phaseIndex==0?1u<<10:0u);
+    size_t position=0;
+    unsigned word=4;
     while (position<text.size()) {
-        frame[w]=0;
-        for (int shift=0;shift<=14;shift+=7)
-            frame[w]|=static_cast<unsigned>(position<text.size()?text[position++]:3)<<shift;
-        ++w;
+        frame[word]=0;
+        const int start=word==4 && !continuation?7:0;
+        for (int shift=start;shift<=14;shift+=7)
+            frame[word]|=static_cast<unsigned>(position<text.size()?text[position++]:3)<<shift;
+        ++word;
     }
-    frame[2]=WithChecksum((MODE_ALPHA<<4)|(3u<<7)|(static_cast<unsigned>(w-3)<<14));
+    frame[2]=WithChecksum((MODE_ALPHA<<4)|(3u<<7)|((word-3)<<14));
     return frame;
 }
 std::vector<int> Symbols(bool four, bool fast, bool timed) {
@@ -326,6 +330,7 @@ std::vector<unsigned char> Iq(bool four,bool fast,int scenario) {
     const double adjacentAmp=scenario==12?.35:0.0;
     const double deviation[]={4500,1500,-1500,-4500};
     std::vector<unsigned char> iq; double angle=0, adjAngle=0, nextSample=0;
+    iq.reserve(symbols.size() * 1282);
     for (size_t s=0;s<symbols.size();++s) {
         nextSample+=(fast&&s>=368?320:640)*(1+ppm*1e-6);
         // Independently displace payload edges while retaining the symbol
@@ -335,9 +340,14 @@ std::vector<unsigned char> Iq(bool four,bool fast,int scenario) {
         while (iq.size()/2<static_cast<size_t>(boundary)) {
             angle+=2*3.14159265358979323846*
                 ((scenario==7?-1:1)*deviation[symbols[s]]+offset)/1024000;
-            adjAngle+=2*3.14159265358979323846*(12500.0+1200.0*std::sin(iq.size()*0.003))/1024000;
-            iq.push_back(Quantize(amplitude*std::cos(angle)+adjacentAmp*std::cos(adjAngle)+noise(random)));
-            iq.push_back(Quantize(amplitude*std::sin(angle)+adjacentAmp*std::sin(adjAngle)+noise(random)));
+            double inPhase=amplitude*std::cos(angle), quadrature=amplitude*std::sin(angle);
+            if (adjacentAmp!=0.0) {
+                adjAngle+=2*3.14159265358979323846*(12500.0+1200.0*std::sin(iq.size()*0.003))/1024000;
+                inPhase+=adjacentAmp*std::cos(adjAngle);
+                quadrature+=adjacentAmp*std::sin(adjAngle);
+            }
+            iq.push_back(Quantize(inPhase+noise(random)));
+            iq.push_back(Quantize(quadrature+noise(random)));
         }
     }
     return iq;
@@ -380,7 +390,7 @@ void CheckRejectedSync() {
     // Follow that partial match with a complete synthetic message to prove
     // the decoder does not enter a frame on a rejected header.
     messageFixture=true;
-    for (int rejected=0;rejected<3;++rejected) {
+    for (int rejected=0;rejected<4;++rejected) {
         auto symbols=Symbols(false,false,false);
         if (rejected==0) for (int bit=0;bit<16;++bit) symbols[256+bit]=3;
         if (rejected==1) for (int bit=0;bit<16;++bit) {
@@ -388,6 +398,7 @@ void CheckRejectedSync() {
             symbols[256+bit]=value?0:3;
             symbols[304+bit]=value?3:0;
         }
+        if (rejected==3) for (int offset:{1,18,49}) symbols[256+offset]^=3;
         ResetFixture(5); compareFixture=false;
         if (rejected==2) Profile.flex_1600=false;
         for (int symbol:symbols) frame_flex(static_cast<char>(symbol));
@@ -395,6 +406,14 @@ void CheckRejectedSync() {
         Require(displayedMessages.empty(), "Rejected FLEX sync produced a message");
         Require(errorsByCount[0]+errorsByCount[1]+errorsByCount[2]+errorsByCount[3]==0,
             "Rejected FLEX sync polluted decoder error counters");
+    }
+    for (const auto& errors:std::array<std::array<int,2>,3>{{{{18,28}},{{1,61}},{{0,11}}}}) {
+        auto symbols=Symbols(false,false,false);
+        for (int offset:errors) symbols[256+offset]^=3;
+        ResetFixture(5); compareFixture=false;
+        for (int symbol:symbols) frame_flex(static_cast<char>(symbol));
+        Require(displayedMessages.size()==1 && displayedMessages[0]==FixtureText(0),
+            "A two-bit error in one half of a known FLEX sync must not lose the frame");
     }
     messageFixture=false;
 }
@@ -595,13 +614,46 @@ void CheckStreamBoundaries() {
         phase='A'; phase_A.showframe(1,2);
         expect(displayedMessages.empty(),
             "Buffered FLEX start fragment must be held instead of emitted as a split partial message");
-        fixtureClockMs=6875;
+        fixtureClockMs=243125;
         const auto frag2=packAlphaFrame(3330001,0,false,21,"AND PART TWO COMPLETE");
         for (int idx=0;idx<88;++idx) phase_A.frame[idx]=static_cast<long>(frag2[idx]);
         phase='A'; phase_A.showframe(1,2);
         expect(displayedMessages.size()==1 &&
             displayedMessages[0]=="SYNTHETIC PART ONE AND PART TWO COMPLETE",
             "Completed FLEX fragment chain must emit only one assembled message");
+
+        displayedMessages.clear(); g_flexFragmentReassembler.Reset();
+        auto secureStart=packAlphaFrame(313131,0,true,18,"SECURE ");
+        secureStart[3]|=3u<<11;
+        auto secureEnd=packAlphaFrame(313131,0,false,18,"END");
+        for (auto* segment : {&secureStart,&secureEnd}) {
+            (*segment)[2]=WithChecksum(((*segment)[2]&0x1fff80u)|(MODE_SECURE<<4));
+            for (int index=0;index<88;++index) phase_A.frame[index]=static_cast<long>((*segment)[index]);
+            phase_A.showframe(1,2);
+            fixtureClockMs+=1875;
+        }
+        expect(displayedMessages.size()==1 && displayedMessages[0]=="SECURE END",
+            "A secure start has no alpha signature; retain its first payload byte");
+        displayedMessages.clear(); g_flexFragmentReassembler.Reset();
+        const auto multiStart=packAlphaFrame(313131,3,true,17,"SYNTHETIC START ");
+        const auto multiEnd=packAlphaFrame(313131,0,false,17,"SYNTHETIC END");
+        const auto wordCount=(multiStart[2]>>14)&0x7fu;
+        phase_A.frame[0]=WithChecksum(3u<<10);
+        phase_A.frame[1]=multiStart[1];
+        phase_A.frame[2]=0x400000L|0x12345L;
+        phase_A.frame[3]=WithChecksum((MODE_ALPHA<<4)|(5u<<7)|(wordCount<<14));
+        phase_A.frame[4]=0x400000L;
+        for (unsigned index=0;index<wordCount;++index) phase_A.frame[5+index]=multiStart[3+index];
+        phase_A.showframe(1,3);
+        expect(displayedMessages.empty(),"Damaged neighbour cannot invalidate a valid short-address start");
+        fixtureClockMs+=1875;
+        for (int index=0;index<88;++index) phase_A.frame[index]=multiEnd[index];
+        phase_A.showframe(1,2);
+        expect(displayedMessages.size()==1 && displayedMessages[0]=="SYNTHETIC START SYNTHETIC END",
+            "A valid short-address chain next to an uncorrectable address must join exactly once");
+        phase_A.show_address(0x123,0x400000L,true);
+        expect(std::strchr(Current_MSG[MSG_CAPCODE],'?')!=nullptr,
+            "A damaged second word must still invalidate a long address");
 
         // Case 5: Damaged fragmentHeader on Fragment 1 followed within 6s by clean F=0
         // continuation for the same capcode recovers and assembles without byte-0 signature Mojibake.
@@ -636,7 +688,8 @@ void CheckStreamBoundaries() {
 }
 int main(int argc,char** argv) {
     try {
-        if (argc==3 && std::string(argv[1])=="--write-native-iq") {
+        nativeSplitFixture=argc==3 && std::string(argv[1])=="--write-split-iq";
+        if (nativeSplitFixture || (argc==3 && std::string(argv[1])=="--write-native-iq")) {
             messageFixture=true;
             const auto iq=Iq(true,true,0);
             std::ofstream output(argv[2],std::ios::binary);
@@ -675,11 +728,12 @@ int main(int argc,char** argv) {
         }
         messageFixture=true;
         unsigned messageCases=0;
-        for (unsigned bandwidth:{8000u,12000u,12500u})
         for (bool fast:{false,true}) for (bool four:{false,true}) for(int scenario=0;scenario<9;++scenario) {
+          const auto iq=Iq(four,fast,scenario);
+          for (unsigned bandwidth:{8000u,12000u,12500u}) {
             std::cout<<"Message fixture "<<(fast?3200:1600)<<" sps "<<(four?4:2)
                 <<" levels scenario "<<scenario<<" bandwidth "<<bandwidth<<std::endl;
-            Replay(Iq(four,fast,scenario),5,scenario==8?997:32768,bandwidth);
+            Replay(iq,5,scenario==8?997:32768,bandwidth);
             size_t message=0;
             for (int p=0;p<4;++p) {
                 if ((p%2 && !four) || (p>=2 && !fast)) continue;
@@ -690,6 +744,7 @@ int main(int argc,char** argv) {
             }
             Require(message==displayedMessages.size(), "Unexpected formatted message");
             ++messageCases;
+          }
         }
         for (unsigned rate:{44100u,96000u}) for (bool fast:{false,true}) for (bool four:{false,true}) {
             Replay(Iq(four,fast,8),5,997,12500,rate);
@@ -771,6 +826,82 @@ int main(int argc,char** argv) {
             CheckResult(false);
             Require(displayedMessages.size()==1 && displayedMessages[0]==FixtureText(0),
                 "256 kHz FLEX-1600 IQ under deep simulcast nulls must retain Sync-1 and exact text");
+            ++messageCases;
+        }
+        // Regression: back-to-back 256 kHz FLEX-1600 frames during busy periods where
+        // Frame 1 ends early (bNoMoreData) followed by ~1.4 s of constant 0x1fffff idle
+        // fill + AWGN + slow 0.75 Hz simulcast anti-phase fading hitting Frame 2's Sync-1.
+        // Previously rfNoiseFloor_ climbed into the steady carrier within ~0.30 s (disabling
+        // null suppression) and AdaptiveSlicer collapsed its opposite rail onto the noisy
+        // idle fill, dropping Frame 2 and splitting multi-frame pager messages in half.
+        {
+            std::cout<<"Impaired back-to-back 256 kHz idle-fill + slow-simulcast fixture"<<std::endl;
+            ResetFixture(5); compareFixture=false; messageFixture=true;
+            auto buildIdleFillFrame = [](int phaseSeed, bool addLeadPreamble) {
+                std::vector<int> syms;
+                auto bit=[&](int b) { syms.push_back(b?0:3); };
+                for (unsigned i=0;i<(addLeadPreamble?128u:32u);++i) bit(i&1);
+                const unsigned header=syncs[0];
+                for (unsigned word : {header,0xA6C6u,0xAAAAu,header^0xffffu})
+                    for (int b=15;b>=0;--b) bit((word>>b)&1);
+                for (unsigned i=0;i<16;++i) bit(i&1);
+                const Word fiw=Codeword(0x13579u + static_cast<unsigned>(phaseSeed)*0x100u);
+                for (int b:fiw) bit(b);
+                for (unsigned i=0;i<40;++i) bit(i&1);
+                auto frameWords=MessageFrame(phaseSeed);
+                // Replace words 16..87 with constant 0x1fffff idle fill so Frame 1
+                // hits bNoMoreData at block 2 and transmits ~1.4 s of constant carrier.
+                for (int idx=16;idx<88;++idx) frameWords[idx]=0x1fffffu;
+                for (int blk=0;blk<11;++blk) {
+                    Word words[8]={};
+                    for (int w=0;w<8;++w) words[w]=Codeword(frameWords[blk*8+w]^0x1fffffu);
+                    for (int b=0;b<32;++b) for (int w=0;w<8;++w) bit(words[w][b]);
+                }
+                return syms;
+            };
+            std::vector<int> combined=buildIdleFillFrame(0,true);
+            const auto frame2=buildIdleFillFrame(1,false);
+            combined.insert(combined.end(),frame2.begin(),frame2.end());
+            for (unsigned i=0;i<64;++i) combined.push_back((i&1)?0:3);
+
+            std::vector<unsigned char> iq256;
+            iq256.reserve(combined.size()*320u);
+            double angle=0.0, nextSample=0.0;
+            const double deviation[]={4500,1500,-1500,-4500};
+            std::mt19937 noiseRng(20261211u);
+            std::normal_distribution<double> awgn(0.0,0.012);
+            // Position a slow 0.75 Hz simulcast anti-phase null directly inside
+            // Frame 2's Sync-1/BIW window (~2.0 s after burst start).
+            const double beatHz=0.75;
+            const double initialBeatPhase=3.14159265358979323846 -
+                2.0*3.14159265358979323846*beatHz*2.02;
+            for (size_t s=0;s<combined.size();++s) {
+                nextSample+=160.0;
+                while (iq256.size()/2<static_cast<size_t>(nextSample)) {
+                    const size_t n=iq256.size()/2;
+                    angle+=2*3.14159265358979323846*deviation[combined[s]]/256000.0;
+                    const double beat=initialBeatPhase +
+                        2*3.14159265358979323846*beatHz*static_cast<double>(n)/256000.0;
+                    const double re=0.14*std::cos(angle)+0.134*std::cos(angle+beat)+awgn(noiseRng);
+                    const double im=0.14*std::sin(angle)+0.134*std::sin(angle+beat)+awgn(noiseRng);
+                    iq256.push_back(Quantize(re));
+                    iq256.push_back(Quantize(im));
+                }
+            }
+            pdw::signal::RtlSignalConditioner conditioner(256000,48000,16000);
+            pdw::signal::DecoderAudioAdapter adapter;
+            std::vector<float> audio,reference;
+            for (size_t start=0;start<iq256.size();start+=65536) {
+                conditioner.ProcessUnsignedIq(iq256.data()+start,(std::min)(size_t(65536),iq256.size()-start),audio);
+                if (audio.empty()) continue;
+                bool reset=false; adapter.Process(audio.data(),audio.size(),48000,false,reference,reset);
+                if (reset) Reset_ATB();
+                Feed(reference);
+            }
+            Require(displayedMessages.size()==2 &&
+                displayedMessages[0]==FixtureText(0) &&
+                displayedMessages[1]==FixtureText(1),
+                "Back-to-back FLEX-1600 frames after idle fill and slow simulcast fade must both decode");
             ++messageCases;
         }
         std::cout<<"BCH exhaustive single/double-bit recovery and triple-bit rejection passed; "<<cases

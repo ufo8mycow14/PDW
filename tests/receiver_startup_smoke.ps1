@@ -5,7 +5,10 @@ param(
     [Parameter(Mandatory = $true)][string]$TestRoot,
     [string]$FlexFixture,
     [string]$PocsagFixture,
+    [string]$DefaultCheck,
+    [string]$RoutingFixture,
     [switch]$Dashboard,
+    [switch]$SplitMessages,
     [switch]$RecoveryCycle
 )
 
@@ -102,7 +105,7 @@ function Assert-FixtureIdleHealth($Application, [int]$ExpectedRows) {
 
 try {
     [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_SYNTHETIC_IQ', $null, 'Process')
-    $scenarios = if ($Dashboard) { 'light', 'dark' } elseif ($RecoveryCycle) { 'nominal' } elseif ($FlexFixture) { 'fast', 'nominal', 'delayed' } else { 'delayed-device', 'delayed-library' }
+    $scenarios = if ($DefaultCheck) { 'blank','invalid','apply' } elseif ($Dashboard) { 'light', 'dark' } elseif ($RecoveryCycle -or $SplitMessages) { 'nominal' } elseif ($FlexFixture) { 'fast', 'nominal', 'delayed' } else { 'delayed-device', 'delayed-library' }
     foreach ($scenario in $scenarios) {
         $directory = Join-Path $root $scenario
         $receiverDirectory = Join-Path $directory 'Receivers\RTL-SDR'
@@ -113,28 +116,35 @@ try {
             Where-Object { $_.Name -match '^(concrt|msvcp|vcruntime)' } |
             Copy-Item -Destination $directory
         Copy-Item -LiteralPath (Join-Path $sourceRoot 'Receivers\RTL-SDR\receiver.ini') -Destination $receiverDirectory
-        $settings = Get-Content -LiteralPath (Join-Path $sourceRoot 'packaging\PDW.INI') -Raw
-        $settings = $settings.Replace('AudioSource=0', 'AudioSource=2').Replace('ConfirmExit=1', 'ConfirmExit=0')
+        $packaged = Join-Path $sourceRoot 'packaging\PDW.INI'
+        $settings = (Get-Content -LiteralPath $packaged -Raw).TrimEnd() + "`r`nConfirmExit=0`r`n"
+        if ($scenario -eq 'invalid') { $settings += "AudioEnabled=1`r`nAudioSource=2`r`nRtlFrequencyHz=4295067296`r`n" }
+        if (!$DefaultCheck) { $settings += "Maximize=0`r`nxSize=960`r`nAudioEnabled=1`r`nAudioSource=2`r`nRtlFrequencyHz=1000000`r`n" }
         if ($Dashboard) {
             $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
             $listener.Start()
             try { $port = $listener.LocalEndpoint.Port } finally { $listener.Stop() }
             $theme = if ($scenario -eq 'light') { 1 } else { 2 }
-            $settings = $settings.Replace('Theme=0', "Theme=$theme").Replace('EnableHistory=0', 'EnableHistory=1').Replace('Port=8090', "Port=$port")
+            $settings += "Theme=$theme`r`n[MessageArchive]`r`nEnableHistory=1`r`n[LiveDashboard]`r`nPort=$port`r`n"
         }
         if ($FlexFixture) {
             [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_CADENCE', $scenario, 'Process')
-            if ($settings -notmatch '(?m)^RtlBandwidthHz=12500\r?$') { throw 'Native test requires the shipping 12500 Hz default' }
             $fixture = Join-Path $directory 'generated-synthetic.iq'
-            & $FlexFixture --write-native-iq $fixture
+            $flexMode = if ($SplitMessages) { '--write-split-iq' } else { '--write-native-iq' }
+            & $FlexFixture $flexMode $fixture
+            if ($SplitMessages) { $settings += "FlexFragmentReassembly=1`r`n" }
             if ($LASTEXITCODE -ne 0) { throw 'Failed to generate synthetic FLEX' }
+            if ($RoutingFixture) {
+                if (!$SplitMessages) { throw 'Routing requires the split fixture.' }
+                & $RoutingFixture --create-filter-fixture (Join-Path $directory 'pdw-history.sqlite3')
+                if ($LASTEXITCODE -ne 0) { throw 'Failed to create the isolated filter directory' }
+                $settings += "FilterWindowOnly=0`r`n"
+            }
             $pocsagMode = if ($RecoveryCycle) { '--append-truncated-iq' } else { '--append-native-iq' }
             & $PocsagFixture $pocsagMode (Join-Path $sourceRoot 'tests\fixtures\pocsag') $fixture
             if ($LASTEXITCODE -ne 0) { throw 'Failed to append synthetic POCSAG' }
             [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_SYNTHETIC_IQ', $fixture, 'Process')
-            $settings = $settings.Replace('RtlSignalConditioner=0','RtlSignalConditioner=1').Replace('InvertData=0','InvertData=1')
-            $settings = $settings.Replace('ColLogfile=1234567','ColLogfile=7').Replace('LogFileUseDate=1','LogFileUseDate=0')
-            $settings = [regex]::Replace($settings, '(?m)^LogFile=\r?$', "LogFile=fixture-rows.log`r`nLogfilePath=$directory")
+            $settings += "RtlSignalConditioner=1`r`nInvertData=1`r`nColLogfile=7`r`nLogFileEnabled=1`r`nLogFileUseDate=0`r`nLogFile=fixture-rows.log`r`nLogfilePath=$directory`r`n"
             if ($RecoveryCycle) {
                 $closePath = Join-Path $directory 'request-close'
                 $crashPath = Join-Path $directory 'request-crash'
@@ -145,8 +155,6 @@ try {
                 [Environment]::SetEnvironmentVariable($controlVariables[2],$stallPath,'Process')
                 [Environment]::SetEnvironmentVariable($controlVariables[3],$lateStall,'Process')
             }
-        } else {
-            $settings = $settings.Replace('LogFileEnabled=1', 'LogFileEnabled=0')
         }
         [IO.File]::WriteAllText((Join-Path $directory 'PDW.INI'), $settings, [Text.UTF8Encoding]::new($false))
         $ready = Join-Path $directory 'device-ready.txt'
@@ -154,7 +162,7 @@ try {
         $library = Join-Path $receiverDirectory 'rtlsdr.dll'
         [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_READY_FILE', $ready, 'Process')
         [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_CALLBACK_MARKER', $marker, 'Process')
-        if ($FlexFixture -or $Dashboard) {
+        if ($FlexFixture -or $Dashboard -or $DefaultCheck) {
             Copy-Item -LiteralPath $mockPath -Destination $library
             [IO.File]::WriteAllText($ready, 'synthetic device ready')
         } elseif ($scenario -eq 'delayed-device') {
@@ -165,6 +173,22 @@ try {
         $startupArgs = if ($scenario -eq 'delayed-device') { '/startup' } else { '' }
         $process = Start-FixtureApplication -FilePath $program -WorkingDirectory $directory -Arguments $startupArgs
         try {
+            if ($DefaultCheck) {
+                $ini = Join-Path $directory 'PDW.INI'
+                & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -FirstRun $scenario
+                if (!$process.WaitForExit(10000) -or $process.ExitCode -ne 0) { throw "First-run shutdown failed: $scenario" }
+                if ($scenario -eq 'apply') {
+                    $saved = Get-Content -LiteralPath $ini -Raw
+                    foreach ($entry in 'AudioEnabled=1','AudioSource=2','RtlFrequencyHz=1000000','PresetId=','DeviceEndpointId=') {
+                        if ($saved -notmatch ('(?m)^' + [regex]::Escape($entry) + '\r?$')) { throw "Apply did not save the chosen source: $entry" }
+                    }
+                } else {
+                    if (Test-Path -LiteralPath $marker) { throw 'An untuned receiver started.' }
+                    & $DefaultCheck $packaged $ini
+                    if ($LASTEXITCODE) { throw "Unsafe first-run state: $scenario" }
+                }
+                continue
+            }
             if ($Dashboard) {
                 & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port $port
                 Write-Output "Dashboard window and API passed ($scenario)"
@@ -172,6 +196,7 @@ try {
             }
             if ($FlexFixture) {
                 $expected = @(' SYNTHETIC PAGER A: 12345',' SYNTHETIC PAGER B: 12345',' SYNTHETIC PAGER C: 12345',' SYNTHETIC PAGER D: 12345',' PDW SYNTHETIC TEST')
+                if ($SplitMessages) { $expected = @(' SYNTHETIC FLEX COMPLETE',' SYNTHETIC TEXT COMPLETE',' PDW SYNTHETIC TEST') }
                 $log = Join-Path $directory 'fixture-rows.log'
                 $deadline = [DateTime]::UtcNow.AddSeconds(25)
                 do {
@@ -185,9 +210,19 @@ try {
                     $finished = (Test-Path -LiteralPath $marker) -and $rows.Count -ge $expected.Count
                 } until ($finished -or [DateTime]::UtcNow -ge $deadline)
                 if (-not $finished -or ($rows -join "`n") -cne ($expected -join "`n")) {
-                    throw "Native $scenario mock receiver: expected five exact synthetic rows; saw $($rows.Count), callback complete: $(Test-Path -LiteralPath $marker)"
+                    throw "Native $scenario mock receiver: expected $($expected.Count) exact synthetic rows; saw $($rows.Count), callback complete: $(Test-Path -LiteralPath $marker)"
+                }
+                if ($SplitMessages) {
+                    $health = & (Join-Path $sourceRoot 'scripts\observe-receiver-health.ps1') -ProcessId $process.Id -Seconds 4 | Select-Object -Last 1
+                    if ($health.joinedRows -ne 2 -or $health.incompleteRows -ne 0 -or $health.rows -ne 3) { throw 'Joined and incomplete counters do not match the synthetic log.' }
+                    & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -ReviewOnly -SplitMessages -WithFilters:([bool]$RoutingFixture)
+                    Write-Output 'Native FLEX and reversed numbered halves joined exactly once in log, health counters and scrollback.'
+                    continue
                 }
                 Write-Output "Native $scenario callbacks: four FLEX phase rows and the two-bit-repaired POCSAG row matched exactly at 12500 Hz."
+                if ($scenario -eq 'nominal' -and !$RecoveryCycle) {
+                    & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -ReviewOnly
+                }
                 if ($RecoveryCycle) {
                     if (!(Test-Path -LiteralPath $stallPath)) { throw 'Missing first-open USB stall reproduction.' }
                     Assert-FixtureIdleHealth $process $expected.Count

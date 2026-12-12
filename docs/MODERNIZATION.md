@@ -5,9 +5,26 @@ interface and hardware model. Modernization is therefore incremental: preserve
 known decoding behaviour, establish repeatable evidence, and change one
 boundary at a time.
 
+## v6 design decisions
+
+The common operator tasks are following the newest message, deciding whether
+a split is a line wrap or a missing part, and reviewing events without
+publishing them. These led to three changes:
+
+| Need | Implementation | Trade-off |
+| --- | --- | --- |
+| Follow two feeds without a falling or partially painted row | Batch each routed block, prepend to a bounded circular view, copy a coherent viewport for painting. Store logical lines separately for wrapping and Find. | Oldest rows age out. A user reading older traffic stays anchored until the row is evicted. |
+| Separate reception issues from software buffering | Keep FLEX headers and explicit numbering in separate bounded state machines. Carry original, joined and incomplete state through one routing path. Show queue and assembly counters without retaining message text. | Only matching parts complete immediately. A missing part remains pending until timeout, conflict, reset or shutdown. |
+| Review incidents without a service or another database | Share typed time and assembly predicates between native History, export and the opt-in loopback API. Embed the browser assets in the native executable. | Find works without storage; long-term review requires explicit retention. The browser never controls capture. |
+
+An additional decoder runtime, network service or Electron host would increase
+deployment and data exposure without addressing observed reception, ordering
+or search problems. Keep the x86 driver boundary, measure the bounded work
+queues, and use the [data flow](../README.md#architecture) for changes.
+
 ## Non-negotiable compatibility boundaries
 
-- Ship one product as `PDW v5.5.2 2026 Release.exe`, with architecture-matched x64
+- Ship one product as `PDW v6.0.0 2026 Release.exe`, with architecture-matched x64
   and Win32 applications inside one guided installer, one settings experience,
   and one consolidated message stream. Retain portable packages; do not create
   separate legacy/enhanced editions or helper services.
@@ -78,8 +95,8 @@ Implemented in 4.1.0 Beta: event-driven WASAPI fallback and recovery, a shared
 normalized sample sink for modern inputs, actual-device smoke coverage, and a
 visually verified Radio and Signal Sources dialog. WinMM remains first choice.
 
-The v5.5.2 candidate retains the explicit clean-install SDR# + VB-Audio Cable
-(Adelaide FLEX) profile. A friendly name is used only to establish the intended
+PDW 6 no longer ships a named configuration. For an existing SDR# + VB-Audio
+Cable profile, a friendly name is used only to establish the intended
 Windows endpoint; PDW persists its opaque ID before capture and opens that
 identity through endpoint-specific WASAPI from the start instead of selecting
 the default device or converting it to a mutable WinMM ordinal. A
@@ -130,7 +147,7 @@ device enumeration, validated custom 32-bit librtlsdr package import,
 normalized WAV/SigMF recording and replay, adjustable NFM bandwidth, live
 waveform/quality/error diagnostics, and recording-based calibration across
 all 1,000 legacy custom slicer combinations. Prior input is restored
-automatically and the default remains the legacy local source. All inputs enter
+automatically; v6 starts without selecting an input on a fresh installation. All inputs enter
 the same in-process decoder boundary; no helper service or separate PDW edition
 is created.
 
@@ -166,18 +183,18 @@ publish a website or webhook. The separately gated Local Gateway Outbox is a
 one-way local SQLite WAL handoff with no network client and cannot block
 decoding.
 
-## Release gate for PDW v5.5.2 2026 Release
+## Release gate for PDW v6.0.0 2026 Release
 
-A PDW v5.5.2 2026 Release build requires all of the following; none is implied
+A PDW v6.0.0 2026 Release build requires all of the following; none is implied
 complete merely by preparing the source identity:
 
 1. Successful clean Visual Studio 2026/MSVC v145 x64 and Win32 Release builds.
 2. Startup and shutdown tests on current Windows.
 3. WinMM, ordinary WASAPI, named-profile endpoint-specific WASAPI, missing-endpoint, and
    device-loss capture smoke testing on both architectures.
-4. Clean-install standard/profile selection, explicit default-No apply with a
-   verified backup, and existing-INI preservation tests without creating or
-   changing filters. No startup migration prompt is permitted.
+4. Empty-profile install, idle startup, invalid-frequency rejection, generic
+   Apply and existing-INI preservation tests without creating or changing
+   filters. No startup migration prompt is permitted.
 5. Representative POCSAG and FLEX regression recordings at minimum.
 6. Confirmation that existing configuration and filter files round-trip.
 7. Review of every release artifact for bundled private logs or traffic data.

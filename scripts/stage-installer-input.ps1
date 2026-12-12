@@ -134,6 +134,7 @@ try {
     New-Item -ItemType Directory -Path $staging | Out-Null
     $sourceSnapshot = Join-Path $staging ".source-snapshot"
     New-PdwGitCommitSnapshot $sourceRoot $sourceCommit $sourceSnapshot
+    Assert-PdwNeutralProfile (Join-Path $sourceSnapshot 'packaging\PDW.INI')
 
     $versionHeader = Get-Content -LiteralPath (Join-Path $sourceSnapshot "Headers\version.h") -Raw
     function Read-StringMacro([string]$Name) {
@@ -165,7 +166,6 @@ try {
     Copy-PdwFileHashStable $buildCommitMarker (Join-Path $staging "PDW_BUILD_COMMIT.txt")
     foreach ($file in @(
         @{ Source = (Join-Path $sourceSnapshot "packaging\PDW.INI"); Name = "PDW.INI" },
-        @{ Source = (Join-Path $sourceSnapshot "packaging\PDW-Adelaide-FLEX.INI"); Name = "PDW-Adelaide-FLEX.INI" },
         @{ Source = (Join-Path $sourceSnapshot "packaging\Legacy\base-ids.txt"); Name = "base-ids.txt" },
         @{ Source = (Join-Path $sourceSnapshot "packaging\Legacy\language.df"); Name = "language.df" },
         @{ Source = (Join-Path $sourceSnapshot "packaging\Legacy\PDW.HLP"); Name = "PDW.HLP" },

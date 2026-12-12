@@ -131,11 +131,24 @@ int audio_buffer_cnt = 0;
 namespace
 {
 	volatile LONG g_acceptedDecodeRows = 0;
+	volatile LONG g_joinedRows = 0;
+	volatile LONG g_incompleteRows = 0;
+	volatile LONG g_flexPrefixes = 0;
+	volatile LONG g_unmatchedContinuations = 0;
+	volatile LONG g_numberedParts = 0;
 	volatile LONG g_lastAcceptedDecodeTick = 0;
 }
 
-void SignalDiagnosticsRecordAcceptedDecodeRow(void)
+void SignalDiagnosticsRecordAcceptedDecodeRow(PdwRowState state)
 {
+	if (state == PdwRowState::Joined) InterlockedIncrement(&g_joinedRows);
+	else if (state != PdwRowState::Original)
+	{
+		InterlockedIncrement(&g_incompleteRows);
+		if (state == PdwRowState::FlexPrefix) InterlockedIncrement(&g_flexPrefixes);
+		if (state == PdwRowState::FlexContinuation) InterlockedIncrement(&g_unmatchedContinuations);
+		if (state == PdwRowState::NumberedPart) InterlockedIncrement(&g_numberedParts);
+	}
 	InterlockedIncrement(&g_acceptedDecodeRows);
 	InterlockedExchange(&g_lastAcceptedDecodeTick, static_cast<LONG>(GetTickCount()));
 }
@@ -235,7 +248,11 @@ namespace
 	{
 		if (!samples || sampleCount == 0) return;
 		PdwSignalDecoderStateGuard decoderGuard;
-		g_signalDiagnostics.Observe(samples, sampleCount);
+		const bool enhancedRtlPagingFilter = Profile.monitor_paging &&
+			Profile.rtlSignalConditionerEnabled &&
+			(g_modernCaptureKind == 2 || g_modernCaptureKind == 3);
+		if (!enhancedRtlPagingFilter)
+			g_signalDiagnostics.Observe(samples, sampleCount);
 		struct ReferenceRateScope
 		{
 			bool previous;
@@ -264,13 +281,16 @@ namespace
 		}
 		if (g_referenceAudio.empty()) return;
 		// Enhanced RTL paging only: band-limit the discriminator stream to
-		// data bandwidth before the legacy 8-bit slicer. Local audio, replay,
-		// serial, ACARS/MOBITEX and the RTL compatibility demodulator keep
-		// their established unfiltered sample paths.
-		if (Profile.monitor_paging && Profile.rtlSignalConditionerEnabled &&
-			(g_modernCaptureKind == 2 || g_modernCaptureKind == 3))
+		// data bandwidth before the legacy 8-bit slicer. Measure diagnostics on
+		// the same band-limited paging stream so out-of-band FM discriminator
+		// hiss above 4 kHz does not drag down the live signal meter score.
+		if (enhancedRtlPagingFilter)
+		{
 			g_pagingBasebandFilter.Process(g_referenceAudio.data(),
 				g_referenceAudio.size());
+			g_signalDiagnostics.Observe(g_referenceAudio.data(),
+				g_referenceAudio.size());
+		}
 		samples = g_referenceAudio.data();
 		sampleCount = g_referenceAudio.size();
 		g_pcm8Scratch.resize(sampleCount);
@@ -735,7 +755,9 @@ void PublishReceiverHealthIfRequested()
 			"{\"pid\":%lu,\"source\":%d,\"capture\":%d,\"paused\":%d,\"iqSeen\":%d,\"iqAgeMs\":%lu,"
 			"\"worker\":%d,\"quarantined\":%d,\"samples\":%llu,\"queue\":%zu,\"drops\":%llu,"
 			"\"resetDiscard\":%llu,\"lagMs\":%llu,\"maxLagMs\":%llu,\"rows\":%lu,\"rowAgeMs\":%lu,"
-			"\"correctedWords\":%llu,\"uncorrectableWords\":%llu}",
+			"\"correctedWords\":%llu,\"uncorrectableWords\":%llu,\"signalQuality\":%.1f,\"rxQuality\":%.1f,"
+			"\"joinedRows\":%lu,\"incompleteRows\":%lu,\"flexPrefixes\":%lu,"
+			"\"unmatchedContinuations\":%lu,\"numberedParts\":%lu}",
 			GetCurrentProcessId(), g_modernCaptureKind, bCapturing ? 1 : 0, bPauseFlag ? 1 : 0,
 			iq ? 1 : 0, iq ? now - iq : 0, worker.running ? 1 : 0,
 			worker.quarantined || g_modernCaptureQuarantined ? 1 : 0,
@@ -745,7 +767,13 @@ void PublishReceiverHealthIfRequested()
 			static_cast<unsigned long long>(worker.currentDecoderLagMs),
 			static_cast<unsigned long long>(worker.maximumDecoderLagMs), static_cast<unsigned long>(rows),
 			lastRow ? now - lastRow : 0, static_cast<unsigned long long>(signal.correctedBchWords),
-			static_cast<unsigned long long>(signal.uncorrectableBchWords));
+			static_cast<unsigned long long>(signal.uncorrectableBchWords),
+			static_cast<double>(signal.signalQuality), ReadDecodeQuality(),
+			static_cast<unsigned long>(InterlockedCompareExchange(&g_joinedRows, 0, 0)),
+			static_cast<unsigned long>(InterlockedCompareExchange(&g_incompleteRows, 0, 0)),
+			static_cast<unsigned long>(InterlockedCompareExchange(&g_flexPrefixes, 0, 0)),
+			static_cast<unsigned long>(InterlockedCompareExchange(&g_unmatchedContinuations, 0, 0)),
+			static_cast<unsigned long>(InterlockedCompareExchange(&g_numberedParts, 0, 0)));
 		InterlockedExchange(stamp, static_cast<LONG>(sequence));
 		UnmapViewOfFile(view);
 	}
@@ -796,6 +824,8 @@ bool SignalDiagnosticsGetLiveSnapshot(PdwLiveSignalSnapshot* snapshot)
 	snapshot->decoderQuarantined = decoder.quarantined ? 1 : 0;
 	snapshot->acceptedDecodeRows = static_cast<unsigned long>(InterlockedCompareExchange(
 		&g_acceptedDecodeRows, 0, 0));
+	snapshot->joinedRows = static_cast<unsigned long>(InterlockedCompareExchange(&g_joinedRows, 0, 0));
+	snapshot->incompleteRows = static_cast<unsigned long>(InterlockedCompareExchange(&g_incompleteRows, 0, 0));
 	snapshot->lastAcceptedDecodeTick = static_cast<unsigned long>(InterlockedCompareExchange(
 		&g_lastAcceptedDecodeTick, 0, 0));
 	if (snapshot->lastAcceptedDecodeTick)
@@ -1096,7 +1126,7 @@ BOOL Start_Capturing(void)
 		}
 		else
 		{
-			lstrcpy(szDialogErrorMsg, TEXT(msg));
+			lstrcpynA(szDialogErrorMsg, msg, static_cast<int>(_countof(szDialogErrorMsg)));
 			if (!g_suppressCaptureError)
 				MessageBox(ghWnd, msg, "PDW Soundcard",MB_ICONERROR);
 		}
@@ -1629,7 +1659,6 @@ bool SignalDiagnosticIsReplaying(void)
 
 void SignalDiagnosticsRecordDecodeResult(int errors, bool pagingBch)
 {
-	extern double dRX_Quality;
 	extern char phase;
 	extern int iCurrentCycle;
 	extern int iCurrentFrame;
@@ -1637,7 +1666,7 @@ void SignalDiagnosticsRecordDecodeResult(int errors, bool pagingBch)
 	extern int flex_blk;
 	if (pagingBch && bFlexActive && flex_blk > 0 && !pocbit && phase >= 'A' && phase <= 'D') phaseIndex = phase - 'A';
 	g_signalDiagnostics.RecordDecodeResult(errors, pagingBch, phaseIndex, iCurrentCycle,
-		iCurrentFrame, static_cast<float>(dRX_Quality));
+		iCurrentFrame, static_cast<float>(ReadDecodeQuality()));
 }
 
 //   Callback_Function
@@ -2819,6 +2848,10 @@ namespace
 	{
 		const BOOL rtlTcp = source == AUDIO_SOURCE_RTL_TCP;
 		const BOOL rtlAny = source == AUDIO_SOURCE_RTL_TCP || source == AUDIO_SOURCE_RTL_SDR;
+		const BOOL selected = rtlAny || source == AUDIO_SOURCE_LOCAL;
+		EnableWindow(GetDlgItem(dialog, IDC_RADIO_APPLY), selected);
+		EnableWindow(GetDlgItem(dialog, IDC_RTL_TEST), selected);
+		EnableWindow(GetDlgItem(dialog, IDOK), selected);
 		EnableWindow(GetDlgItem(dialog, IDC_RTL_HOST), rtlTcp);
 		EnableWindow(GetDlgItem(dialog, IDC_RTL_PORT), rtlTcp);
 		EnableWindow(GetDlgItem(dialog, IDC_RTL_RECEIVER_PACKAGE), source == AUDIO_SOURCE_RTL_SDR);
@@ -3152,181 +3185,6 @@ namespace
 			"Calibration applied as Custom; legacy receiver presets remain available in Interface settings.");
 		return true;
 	}
-
-	bool ApplyAdelaideFlexFromDialog(HWND dialog)
-	{
-		pdw::audio_profile::DeviceResolution resolution;
-		std::string error;
-		if (!pdw::audio_profile::ResolveAdelaideFlexCaptureDevice(resolution, error))
-		{
-			MessageBoxA(dialog, error.c_str(), "PDW Adelaide FLEX profile", MB_ICONERROR);
-			return true;
-		}
-
-		const std::string preview =
-			"Apply the SDR# + VB-Audio Cable (Adelaide FLEX) profile?\n\n"
-			"PDW will use this exact recording endpoint:\n" + resolution.friendlyName +
-			"\n\nThe verified settings transaction will:\n"
-			"- select local Windows audio at 44.1 kHz and disable serial input;\n"
-			"- enable POCSAG and FLEX display, FLEX 1600, both POCSAG views and CFS;\n"
-			"- set Audio Configuration=Custom, bit sync=13107, minimum message length=15, "
-			"invert=1, pane split=69 and FLEX 1600 threshold=2;\n"
-			"- reset only the Custom slicer threshold/centering/resync values used by this preset; and\n"
-			"- save the exact Windows endpoint identity in ASCII-safe form.\n\n"
-			"PDW.INI is backed up byte-for-byte first. Capcode Directory data, message history, "
-			"receivers, WAV files and any legacy filters recovery file are not changed.\n\n"
-			"SDR# and VB-Audio Cable are external products and are not installed or configured by PDW.";
-		if (MessageBoxA(dialog, preview.c_str(), "PDW Adelaide FLEX profile",
-			MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) != IDYES) return true;
-
-		const PROFILE previousProfile = SnapshotProfile(Profile);
-		const int previousBitSync = mb.bitsync;
-		const int previousBitSyncReverse = mb.bitsync_rev;
-		const int previousMinimumMessageLength = mb.min_msg_len;
-		const bool previousCaptureWasRunning = bCapturing;
-		const bool previousSerialWasRunning = nDriverLoaded != 0;
-
-		auto restorePreviousInput = [&]() -> bool
-		{
-			RestoreProfile(Profile, previousProfile);
-			low_audio = Profile.invert ? DEFAULT_HI_AUDIO : DEFAULT_LO_AUDIO;
-			high_audio = Profile.invert ? DEFAULT_LO_AUDIO : DEFAULT_HI_AUDIO;
-			mb.bitsync = previousBitSync;
-			mb.bitsync_rev = previousBitSyncReverse;
-			mb.min_msg_len = previousMinimumMessageLength;
-			SetAudioConfig(Profile.audioConfig);
-			bool restored = !bCapturing && nDriverLoaded == 0;
-			if (restored && previousSerialWasRunning) restored = LoadDriver();
-			else if (restored && previousCaptureWasRunning && Profile.audioEnabled)
-				restored = Start_Capturing() != FALSE;
-			if (restored && (previousSerialWasRunning || previousCaptureWasRunning))
-				SetTimer(ghWnd, PDW_TIMER, 100, (TIMERPROC)NULL);
-			return restored;
-		};
-
-		// Probe the exact endpoint before touching PDW.INI. This catches an
-		// unavailable or non-openable VB-Cable endpoint while the byte-exact
-		// settings backup and current configuration are still untouched.
-		KillTimer(ghWnd, PDW_TIMER);
-		bool previousCaptureStopped = true;
-		if (bCapturing) previousCaptureStopped = Stop_Capturing() != FALSE;
-		if (nDriverLoaded) UnloadDriver();
-		if (!previousCaptureStopped || bCapturing || nDriverLoaded != 0)
-		{
-			if (previousSerialWasRunning || previousCaptureWasRunning)
-				SetTimer(ghWnd, PDW_TIMER, 100, (TIMERPROC)NULL);
-			MessageBoxA(dialog,
-				"PDW could not stop the current input safely, so no profile changes were made.",
-				"PDW Adelaide FLEX profile", MB_ICONERROR);
-			return true;
-		}
-
-		if (!TryStartWasapiFallback(&resolution.endpointId))
-		{
-			const std::string probeError = g_wasapiStartError;
-			const bool previousInputRestored = restorePreviousInput();
-			std::string message =
-				"The selected VB-Cable endpoint could not be opened by exact Windows identity. No settings were changed.";
-			if (!probeError.empty()) message += "\n\nWindows audio: " + probeError;
-			if (!previousInputRestored)
-				message += "\n\nThe previous live input also could not be restarted; review Radio and Signal Sources.";
-			MessageBoxA(dialog, message.c_str(), "PDW Adelaide FLEX profile", MB_ICONERROR);
-			return true;
-		}
-		if (!Stop_Capturing())
-		{
-			MessageBoxA(dialog,
-				"The VB-Cable probe opened, but Windows did not confirm that its audio thread stopped. No settings were changed and PDW will not start another input until Windows confirms exit or PDW is restarted.",
-				"PDW Adelaide FLEX profile", MB_ICONERROR);
-			return true;
-		}
-
-		std::string backupPath;
-		const pdw::audio_profile::SettingsTransactionOutcome presetOutcome =
-			pdw::audio_profile::ApplyAdelaideFlexPreset(resolution, backupPath, error);
-		if (!pdw::audio_profile::SettingsTransactionCommitted(presetOutcome))
-		{
-			const bool previousInputRestored = restorePreviousInput();
-			std::string message = error.empty() ?
-				"PDW did not change the input profile." : error;
-			if (!previousInputRestored)
-				message += "\n\nThe previous live input also could not be restarted; review Radio and Signal Sources.";
-			MessageBoxA(dialog, message.c_str(),
-				"PDW Adelaide FLEX profile", MB_ICONERROR);
-			return true;
-		}
-		const std::string presetWarning =
-			presetOutcome == pdw::audio_profile::SETTINGS_TRANSACTION_COMMITTED_WITH_WARNING ?
-			error : std::string();
-
-		if (!Start_Capturing())
-		{
-			if (bCapturing)
-			{
-				std::string message =
-					"The selected VB-Cable endpoint did not finish starting, and Windows did "
-					"not confirm that its input resources were released. The committed "
-					"Adelaide profile remains in PDW.INI and in memory; PDW will not restore "
-					"or start another input while this source is quarantined. Restart PDW "
-					"before selecting another signal source.";
-				if (!presetWarning.empty())
-					message += "\n\nInitial settings warning: " + presetWarning;
-				MessageBoxA(dialog, message.c_str(), "PDW Adelaide FLEX profile",
-					MB_ICONERROR);
-				return true;
-			}
-			std::string restoreError;
-			const pdw::audio_profile::SettingsTransactionOutcome restoreOutcome =
-				pdw::audio_profile::RestoreAudioProfileBackup(backupPath, restoreError);
-			const bool restored =
-				pdw::audio_profile::SettingsTransactionCommitted(restoreOutcome);
-			std::string message = "The selected VB-Cable endpoint could not be started.";
-			if (restored)
-			{
-				const bool previousInputRestored = restorePreviousInput();
-				message += " The Adelaide profile was not retained; PDW.INI was restored "
-					"from the verified backup.";
-				if (!presetWarning.empty())
-					message += "\n\nInitial settings warning: " + presetWarning;
-				if (restoreOutcome ==
-					pdw::audio_profile::SETTINGS_TRANSACTION_COMMITTED_WITH_WARNING)
-					message += "\n\nRestore warning: " + restoreError;
-				if (!previousInputRestored)
-					message += "\n\nThe previous live input also could not be restarted; review Radio and Signal Sources.";
-			}
-			else
-			{
-				message +=
-					" PDW could not restore the verified backup, so the committed Adelaide "
-					"profile remains in PDW.INI and in memory. PDW did not overwrite it or "
-					"restart another input. Repair the reported settings issue, then restart "
-					"PDW or select a working signal source.";
-				if (!restoreError.empty())
-					message += "\n\nBackup restore error: " + restoreError;
-				if (!presetWarning.empty())
-					message += "\n\nInitial settings warning: " + presetWarning;
-			}
-			MessageBoxA(dialog, message.c_str(), "PDW Adelaide FLEX profile", MB_ICONERROR);
-			return true;
-		}
-
-		DisarmReceiverRecovery();
-		SetWindowPaneSize(WINDOW_SIZE);
-		set_menu_items();
-		SetTimer(ghWnd, PDW_TIMER, 100, (TIMERPROC)NULL);
-		SendDlgItemMessage(dialog, IDC_SIGNAL_SOURCE, CB_SETCURSEL, AUDIO_SOURCE_LOCAL, 0);
-		EnableRtlControls(dialog, AUDIO_SOURCE_LOCAL);
-		SetDlgItemTextA(dialog, IDC_RTL_STATUS,
-			"Adelaide FLEX profile applied; the exact VB-Cable endpoint is running.");
-		std::string confirmation =
-			"The Adelaide FLEX profile is active on the exact saved VB-Cable endpoint.\n\n"
-			"Verified settings backup:\n" + backupPath;
-		if (!presetWarning.empty())
-			confirmation += "\n\nSettings warning:\n" + presetWarning;
-		MessageBoxA(dialog, confirmation.c_str(), "PDW Adelaide FLEX profile",
-			(presetWarning.empty() ? MB_ICONINFORMATION : MB_ICONWARNING) | MB_OK);
-		return true;
-	}
 }
 
 BOOL FAR PASCAL SignalSourceDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -3340,10 +3198,12 @@ BOOL FAR PASCAL SignalSourceDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM 
 			SendDlgItemMessage(hDlg, IDC_SIGNAL_SOURCE, CB_ADDSTRING, 0, (LPARAM)"Legacy discriminator, local audio or serial");
 			SendDlgItemMessage(hDlg, IDC_SIGNAL_SOURCE, CB_ADDSTRING, 0, (LPARAM)"RTL-TCP compatible network receiver");
 			SendDlgItemMessage(hDlg, IDC_SIGNAL_SOURCE, CB_ADDSTRING, 0, (LPARAM)"Direct RTL-SDR USB receiver");
-			SendDlgItemMessage(hDlg, IDC_SIGNAL_SOURCE, CB_SETCURSEL, Profile.audioSource, 0);
+			if (Profile.audioEnabled || Profile.comPortEnabled || Profile.audioSource != AUDIO_SOURCE_LOCAL)
+				SendDlgItemMessage(hDlg, IDC_SIGNAL_SOURCE, CB_SETCURSEL, Profile.audioSource, 0);
+			else SetDlgItemTextA(hDlg, IDC_RTL_STATUS, "Choose a signal source to begin.");
 			SetDlgItemText(hDlg, IDC_RTL_HOST, Profile.rtlTcpHost);
 			SetUnsignedControl(hDlg, IDC_RTL_PORT, static_cast<unsigned int>(Profile.rtlTcpPort));
-			SetUnsignedControl(hDlg, IDC_RTL_FREQUENCY, Profile.rtlFrequencyHz);
+			if (Profile.rtlFrequencyHz) SetUnsignedControl(hDlg, IDC_RTL_FREQUENCY, Profile.rtlFrequencyHz);
 			SetUnsignedControl(hDlg, IDC_RTL_SAMPLE_RATE, Profile.rtlSampleRate);
 			SetUnsignedControl(hDlg, IDC_RTL_AUDIO_RATE, Profile.rtlAudioSampleRate);
 			SetDlgItemInt(hDlg, IDC_RTL_GAIN, Profile.rtlGainTenthsDb, TRUE);
@@ -3354,7 +3214,7 @@ BOOL FAR PASCAL SignalSourceDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM 
 			CheckDlgButton(hDlg, IDC_RTL_SIGNAL_CONDITIONER,
 				Profile.rtlSignalConditionerEnabled ? BST_CHECKED : BST_UNCHECKED);
 			RefreshReceiverPackages(hDlg, Profile.rtlReceiverId);
-			EnableRtlControls(hDlg, Profile.audioSource);
+			EnableRtlControls(hDlg, static_cast<int>(SendDlgItemMessage(hDlg, IDC_SIGNAL_SOURCE, CB_GETCURSEL, 0, 0)));
 			if (ghWnd)
 			{
 				const PdwUsbSdrSelectionResult* pendingSelection =
@@ -3391,14 +3251,13 @@ BOOL FAR PASCAL SignalSourceDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM 
 					}
 					return TRUE;
 				}
-				case IDC_AUDIO_PROFILE_APPLY:
-					return ApplyAdelaideFlexFromDialog(hDlg) ? TRUE : FALSE;
-
 				case IDC_SIGNAL_SOURCE:
 					if (HIWORD(wParam) == CBN_SELCHANGE)
 					{
 						const int source = static_cast<int>(SendDlgItemMessage(hDlg, IDC_SIGNAL_SOURCE, CB_GETCURSEL, 0, 0));
 						EnableRtlControls(hDlg, source);
+						SetDlgItemTextA(hDlg, IDC_RTL_STATUS, source != AUDIO_SOURCE_LOCAL && !GetWindowTextLengthA(GetDlgItem(hDlg, IDC_RTL_FREQUENCY)) ?
+							"Enter a frequency in Hz." : "Not tested.");
 					}
 					return TRUE;
 
@@ -3616,6 +3475,7 @@ BOOL FAR PASCAL SignalSourceDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM 
 				{
 					const bool closeAfterApply = LOWORD(wParam) == IDOK;
 					const int source = static_cast<int>(SendDlgItemMessage(hDlg, IDC_SIGNAL_SOURCE, CB_GETCURSEL, 0, 0));
+					if (source < AUDIO_SOURCE_LOCAL || source > AUDIO_SOURCE_RTL_SDR) return TRUE;
 					pdw::signal::RtlTcpConfig config;
 					int deviceIndex = Profile.rtlDeviceIndex;
 					if (source != AUDIO_SOURCE_LOCAL && !ReadRtlDialog(hDlg, config, deviceIndex)) return TRUE;
@@ -3645,6 +3505,7 @@ BOOL FAR PASCAL SignalSourceDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM 
 						}
 					}
 					Profile.audioSource = source;
+					if (source == AUDIO_SOURCE_LOCAL && !Profile.comPortEnabled) Profile.audioEnabled = 1;
 					if (source != AUDIO_SOURCE_LOCAL)
 					{
 						Profile.audioEnabled = 1;

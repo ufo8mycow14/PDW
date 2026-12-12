@@ -6,11 +6,14 @@
 
 #include <cstring>
 #include <iostream>
+#include <sstream>
+#include "utils/mobitex_base_id.h"
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "headers/pdw.h"
+#include "utils/monitor_statistics.h"
 #include "headers/misc.h"
 #include "headers/acars.h"
 #include "headers/ermes.h"
@@ -197,10 +200,46 @@ void TestAcarsFramingParityAndFormatting()
 	Require(g_captured.empty(), "ACARS frame with parity error suppressed when parity check is active");
 }
 
+void TestStatistics()
+{
+	unsigned long messages[NUM_STAT][2] = {};
+	unsigned long characters[NUM_STAT][2] = {};
+	messages[STAT_POCSAG512][STAT_NUMERIC] = 1;
+	characters[STAT_POCSAG512][STAT_NUMERIC] = 42;
+	messages[STAT_ERMES][STAT_NUMERIC] = 0xffffffffUL;
+	characters[STAT_MOBITEX][STAT_ALPHA] = 95;
+	for (bool daily : {false, true})
+	{
+		FILE* report = nullptr;
+		Require(tmpfile_s(&report) == 0 && report, "temporary statistics stream");
+		Require(pdw::display::WriteStatistics(report, messages, characters, daily), "statistics output");
+		std::rewind(report);
+		char text[2048] = {};
+		const std::size_t read = std::fread(text, 1, sizeof(text) - 1, report);
+		std::fclose(report);
+		const std::string content(text, read);
+		Require(content.find("POCSAG-512          1        42") != std::string::npos &&
+			content.find("FLEX-6400") < content.find("ACARS-2400") &&
+			content.find(daily ? "  Totals     4294967296" : " Totals      4294967296") != std::string::npos &&
+			content.substr(content.size() - 3) == (daily ? "95\n" : "5\n\n"), "legacy statistics layout and 64-bit totals");
+	}
+}
+
 void TestMobitexHammingFecAndSyncReset()
 {
 	ResetEnvironment();
 	mb.reset();
+	char name[128] = "previous";
+	std::istringstream directory("# ignored\r\nX\n1234\n" + std::string(127, 'Z') +
+		"1234 continuation\n1234 Synthetic base\r\n");
+	pdw::legacy::ReadBaseName(directory, "1234", name);
+	Require(std::string(name) == "Synthetic base", "short lines and overlong continuations cannot masquerade as base names");
+	std::istringstream missing("A\nAB\nABC\nABCD\n");
+	pdw::legacy::ReadBaseName(missing, "ABCD", name);
+	Require(!name[0], "missing base clears previous text");
+	std::istringstream longName("ABCD " + std::string(500, 'Q'));
+	pdw::legacy::ReadBaseName(longName, "ABCD", name);
+	Require(std::string(name) == std::string(122, 'Q'), "base label stays within legacy display capacity");
 
 	// Exhaustively test all 256 byte values across clean, every 1-bit error, and 2-bit data errors
 	for (int byteVal = 0; byteVal < 256; ++byteVal)
@@ -352,6 +391,7 @@ int main()
 	try
 	{
 		TestAcarsFramingParityAndFormatting();
+		TestStatistics();
 		TestMobitexHammingFecAndSyncReset();
 		TestErmesSyncAcquisitionAndReset();
 		std::cout << "Legacy protocol fixture tests passed (ACARS, MOBITEX, ERMES)\n";

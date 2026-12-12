@@ -36,7 +36,7 @@ public:
 		input_.resize(count);
 		for (std::size_t i = 0; i < count; ++i) input_[i] = {ClampNormalized(samples[i]), 0.0f};
 		resampled_.clear();
-		resampler_.Process(input_.data(), input_.size(), resampled_);
+		resampler_.Process(input_.data(), input_.size(), resampled_, true);
 		output.reserve(resampled_.size());
 		for (const ComplexSample& sample : resampled_) output.push_back(ClampNormalized(sample.i));
 		totalOutput_ += output.size();
@@ -54,7 +54,7 @@ public:
 			// then discard padding beyond the original recording duration.
 			input_.assign(512, ComplexSample{0.0f, 0.0f});
 			resampled_.clear();
-			resampler_.Process(input_.data(), input_.size(), resampled_);
+			resampler_.Process(input_.data(), input_.size(), resampled_, true);
 			for (std::size_t i = 0; i < (std::min)(remaining, resampled_.size()); ++i)
 				output.push_back(resampled_[i].i);
 		}

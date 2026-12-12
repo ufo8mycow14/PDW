@@ -11,6 +11,7 @@ namespace pdw { namespace legacy {
 // These helpers own the legacy output/cache boundaries and are shared by the
 // window timer and decoder paths. No decoded content belongs in status text.
 const char* DuplicateStatus(bool group);
+bool ReadSettingNumber(const char* input, int base, int minimum, int maximum, int& destination);
 std::uint32_t DuplicateChecksum(const std::string& message);
 std::uint32_t DuplicateAddress(int function, const std::string& address);
 
@@ -28,6 +29,7 @@ private:
     struct Entry { std::uint32_t address, checksum, time; };
     void RemoveFirst();
     std::array<Entry, Capacity> entries_{};
+    std::size_t first_ = 0;
     std::size_t count_ = 0;
 };
 

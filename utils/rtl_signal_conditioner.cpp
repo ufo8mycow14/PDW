@@ -81,8 +81,8 @@ std::uint32_t ChooseDemodulatorRate(std::uint32_t iqSampleRate,
 
 PolyphaseFirResampler::PolyphaseFirResampler()
 	: inputSampleRate_(1), outputSampleRate_(1), tapCount_(31),
-	  halfTapCount_(15), phaseCount_(64), inputSamplesPerOutput_(1.0),
-	  nextOutputTime_(0.0), readOffset_(0), bufferStartIndex_(0), totalInputSamples_(0)
+	  halfTapCount_(15), phaseCount_(64), nextOutputIndex_(0),
+	  nextOutputRemainder_(0), readOffset_(0)
 {
 	BuildPhaseBank(0.45f, 60.0f);
 }
@@ -102,8 +102,6 @@ void PolyphaseFirResampler::Configure(std::uint32_t inputSampleRate,
 	tapCount_ = EstimateTapCount(inputSampleRate_, outputSampleRate_, cutoffHz,
 		stopBandAttenuationDb, transitionBandwidthHz);
 	halfTapCount_ = tapCount_ / 2;
-	inputSamplesPerOutput_ = static_cast<double>(inputSampleRate_) /
-		static_cast<double>(outputSampleRate_);
 	BuildPhaseBank(cutoffHz, stopBandAttenuationDb);
 	Reset();
 }
@@ -157,10 +155,9 @@ void PolyphaseFirResampler::BuildPhaseBank(float cutoffHz,
 
 void PolyphaseFirResampler::Reset()
 {
-	nextOutputTime_ = 0.0;
+	nextOutputIndex_ = 0;
+	nextOutputRemainder_ = 0;
 	readOffset_ = 0;
-	bufferStartIndex_ = 0;
-	totalInputSamples_ = 0;
 	buffer_.clear();
 }
 
@@ -172,24 +169,24 @@ void PolyphaseFirResampler::Process(const ComplexSample* samples,
 	{
 		buffer_.clear();
 		readOffset_ = 0;
-		bufferStartIndex_ = totalInputSamples_;
 	}
 	buffer_.insert(buffer_.end(), samples, samples + sampleCount);
-	totalInputSamples_ += sampleCount;
 
 	const std::size_t activeSamples = buffer_.size() - readOffset_;
 	if (activeSamples == 0) return;
-	const std::int64_t lastAvailableIndex = static_cast<std::int64_t>(
-		bufferStartIndex_ + activeSamples - 1);
+	const std::int64_t lastAvailableIndex = static_cast<std::int64_t>(activeSamples) - 1;
+	const std::uint64_t inRate = static_cast<std::uint64_t>(inputSampleRate_);
+	const std::uint64_t outRate = static_cast<std::uint64_t>(outputSampleRate_);
+	const std::int64_t stride = static_cast<std::int64_t>(inRate / outRate);
+	const std::uint64_t remainder = inRate % outRate;
 	for (;;)
 	{
-		std::int64_t centerIndex = static_cast<std::int64_t>(
-			std::floor(nextOutputTime_));
+		std::int64_t centerIndex = nextOutputIndex_;
 		if (centerIndex + static_cast<std::int64_t>(halfTapCount_) >
 			lastAvailableIndex) break;
 
-		const double fractionalPart = nextOutputTime_ -
-			static_cast<double>(centerIndex);
+		const double fractionalPart = static_cast<double>(nextOutputRemainder_) /
+			static_cast<double>(outRate);
 		unsigned int phase = static_cast<unsigned int>(std::floor(
 			fractionalPart * phaseCount_ + 0.5));
 		if (phase >= phaseCount_)
@@ -205,8 +202,7 @@ void PolyphaseFirResampler::Process(const ComplexSample* samples,
 		const std::size_t coefficientBase = static_cast<std::size_t>(phase) *
 			tapCount_;
 		const std::int64_t firstSampleOffset = centerIndex -
-			static_cast<std::int64_t>(halfTapCount_) -
-			static_cast<std::int64_t>(bufferStartIndex_);
+			static_cast<std::int64_t>(halfTapCount_);
 		const unsigned int firstTap = static_cast<unsigned int>((std::min)(
 			static_cast<std::int64_t>(tapCount_),
 			(std::max)(std::int64_t(0), -firstSampleOffset)));
@@ -264,22 +260,27 @@ void PolyphaseFirResampler::Process(const ComplexSample* samples,
 		filtered.i = sumI;
 		filtered.q = sumQ;
 		output.push_back(filtered);
-		nextOutputTime_ += inputSamplesPerOutput_;
+		// Exact integer-ratio stepping rebased against the active buffer keeps
+		// resampling phase drift-free over arbitrarily long continuous runs.
+		nextOutputIndex_ += stride;
+		nextOutputRemainder_ += remainder;
+		if (nextOutputRemainder_ >= outRate)
+		{
+			++nextOutputIndex_;
+			nextOutputRemainder_ -= outRate;
+		}
 	}
 
-	const std::int64_t nextCenter = static_cast<std::int64_t>(
-		std::floor(nextOutputTime_));
-	const std::int64_t earliestNeeded = nextCenter -
+	const std::int64_t earliestNeeded = nextOutputIndex_ -
 		static_cast<std::int64_t>(halfTapCount_) - 2;
-	if (earliestNeeded > static_cast<std::int64_t>(bufferStartIndex_))
+	if (earliestNeeded > 0)
 	{
-		const std::uint64_t removable = static_cast<std::uint64_t>(earliestNeeded) -
-			bufferStartIndex_;
 		const std::size_t currentActive = buffer_.size() - readOffset_;
 		const std::size_t removeCount = static_cast<std::size_t>((std::min)(
-			removable, static_cast<std::uint64_t>(currentActive)));
+			static_cast<std::uint64_t>(earliestNeeded),
+			static_cast<std::uint64_t>(currentActive)));
 		readOffset_ += removeCount;
-		bufferStartIndex_ += removeCount;
+		nextOutputIndex_ -= static_cast<std::int64_t>(removeCount);
 		if (readOffset_ == buffer_.size())
 		{
 			buffer_.clear();
@@ -492,6 +493,23 @@ void RtlSignalConditioner::ProcessUnsignedIq(const unsigned char* iqBytes,
 		? (1.0f - std::exp(-2.0f * static_cast<float>(PI) * 20.0f /
 			static_cast<float>(demodulatorSampleRate_)))
 		: 0.0f;
+	// Scale envelope and noise-floor time constants by demodulatorSampleRate_
+	// so simulcast anti-phase null attenuation stays active across full
+	// multi-frame bursts and slow (0.5-2 Hz) tower beat fades instead of
+	// letting rfNoiseFloor_ climb into the steady FM carrier after ~0.3 s.
+	const float demodRate = static_cast<float>(demodulatorSampleRate_);
+	const float nfDownAlpha = isNfm
+		? (1.0f - std::exp(-1.0f / (demodRate * 0.005f)))
+		: 0.0f;
+	const float nfUpAlpha = isNfm
+		? (1.0f - std::exp(-1.0f / (demodRate * 10.0f)))
+		: 0.0f;
+	const float envAttackAlpha = isNfm
+		? (1.0f - std::exp(-1.0f / (demodRate * 0.001f)))
+		: 0.0f;
+	const float envReleaseAlpha = isNfm
+		? (1.0f - std::exp(-1.0f / (demodRate * 0.080f)))
+		: 0.0f;
 
 	std::size_t writeIndex = 0;
 	for (std::size_t index = 0; index < iqCount; ++index)
@@ -502,10 +520,19 @@ void RtlSignalConditioner::ProcessUnsignedIq(const unsigned char* iqBytes,
 			: 0.0f;
 		if (isNfm)
 		{
-			const float nfAlpha = (currentEnv < rfNoiseFloor_) ? 0.002f : 0.00002f;
-			rfNoiseFloor_ += nfAlpha * (currentEnv - rfNoiseFloor_);
-			const float envAlpha = (currentEnv > rfAvgEnvelope_) ? 0.05f : 0.0025f;
+			const float envAlpha = (currentEnv > rfAvgEnvelope_) ? envAttackAlpha : envReleaseAlpha;
 			rfAvgEnvelope_ += envAlpha * (currentEnv - rfAvgEnvelope_);
+			if (currentEnv < rfNoiseFloor_)
+			{
+				rfNoiseFloor_ += nfDownAlpha * (currentEnv - rfNoiseFloor_);
+			}
+			else if (currentEnv < rfAvgEnvelope_ * 0.75f)
+			{
+				// Only allow slow upward noise-floor adaptation during
+				// fluctuating noise, never while locked onto a constant-
+				// envelope active FM carrier.
+				rfNoiseFloor_ += nfUpAlpha * (currentEnv - rfNoiseFloor_);
+			}
 		}
 		const bool gateOpen = squelchEnabled ? squelch_.Observe(current.i, current.q) : true;
 		if (havePreviousIq_)
@@ -552,8 +579,9 @@ void RtlSignalConditioner::ProcessUnsignedIq(const unsigned char* iqBytes,
 	}
 
 	resampledAudioScratch_.clear();
-	resampledAudioScratch_.reserve(static_cast<std::size_t>(discriminatorScratch_.size()) *
-		audioSampleRate_ / demodulatorSampleRate_ + 2);
+	resampledAudioScratch_.reserve(static_cast<std::size_t>(
+		static_cast<std::uint64_t>(discriminatorScratch_.size()) *
+		audioSampleRate_ / demodulatorSampleRate_ + 2u));
 	audioResampler_.Process(&discriminatorScratch_[0], discriminatorScratch_.size(),
 		resampledAudioScratch_, !squelchEnabled);
 	const std::size_t outCount = resampledAudioScratch_.size();

@@ -7,6 +7,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include "../utils/receiver_frequency.h"
 
 namespace
 {
@@ -137,82 +138,25 @@ void RequireSafeOutputs(const IniValues& values)
 
 int main(int argc, char** argv)
 {
-	Require(argc == 3, "expected Standard and Adelaide FLEX packaged profile paths");
-	const IniValues standard = ReadIni(argv[1]);
-	const IniValues adelaide = ReadIni(argv[2]);
-	RequireSafeOutputs(standard);
-	RequireSafeOutputs(adelaide);
-
-	Require(Value(standard, "PDW", "AudioEnabled") == "1",
-		"the Standard profile must retain established local-audio startup behavior");
-	Require(Value(standard, "InputProfile", "PresetId").empty(),
-		"the general clean-install profile must not silently select a radio preset");
-	Require(Value(standard, "InputProfile", "PresetName").empty() &&
-		Value(standard, "InputProfile", "DeviceEndpointId").empty() &&
-		Value(standard, "InputProfile", "DeviceFriendlyName").empty(),
-		"the Standard profile must not carry a machine-specific audio identity");
-	Require(Value(standard, "InputProfile", "IdentityInvalid") == "0" &&
-		Value(adelaide, "InputProfile", "IdentityInvalid") == "0",
-		"packaged input profiles must start with a valid identity state");
-
-	Require(Value(adelaide, "InputProfile", "PresetId") ==
-		"sdrsharp-vbcable-adelaide-flex-v1", "Adelaide preset ID mismatch");
-	Require(Value(adelaide, "InputProfile", "PresetName") ==
-		"SDR# + VB-Audio Cable (Adelaide FLEX)", "Adelaide preset name mismatch");
-	Require(Value(adelaide, "InputProfile", "DeviceFriendlyName") ==
-		"CABLE Output (VB-Audio Virtual Cable)", "Adelaide capture endpoint name mismatch");
-	Require(Value(adelaide, "InputProfile", "DeviceEndpointId").empty(),
-		"a machine-specific Windows endpoint ID must not be packaged");
-
-	const char* allowedDifferences[][4] = {
-		{ "PDW", "AudioConfiguration", "5", "0" },
-		{ "PDW", "BTSYNC", "52428", "13107" },
-		{ "PDW", "Flex3200", "1", "0" },
-		{ "PDW", "Flex6400", "1", "0" },
-		{ "PDW", "InvertData", "0", "1" },
-		{ "PDW", "MINMSG", "5", "15" },
-		{ "PDW", "Percent", "65", "69" },
-		{ "PDW", "PocsagShowBoth", "0", "1" },
-		{ "PDW", "ShowCFS", "0", "1" },
-		{ "PDW", "Threshold1600", "0", "2" },
-		{ "InputProfile", "PresetId", "", "sdrsharp-vbcable-adelaide-flex-v1" },
-		{ "InputProfile", "PresetName", "", "SDR# + VB-Audio Cable (Adelaide FLEX)" },
-		{ "InputProfile", "DeviceFriendlyName", "", "CABLE Output (VB-Audio Virtual Cable)" }
-	};
-	for (std::size_t index = 0;
-		index < sizeof(allowedDifferences) / sizeof(allowedDifferences[0]); ++index)
-	{
-		Require(Value(standard, allowedDifferences[index][0], allowedDifferences[index][1]) ==
-			allowedDifferences[index][2],
-			std::string("unexpected Standard value for ") + allowedDifferences[index][1]);
-		Require(Value(adelaide, allowedDifferences[index][0], allowedDifferences[index][1]) ==
-			allowedDifferences[index][3],
-			std::string("unexpected Adelaide value for ") + allowedDifferences[index][1]);
-	}
-	Require(standard.size() == adelaide.size(),
-		"the named profile must not add or remove unrelated settings");
-	for (IniValues::const_iterator entry = standard.begin(); entry != standard.end(); ++entry)
-	{
-		const IniValues::const_iterator named = adelaide.find(entry->first);
-		Require(named != adelaide.end(), "the named profile is missing a Standard setting");
-		if (entry->second == named->second) continue;
-		bool allowed = false;
-		for (std::size_t index = 0;
-			index < sizeof(allowedDifferences) / sizeof(allowedDifferences[0]); ++index)
-		{
-			const IniKey key(Lower(allowedDifferences[index][0]),
-				Lower(allowedDifferences[index][1]));
-			if (entry->first != key) continue;
-			Require(entry->second == allowedDifferences[index][2] &&
-				named->second == allowedDifferences[index][3],
-				std::string("unexpected Adelaide value for ") + allowedDifferences[index][1]);
-			allowed = true;
-			break;
-		}
-		Require(allowed, std::string("unapproved Adelaide profile difference: [") +
-			entry->first.first + "] " + entry->first.second);
-	}
-
-	std::cout << "release defaults tests passed\n";
+	Require(argc == 3, "expected packaged and first-run profile paths");
+	Require(ReadIni(argv[1]).empty(), "the installation must ship no settings");
+	const auto saved = ReadIni(argv[2]);
+	RequireSafeOutputs(saved);
+	RequireZero(saved, "PDW", "AudioEnabled");
+	RequireZero(saved, "PDW", "ComPortEnabled");
+	RequireZero(saved, "PDW", "LogFileEnabled");
+	RequireZero(saved, "Filter", "FilterFileEnabled");
+	RequireZero(saved, "Publishing", "IncludeMessage");
+	Require(Value(saved, "Publishing", "MaskAddress") == "1", "publishing must mask addresses");
+	RequireZero(saved, "InputProfile", "IdentityInvalid");
+	for (const char* key : {"PresetId", "PresetName", "DeviceEndpointId", "DeviceFriendlyName"})
+		Require(Value(saved, "InputProfile", key).empty(), "clean input must be unconfigured");
+	for (const auto& entry : saved)
+		Require(entry.first.second != "rtlfrequencyhz" && entry.first.second != "frequencyhz", "inherited receiver frequency");
+	for (const char* invalid : {"", "99999", "100000x", "-100000", "+100000", "2000000001", "4295067296", "000000000100000"})
+		Require(!pdw::signal::ReadFrequency(invalid), "invalid frequency must not select a receiver");
+	Require(pdw::signal::ReadFrequency("100000") == 100000 && pdw::signal::ReadFrequency("2000000000") == 2000000000,
+		"valid receiver range includes both endpoints");
+	std::cout << "blank release and safe first-run defaults passed\n";
 	return 0;
 }

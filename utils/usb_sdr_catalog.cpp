@@ -567,21 +567,23 @@ namespace
 		{
 			return false;
 		}
+		if (!required || required > sizeof(buffer) - 2) return false;
 		if (regType == REG_MULTI_SZ)
 		{
-			std::string combined;
-			const char* cursor = buffer;
-			const char* end = buffer + sizeof(buffer);
-			while (cursor < end && *cursor)
+			const std::string properties(buffer, required);
+			std::size_t cursor = 0;
+			while (cursor < properties.size() && properties[cursor] != '\0')
 			{
-				if (!combined.empty()) combined.push_back(';');
-				combined += cursor;
-				cursor += std::strlen(cursor) + 1;
+				const auto next = properties.find('\0', cursor);
+				if (next == std::string::npos) { out.clear(); return false; }
+				if (!out.empty()) out.push_back(';');
+				out.append(properties, cursor, next - cursor);
+				cursor = next + 1;
 			}
-			out = combined;
 			return !out.empty();
 		}
-		buffer[sizeof(buffer) - 1] = '\0';
+		if (regType != REG_SZ && regType != REG_EXPAND_SZ) return false;
+		buffer[required] = '\0';
 		out = buffer;
 		return !out.empty();
 	}

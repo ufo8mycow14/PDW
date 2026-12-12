@@ -200,7 +200,7 @@ namespace
 			state.snapshot.lastReceiverError[0] ? ". Last error: " : ". ",
 			state.snapshot.lastReceiverError);
 		if (strcmp(updatedText, state.tooltipText) == 0) return;
-		lstrcpynA(state.tooltipText, updatedText, _countof(state.tooltipText));
+		strncpy_s(state.tooltipText, updatedText, _TRUNCATE);
 		InterlockedIncrement(&g_tooltipUpdateCount);
 		SetWindowTextA(window, state.tooltipText);
 		if (state.tooltip)
@@ -231,10 +231,10 @@ namespace
 		const PdwLiveSignalSnapshot previousSnapshot = state.snapshot;
 		const float previousDisplayedLevel = state.displayedLevel;
 		const float previousPeakHold = state.peakHold;
-		char previousStateText[sizeof(state.stateText)];
-		char previousSourceText[sizeof(state.sourceText)];
-		lstrcpynA(previousStateText, state.stateText, _countof(previousStateText));
-		lstrcpynA(previousSourceText, state.sourceText, _countof(previousSourceText));
+		char previousStateText[sizeof(state.stateText) + 1]{};
+		char previousSourceText[sizeof(state.sourceText) + 1]{};
+		memcpy(previousStateText, state.stateText, sizeof(state.stateText));
+		memcpy(previousSourceText, state.sourceText, sizeof(state.sourceText));
 		SignalDiagnosticsGetLiveSnapshot(&state.snapshot);
 		const ULONGLONG now = GetTickCount64();
 		const bool samplesAdvanced = state.snapshot.sampleCount != state.lastSampleCount;
@@ -339,9 +339,11 @@ namespace
 
 	COLORREF MeterStatusColour(const MeterState& state)
 	{
-		if (state.snapshot.clippingPercent >= 1.0f) return RGB(255, 112, 102);
-		if (strcmp(state.stateText, "Live input") == 0) return RGB(108, 203, 95);
-		if (strcmp(state.stateText, "Reconnecting") == 0) return RGB(247, 195, 95);
+		if (PdwThemeIsHighContrast()) return GetSysColor(COLOR_WINDOWTEXT);
+		const bool dark = PdwThemeIsDark();
+		if (state.snapshot.clippingPercent >= 1.0f) return dark ? RGB(255, 181, 174) : RGB(143, 26, 21);
+		if (strcmp(state.stateText, "Live input") == 0) return dark ? RGB(133, 226, 149) : RGB(0, 85, 57);
+		if (strcmp(state.stateText, "Reconnecting") == 0) return dark ? RGB(247, 195, 95) : RGB(115, 63, 0);
 		return PdwThemeMutedTextColor();
 	}
 
@@ -371,7 +373,7 @@ namespace
 		SetViewportExtEx(memory, dpi, dpi, NULL);
 		bounds.right = MulDiv(pixelWidth, 96, dpi);
 		bounds.bottom = MulDiv(pixelHeight, 96, dpi);
-		const COLORREF panelColour = state.hovered ?
+		const COLORREF panelColour = state.hovered && !PdwThemeIsHighContrast() ?
 			BlendColour(PdwThemeSurfaceColor(), PdwThemeAccentColor(), 12) :
 			PdwThemeSurfaceColor();
 		HBRUSH dcBrush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));

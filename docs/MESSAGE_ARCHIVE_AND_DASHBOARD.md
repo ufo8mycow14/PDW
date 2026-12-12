@@ -21,12 +21,22 @@ message text may be retained, set a 1-3650 day retention period, and search or
 page through stored events. History is disabled by default and message text is
 also excluded by default. The database is `pdw-history.sqlite3` beside PDW
 unless another path is selected. **Export CSV...** writes every message that
-matches the current Search, Protocol, and Filtered controls, not only the
+matches Search, Protocol, Received, Assembly and Filtered, not only the
 currently displayed 200-row page. The UTF-8 CSV has these headings:
 
 ```text
 Received,Protocol,Capcode,Name,Agency,Type,Message,Filter
 ```
+
+**Ctrl+H** opens History. Select a row for its read-only detail, or enlarge the
+window to display more results. Received uses the archive's UTC receipt time,
+not the radio time shown on a delayed fragment. The desktop window takes the
+cutoff at Search or filter change and keeps it for paging and export. The CSV
+column order is unchanged. **Incomplete** includes rows marked fragmented;
+**Joined** requires an assembled row that is not also marked fragmented. This
+precedence also applies to older rows where both flags are set. Older builds did
+not consistently mark missing starts, missing ends or numbered parts. The new
+filters do not rewrite historical rows.
 
 The exported values are the complete stored values rather than the clipped
 ListView display. Name and Agency use the current enabled Capcode Directory
@@ -51,7 +61,7 @@ instead of being converted into a PDW archive.
 ## Review a live or historical page
 
 In the native history window, **Alt+S** focuses Search, **Alt+R** refreshes
-the first page and **Alt+F** clears Search, Protocol and Filtered together.
+the first page and **Alt+F** clears Search, Protocol, Received, Assembly and Filtered together.
 If retention removes the current page, refreshing the page returns to the
 first available results. A failed query clears the old list and paging state.
 
@@ -92,7 +102,7 @@ history, logs and issue reports. Responses have `Cache-Control: no-store`.
 | Route | Inputs | Successful JSON |
 | --- | --- | --- |
 | `/health` | None | `status: "ok"` and `local_only: true` describe the listener, not database health. |
-| `/api/v1/messages` | `limit` 1–500 (default 200), `offset` 0–100000000 (default 0), `q`, `protocol` prefix, `filtered=1` | `version`, total matches before paging, `offset` and `events` ordered by descending received UTC then descending ID. |
+| `/api/v1/messages` | `limit` 1–500 (default 200), `offset` 0–100000000 (default 0), `q`, `protocol` prefix, `filtered=1`, `assembly=incomplete` or `joined`, `hours=1`, `24` or `168` | `version`, total matches before paging, `offset` and `events` ordered by descending received UTC then descending ID. |
 | `/api/v1/capcodes` | Optional `q` | `version` and `capcodes` with directory metadata, enabled state and output routing. |
 
 For example, requesting `/api/v1/messages?protocol=FLEX&limit=25&offset=0`
@@ -109,6 +119,14 @@ Events contain `id`, `timestamp`, `source`, `address`, `address_name`, `agency`,
 query time, using the legacy directory label if its display name is empty.
 Page parameters accept decimal digits only; missing, malformed or out-of-range
 values use the corresponding defaults. No write or control endpoints are available.
+
+For example, `/api/v1/messages?protocol=FLEX&assembly=incomplete&hours=1`
+returns flagged FLEX rows received in the preceding hour. The browser recomputes
+this window at each request. Omit `hours` or `assembly` or leave them empty for
+no restriction on that field. Unsupported non-empty review filters return 400
+rather than silently expanding the result. Internal archive errors are not sent
+to the browser. Review [assembly rules](FLEX_FRAGMENTS.md) before interpreting
+missing or joined rows.
 
 For compatibility, an archive failure may return HTTP 200 with an `error`
 field and an empty array. Check for `error` before reading counts or events.

@@ -44,7 +44,7 @@ int GetOSType(TCHAR *szOS)
 	if(GetVersionEx(&OSVersionInfo)) {
 
 #ifdef _WIN32_WCE
-		wsprintf(szOSType, TEXT("WINCE Versie %ld.%02ld"), OSVersionInfo.dwMajorVersion, OSVersionInfo.dwMinorVersion) ;
+		wsprintf(szOSType, TEXT("WINCE Versie %lu.%02lu"), OSVersionInfo.dwMajorVersion, OSVersionInfo.dwMinorVersion) ;
 		nOSType = OS_WINCE	;
 	}
 #else
@@ -52,12 +52,12 @@ int GetOSType(TCHAR *szOS)
 			case VER_PLATFORM_WIN32_WINDOWS :
 				if( ( (OSVersionInfo.dwMajorVersion > 4) || ( (OSVersionInfo.dwMajorVersion == 4) && (OSVersionInfo.dwMinorVersion >= 10) ) )) {
 					nOSType = OS_WIN98 ;
-					wsprintf(szOSType, TEXT("WIN98 Version %ld.%02ld %s Build %u"), OSVersionInfo.dwMajorVersion, OSVersionInfo.dwMinorVersion,
+					wsprintf(szOSType, TEXT("WIN98 Version %lu.%02lu %s Build %lu"), OSVersionInfo.dwMajorVersion, OSVersionInfo.dwMinorVersion,
 								OSVersionInfo.szCSDVersion, OSVersionInfo.dwBuildNumber & 0xFFFF) ;
 				}
 				else  {
 					nOSType = OS_WIN95 ;
-					wsprintf(szOSType, TEXT("WIN95 Version %ld.%02ld %s Build %u"), OSVersionInfo.dwMajorVersion, OSVersionInfo.dwMinorVersion,
+					wsprintf(szOSType, TEXT("WIN95 Version %lu.%02lu %s Build %lu"), OSVersionInfo.dwMajorVersion, OSVersionInfo.dwMinorVersion,
 								OSVersionInfo.szCSDVersion, OSVersionInfo.dwBuildNumber & 0xFFFF) ;
 				}
 				break ;
@@ -96,18 +96,18 @@ int GetOSType(TCHAR *szOS)
 				else if(major > 4) {
 					if(minor > 0) {
 						nOSType = OS_WINXP ;
-						wsprintf(szOSType, TEXT("WINXP Version %ld.%02ld %s Build %u"), major, minor,
+						wsprintf(szOSType, TEXT("WINXP Version %lu.%02lu %s Build %lu"), major, minor,
 								OSVersionInfo.szCSDVersion, build) ;
 					}
 					else {				
 						nOSType = OS_WIN2000 ;
-						wsprintf(szOSType, TEXT("WIN2000 Version %ld.%02ld %s Build %u"), major, minor,
+						wsprintf(szOSType, TEXT("WIN2000 Version %lu.%02lu %s Build %lu"), major, minor,
 								OSVersionInfo.szCSDVersion, build) ;
 					}
 				}
 				else {
 					nOSType = OS_WINNT ;
-					wsprintf(szOSType, TEXT("WINNT Version %ld.%02ld %s Build %u"), major, minor,
+					wsprintf(szOSType, TEXT("WINNT Version %lu.%02lu %s Build %lu"), major, minor,
 								OSVersionInfo.szCSDVersion, build) ;
 				}
 				break ;

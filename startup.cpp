@@ -17,16 +17,18 @@ namespace
 	const unsigned kMaxRecoveryAttempts = 3;
 	HANDLE receiverClosing = NULL;
 
-	bool GetOwnImage(wchar_t (&image)[MAX_PATH])
+	_Success_(return) bool GetOwnImage(_Out_writes_z_(capacity) wchar_t* image, DWORD capacity)
 	{
-		const DWORD length = GetModuleFileNameW(NULL, image, MAX_PATH);
-		return length != 0 && length < MAX_PATH;
+		const DWORD length = GetModuleFileNameW(NULL, image, capacity);
+		if (!length || length >= capacity) return false;
+		image[length] = L'\0';
+		return true;
 	}
 
 	bool LaunchRecoveryProcess(const wchar_t* options, HANDLE* handles, size_t count)
 	{
-		wchar_t image[MAX_PATH], command[MAX_PATH + 160];
-		if (!GetOwnImage(image) || swprintf_s(command, L"\"%ls\" %ls", image, options) < 0) return false;
+		wchar_t image[MAX_PATH]{}, command[MAX_PATH + 160]{};
+		if (!GetOwnImage(image, _countof(image)) || swprintf_s(command, L"\"%ls\" %ls", image, options) < 0) return false;
 		STARTUPINFOEXW startup = {};
 		startup.StartupInfo.cb = count ? sizeof(startup) : sizeof(STARTUPINFOW);
 		SIZE_T bytes = 0;
@@ -103,10 +105,10 @@ bool RunReceiverWatchMode(const char* command, int& exitCode)
 		closingValue > UINTPTR_MAX || attempt > kMaxRecoveryAttempts) return true;
 	const HANDLE parent = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(processValue));
 	const HANDLE closing = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(closingValue));
-	wchar_t image[MAX_PATH], parentImage[MAX_PATH];
-	DWORD length = MAX_PATH;
-	if (!GetOwnImage(image) || !QueryFullProcessImageNameW(parent, 0, parentImage, &length) ||
-		_wcsicmp(image, parentImage) != 0) return true;
+	wchar_t image[MAX_PATH]{}, parentImage[MAX_PATH]{};
+	DWORD length = _countof(parentImage);
+	if (!GetOwnImage(image, _countof(image)) || !QueryFullProcessImageNameW(parent, 0, parentImage, &length) ||
+		!length || length >= _countof(parentImage) || _wcsicmp(image, parentImage) != 0) return true;
 	const HANDLE signals[] = { closing, parent };
 	const DWORD wait = WaitForMultipleObjects(2, signals, FALSE, INFINITE);
 	DWORD code = 0;

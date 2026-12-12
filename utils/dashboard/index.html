@@ -51,6 +51,17 @@
             <option>ERMES</option><option>ACARS</option><option>MOBITEX</option>
           </select>
         </label>
+        <label>Received
+          <select id="hours">
+            <option value="">All time</option><option value="1">Last hour</option>
+            <option value="24">Last 24 hours</option><option value="168">Last 7 days</option>
+          </select>
+        </label>
+        <label>Assembly
+          <select id="assembly">
+            <option value="">All rows</option><option value="incomplete">Incomplete</option><option value="joined">Joined</option>
+          </select>
+        </label>
         <label class="check"><input id="filtered" type="checkbox">Filtered only</label>
         <button id="clear">Clear filters</button>
       </section>

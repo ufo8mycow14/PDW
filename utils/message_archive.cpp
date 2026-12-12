@@ -275,7 +275,9 @@ namespace
 			"AND searched.enabled=1 AND (searched.protocol='' OR h.mode LIKE searched.protocol || '%') AND "
 			"(lower(COALESCE(NULLIF(searched.display_name,''),searched.filter_label)) LIKE ? ESCAPE '\\' "
 			"OR lower(searched.agency) LIKE ? ESCAPE '\\'))) "
-			"AND (?='' OR h.mode LIKE ? || '%') AND (?=0 OR h.filtered=1)";
+			"AND (?='' OR h.mode LIKE ? || '%') AND (?=0 OR h.filtered=1) "
+			"AND h.received_utc>=? AND (?=0 OR (?=1 AND h.fragmented=1) "
+			"OR (?=2 AND h.assembled=1 AND h.fragmented=0))";
 	}
 
 	bool BindHistoryFilter(sqlite3_stmt* statement, const HistoryQuery& query)
@@ -287,6 +289,9 @@ namespace
 		bound = BindText(statement, 9, query.protocol) && bound;
 		bound = BindText(statement, 10, query.protocol) && bound;
 		bound = sqlite3_bind_int(statement, 11, query.filteredOnly ? 1 : 0) == SQLITE_OK && bound;
+		bound = BindText(statement, 12, query.sinceUtc) && bound;
+		for (int index = 13; index <= 15; ++index)
+			bound = sqlite3_bind_int(statement, index, static_cast<int>(query.assembly)) == SQLITE_OK && bound;
 		return bound;
 	}
 
@@ -1600,7 +1605,8 @@ bool MessageArchive::QueryHistory(const HistoryQuery& query,
 	ProgressGuard progress(database_, &deadline);
 	const int limit = (std::max)(1, (std::min)(500, query.limit));
 	const int offset = (std::max)(0, query.offset);
-	const bool filtered = !query.search.empty() || !query.protocol.empty() || query.filteredOnly;
+	const bool filtered = !query.search.empty() || !query.protocol.empty() || query.filteredOnly ||
+		!query.sinceUtc.empty() || query.assembly != AssemblyFilter::All;
 	const std::string where = filtered ? HistoryFilterWhereSql() : "";
 	const std::string countSql = "SELECT COUNT(*) FROM message_history h" + where + ";";
 

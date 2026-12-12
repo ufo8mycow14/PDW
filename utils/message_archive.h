@@ -93,10 +93,14 @@ struct CapcodeAddMissingStats
 	CapcodeAddMissingStats() : added(0), skippedExisting(0), skippedUnsupported(0) {}
 };
 
+enum class AssemblyFilter { All, Incomplete, Joined };
+
 struct HistoryQuery
 {
 	std::string search;
 	std::string protocol;
+	std::string sinceUtc;
+	AssemblyFilter assembly = AssemblyFilter::All;
 	bool filteredOnly;
 	int limit;
 	int offset;

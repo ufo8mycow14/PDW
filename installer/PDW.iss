@@ -69,10 +69,8 @@ Source: "{#X64Application}\base-ids.txt"; DestDir: "{app}"; Flags: onlyifdoesnte
 Source: "{#Win32Application}\language.df"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall; Check: not InstallX64
 Source: "{#X64Application}\language.df"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall; Check: InstallX64
 
-Source: "{#Win32Application}\PDW.INI"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall; Check: (not InstallX64) and InstallStandardProfile
-Source: "{#X64Application}\PDW.INI"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall; Check: InstallX64 and InstallStandardProfile
-Source: "{#Win32Application}\PDW-Adelaide-FLEX.INI"; DestDir: "{app}"; DestName: "PDW.INI"; Flags: onlyifdoesntexist uninsneveruninstall; Check: (not InstallX64) and InstallAdelaideFlexProfile
-Source: "{#X64Application}\PDW-Adelaide-FLEX.INI"; DestDir: "{app}"; DestName: "PDW.INI"; Flags: onlyifdoesntexist uninsneveruninstall; Check: InstallX64 and InstallAdelaideFlexProfile
+Source: "{#Win32Application}\PDW.INI"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall; Check: not InstallX64
+Source: "{#X64Application}\PDW.INI"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall; Check: InstallX64
 
 Source: "{#Win32Application}\Receivers\*"; DestDir: "{app}\Receivers"; Flags: onlyifdoesntexist uninsneveruninstall recursesubdirs createallsubdirs; Check: not InstallX64
 Source: "{#X64Application}\Receivers\*"; DestDir: "{app}\Receivers"; Flags: onlyifdoesntexist uninsneveruninstall recursesubdirs createallsubdirs; Check: InstallX64
@@ -125,7 +123,6 @@ var
   X64Radio: TNewRadioButton;
   Win32Radio: TNewRadioButton;
   StorageLabel: TNewStaticText;
-  ProfilePage: TInputOptionWizardPage;
   RequestedArchitecture: String;
   RequestedProfile: String;
   PriorArchitecture: String;
@@ -170,12 +167,10 @@ begin
     Result := False;
     Exit;
   end;
-  if (RequestedProfile <> '') and
-    (RequestedProfile <> 'standard') and
-    (RequestedProfile <> 'adelaide-flex') then
+  if (RequestedProfile <> '') and (RequestedProfile <> 'standard') then
   begin
     ReportInitializationError(
-      'The /PROFILE value must be standard or adelaide-flex.');
+      'Omit /PROFILE or specify standard. Setup no longer installs receiver presets.');
     Result := False;
     Exit;
   end;
@@ -359,17 +354,6 @@ begin
   Result := IsWin64 and Assigned(X64Radio) and X64Radio.Checked;
 end;
 
-function InstallAdelaideFlexProfile: Boolean;
-begin
-  Result := Assigned(ProfilePage) and
-    (ProfilePage.SelectedValueIndex = 1);
-end;
-
-function InstallStandardProfile: Boolean;
-begin
-  Result := not InstallAdelaideFlexProfile;
-end;
-
 function InstalledArchitecture: String;
 var
   MarkerContents: AnsiString;
@@ -433,18 +417,6 @@ begin
     'PDW.INI, the Capcode Directory, receivers, WAV files, logs and the application remain ' +
     'together in the selected PDW installation folder. Use PDW Backup / Restore ' +
     'after installation to move settings from another copy.';
-
-  ProfilePage := CreateInputOptionPage(ArchitecturePage.ID,
-    'Choose the initial PDW settings profile',
-    'This choice applies only when PDW.INI does not already exist.',
-    'SDR# and VB-Audio Cable are external products; Setup does not install or configure them.',
-    True, False);
-  ProfilePage.Add('Standard PDW settings (recommended for most users)');
-  ProfilePage.Add('SDR# + VB-Audio Cable (Adelaide FLEX)');
-  if RequestedProfile = 'adelaide-flex' then
-    ProfilePage.SelectedValueIndex := 1
-  else
-    ProfilePage.SelectedValueIndex := 0;
 
   if ForceFinalDirectoryRefreshTest and IsWin64 and
     (RequestedArchitecture = '') then
@@ -579,9 +551,7 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := ((PageID = ArchitecturePage.ID) and (not IsWin64)) or
-    ((PageID = ProfilePage.ID) and
-      FileExists(AddBackslash(WizardDirValue) + 'PDW.INI'));
+  Result := (PageID = ArchitecturePage.ID) and (not IsWin64);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

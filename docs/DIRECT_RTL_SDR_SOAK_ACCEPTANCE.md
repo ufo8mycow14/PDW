@@ -21,7 +21,7 @@ Unless the independent reviewer approves a documented variation, use the
 configuration from the reported failure:
 
 - direct RTL-SDR USB receiver;
-- 148.8125 MHz;
+- the original authorised test frequency from the operator's private record;
 - 1.024 Msps IQ rate;
 - 48 kHz decoder-audio rate;
 - 12 kHz NFM bandwidth;

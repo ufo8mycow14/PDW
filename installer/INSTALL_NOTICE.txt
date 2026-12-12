@@ -32,11 +32,9 @@ selected PDW folder. Setup does not offer a separate settings location. Use
 Settings > General > Backup / Restore after installation to move settings from
 another PDW copy.
 
-On a clean installation, Setup can offer the explicit SDR# + VB-Audio Cable
-(Adelaide FLEX) profile. SDR# and VB-CABLE are external, operator-installed
-products; Setup does not download, install, license, tune, or configure either
-one. The profile changes only local audio and decoder settings. It does not
-create, replace, import, or modify Capcode Directory entries or filters.ini.
+New installations start without a receiver, frequency or input preset. Choose
+a signal source and select Apply to start. Set up local devices or serial
+inputs in Interface. Capture, traffic logging and network outputs start off.
 Existing PDW.INI and operator data always take precedence during upgrade.
 
 PDW v6.0.0 retains lower-panel filtering and explicit per-Capcode output

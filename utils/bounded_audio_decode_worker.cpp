@@ -56,7 +56,8 @@ BoundedAudioDecodeWorker::~BoundedAudioDecodeWorker()
 
 bool BoundedAudioDecodeWorker::Start(AudioDecodeConsumer* consumer)
 {
-	if (!consumer || !Stop(false)) return false;
+	std::lock_guard<std::mutex> operation(lifecycle_);
+	if (!consumer || !StopLocked(false)) return false;
 
 	HANDLE stopEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
 	HANDLE dataEvent = CreateEvent(NULL, FALSE, FALSE, NULL);
@@ -78,8 +79,8 @@ bool BoundedAudioDecodeWorker::Start(AudioDecodeConsumer* consumer)
 	pendingDiscontinuity_ = true;
 	drainOnStop_ = true;
 	metrics_.queueDepth = 0;
-	metrics_.accepting = true;
-	metrics_.running = true;
+	metrics_.accepting = false;
+	metrics_.running = false;
 	metrics_.quarantined = false;
 	metrics_.priorityElevated = false;
 	metrics_.handlesCreated += 2;
@@ -89,22 +90,14 @@ bool BoundedAudioDecodeWorker::Start(AudioDecodeConsumer* consumer)
 	HANDLE thread = CreateThread(NULL, 0, ThreadEntry, this, 0, NULL);
 	if (!thread)
 	{
-		EnterCriticalSection(&lock_);
-		metrics_.accepting = false;
-		metrics_.running = false;
-		consumer_ = NULL;
-		stopEvent_ = NULL;
-		dataEvent_ = NULL;
-		metrics_.handlesClosed += 2;
-		metrics_.currentOwnedHandles = 0;
-		LeaveCriticalSection(&lock_);
-		CloseHandle(dataEvent);
-		CloseHandle(stopEvent);
+		CleanupJoinedThread();
 		return false;
 	}
 
 	EnterCriticalSection(&lock_);
 	thread_ = thread;
+	metrics_.accepting = true;
+	metrics_.running = true;
 	metrics_.threadStarts++;
 	metrics_.handlesCreated++;
 	metrics_.currentOwnedHandles = 3;
@@ -113,6 +106,12 @@ bool BoundedAudioDecodeWorker::Start(AudioDecodeConsumer* consumer)
 }
 
 bool BoundedAudioDecodeWorker::Stop(bool drainQueuedAudio)
+{
+	std::lock_guard<std::mutex> operation(lifecycle_);
+	return StopLocked(drainQueuedAudio);
+}
+
+bool BoundedAudioDecodeWorker::StopLocked(bool drainQueuedAudio)
 {
 	HANDLE thread = NULL;
 	HANDLE stopEvent = NULL;
@@ -126,19 +125,7 @@ bool BoundedAudioDecodeWorker::Stop(bool drainQueuedAudio)
 	if (!drainQueuedAudio) ClearQueuedBlocksLocked(false);
 	LeaveCriticalSection(&lock_);
 
-	if (!thread)
-	{
-		if (dataEvent) CloseHandle(dataEvent);
-		if (stopEvent) CloseHandle(stopEvent);
-		EnterCriticalSection(&lock_);
-		if (dataEvent) { metrics_.handlesClosed++; dataEvent_ = NULL; }
-		if (stopEvent) { metrics_.handlesClosed++; stopEvent_ = NULL; }
-		metrics_.currentOwnedHandles = 0;
-		metrics_.running = false;
-		consumer_ = NULL;
-		LeaveCriticalSection(&lock_);
-		return true;
-	}
+	if (!thread) return true;
 
 	if (stopEvent) SetEvent(stopEvent);
 	if (dataEvent) SetEvent(dataEvent);
@@ -157,6 +144,7 @@ bool BoundedAudioDecodeWorker::Stop(bool drainQueuedAudio)
 
 void BoundedAudioDecodeWorker::FinalizeForShutdown()
 {
+	std::lock_guard<std::mutex> operation(lifecycle_);
 	HANDLE thread = NULL;
 	HANDLE stopEvent = NULL;
 	HANDLE dataEvent = NULL;

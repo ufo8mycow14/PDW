@@ -11,6 +11,7 @@
 
 namespace
 {
+	_Post_satisfies_(condition)
 	void Expect(bool condition, const char* message)
 	{
 		if (!condition)

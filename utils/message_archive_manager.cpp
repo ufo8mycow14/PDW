@@ -727,7 +727,13 @@ void MessageArchiveSettingsChanged(void)
 			g_status.Set("Local dashboard: " + error);
 		else g_status.Set(g_dashboard.Status());
 	}
-	else g_dashboard.Stop();
+	else
+	{
+		g_dashboard.Stop();
+		g_status.Set(!config.historyEnabled ? "Local history is off. No new messages will be stored." :
+			config.includeMessage ? "Local history is on. Message text is stored." :
+			"Local history is on. Message text is not stored.");
+	}
 	std::string filterError;
 	if (!MessageArchiveReloadRuntimeFilters(filterError))
 		g_status.Set("Capcode Directory: " + filterError);
@@ -1169,26 +1175,18 @@ bool MessageArchivePurgeHistory(unsigned int retentionDays, int& removed,
 		g_archive.PurgeHistory(retentionDays, removed, error);
 }
 
-std::string MessageArchiveBuildMessagesJson(int limit, int offset,
-	const std::string& search, const std::string& protocol, bool filteredOnly)
+std::string MessageArchiveBuildMessagesJson(const pdw::archive::HistoryQuery& query)
 {
-	pdw::archive::HistoryQuery query;
-	query.limit = limit;
-	query.offset = offset;
-	query.search = search;
-	query.protocol = protocol;
-	query.filteredOnly = filteredOnly;
 	std::vector<pdw::archive::HistoryRow> rows;
 	int total = 0;
 	std::string error;
 	std::ostringstream output;
 	if (!MessageArchiveQueryHistory(query, rows, total, error))
 	{
-		output << "{\"version\":1,\"total\":0,\"error\":\"" << JsonEscape(error)
-			<< "\",\"events\":[]}\n";
+		output << "{\"version\":1,\"total\":0,\"error\":\"Archive unavailable\",\"events\":[]}\n";
 		return output.str();
 	}
-	output << "{\"version\":1,\"total\":" << total << ",\"offset\":" << offset << ",\"events\":[";
+	output << "{\"version\":1,\"total\":" << total << ",\"offset\":" << query.offset << ",\"events\":[";
 	for (std::size_t index = 0; index < rows.size(); ++index)
 	{
 		if (index) output << ',';
@@ -1227,7 +1225,7 @@ std::string MessageArchiveBuildCapcodesJson(const std::string& search)
 	std::ostringstream output;
 	if (!MessageArchiveListCapcodes(search, entries, error))
 	{
-		output << "{\"version\":1,\"error\":\"" << JsonEscape(error) << "\",\"capcodes\":[]}\n";
+		output << "{\"version\":1,\"error\":\"Directory unavailable\",\"capcodes\":[]}\n";
 		return output.str();
 	}
 	output << "{\"version\":1,\"capcodes\":[";

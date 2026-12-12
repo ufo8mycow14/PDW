@@ -22,7 +22,7 @@ FragmentObservation::FragmentObservation()
 
 FragmentResult::FragmentResult()
 	: status(FRAGMENT_INVALID), assembled(false), truncated(false),
-	  heldInBuffer(false), isPartialFlush(false)
+	  heldInBuffer(false), isPartialFlush(false), unmatchedContinuation(false)
 {
 }
 
@@ -71,7 +71,7 @@ FragmentReassembler::FragmentReassembler(
 FragmentResult FragmentReassembler::Observe(const FragmentObservation& observation)
 {
 	FragmentResult result;
-	if (observation.fragmentNumber > 3 ||
+	if (observation.fragmentNumber > 3 || observation.messageNumber > 63 ||
 		(observation.length != 0 && observation.text == NULL))
 	{
 		return result;
@@ -198,6 +198,7 @@ FragmentResult FragmentReassembler::Observe(const FragmentObservation& observati
 				{
 					FlushSlotInto(slotIndex, evicted);
 					result.status = FRAGMENT_CONFLICT;
+					result.heldInBuffer = true;
 					result.evicted.swap(evicted);
 					return result;
 				}
@@ -320,7 +321,7 @@ FragmentResult FragmentReassembler::ObserveDamagedHeaderCandidate(
 	Slot& slot = slots_[slotIndex];
 	slot.active = true;
 	slot.tentativeDamagedStart = true;
-	slot.customTimeoutMs = holdWindowMs ? holdWindowMs : 6000;
+	slot.customTimeoutMs = holdWindowMs ? holdWindowMs : DamagedHeaderWindowMs;
 	slot.address = observation.address;
 	slot.messageNumber = 0xFFFFu; // wildcard until adopted by a clean F=0 continuation
 	slot.messageType = observation.messageType;
@@ -364,6 +365,8 @@ bool FragmentReassembler::FindSingleActiveChainForAddress(std::uint32_t address,
 		foundIndex = index;
 	}
 	if (foundIndex == kNoSlot) return false;
+	const auto observed = slots_[foundIndex].observedAtMs;
+	if (nowMs < observed || nowMs - observed > DamagedHeaderWindowMs) return false;
 	outMessageNumber = slots_[foundIndex].messageNumber;
 	outNextFragment = slots_[foundIndex].nextExpectedFragment;
 	return true;
@@ -442,8 +445,7 @@ void FragmentReassembler::FlushSlotInto(std::size_t index,
 	{
 		FragmentResult partial;
 		partial.status = slot.tentativeDamagedStart ? FRAGMENT_STANDALONE : FRAGMENT_ORPHAN;
-		partial.assembled = !slot.tentativeDamagedStart &&
-			(slot.accepted[0].present || slot.accepted[1].present || slot.accepted[2].present);
+		partial.assembled = false;
 		partial.truncated = slot.truncated;
 		partial.isPartialFlush = true;
 		partial.displayAddress = slot.displayAddress;
@@ -473,6 +475,7 @@ FragmentResult FragmentReassembler::MakePartFlushResult(const Slot::Part& part)
 	item.assembled = false;
 	item.truncated = false;
 	item.isPartialFlush = true;
+	item.unmatchedContinuation = true;
 	item.displayAddress = part.displayAddress;
 	item.displayTime = part.displayTime;
 	item.displayDate = part.displayDate;
@@ -638,6 +641,7 @@ FragmentResult FragmentReassembler::AcceptAndDrain(std::size_t slotIndex,
 			{
 				FlushSlotInto(slotIndex, result.evicted);
 				result.status = FRAGMENT_CONFLICT;
+				result.heldInBuffer = true;
 				return result;
 			}
 			return Complete(slotIndex);

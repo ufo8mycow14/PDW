@@ -41,8 +41,10 @@ void PdwPaneDataEnter(void);
 void PdwPaneDataLeave(void);
 void PdwHandleDeferredPaneRefresh(PaneStruct *pane);
 void PdwResetPaneHistory(PaneStruct *pane);
+int PdwPaneRowOffset(const PaneStruct* pane, int row);
 void PdwResizeMessagePane(PaneStruct *pane, int width, int height);
 void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& result);
+void ShowIncompleteFlexMessage();
 void SuppressCurrentMessage(void);
 void multipart_message_reassembly_reset(void);
 void multipart_message_reassembly_service(bool flushAll);
@@ -63,6 +65,8 @@ int  CompareMessage(int item, int mon_or_filt);
 char *MakeFilterLabel(char *szLabel, char *szCapcode, char *szNewLabel);
 
 void CountBiterrors(int errors);
+void ResetDecodeQuality(void);
+double ReadDecodeQuality(void);
 //void Update_RX_Quality();
 void InvertData(void);
 

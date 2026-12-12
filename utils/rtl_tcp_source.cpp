@@ -2,6 +2,7 @@
 #include <ws2tcpip.h>
 
 #include "rtl_tcp_source.h"
+#include "receiver_frequency.h"
 
 #include "audio_signal_core.h"
 
@@ -81,7 +82,7 @@ void SetRtlStopThreadWaitFunctionForTesting(RtlStopThreadWaitFunction waitFuncti
 #endif
 
 RtlTcpConfig::RtlTcpConfig()
-	: host("127.0.0.1"), port(1234), frequencyHz(148000000),
+	: host("127.0.0.1"), port(1234), frequencyHz(0),
 	  sampleRate(1024000), audioSampleRate(48000), gainTenthsDb(0),
 	  frequencyCorrectionPpm(0), nfmBandwidthHz(DefaultNfmBandwidthHz), automaticGain(true),
 	  signalConditionerEnabled(false), processing(DefaultRadioProcessingSettings())
@@ -203,7 +204,7 @@ RtlTcpSource::~RtlTcpSource()
 
 bool RtlTcpSource::Start(const RtlTcpConfig& config, AudioSampleSink* sink)
 {
-	if (!sink || config.host.empty() || config.port == 0 || config.sampleRate < 48000)
+	if (!sink || !ValidFrequency(config.frequencyHz) || config.host.empty() || config.port == 0 || config.sampleRate < 48000)
 		return false;
 	if (!Stop()) return false;
 	std::string processingError;
@@ -522,7 +523,7 @@ RtlSdrSource::~RtlSdrSource()
 
 bool RtlSdrSource::Start(const RtlTcpConfig& config, unsigned int deviceIndex, AudioSampleSink* sink)
 {
-	if (!sink || config.sampleRate < 48000) return false;
+	if (!sink || !ValidFrequency(config.frequencyHz) || config.sampleRate < 48000) return false;
 	if (!Stop()) return false;
 	std::string processingError;
 	if (!ValidateRadioProcessingSettings(config.processing, config.audioSampleRate, processingError))

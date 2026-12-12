@@ -1,3 +1,6 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include "smtp_message_core.h"
 
 #include <cassert>
@@ -5,6 +8,21 @@
 
 int main()
 {
+	const std::string reply = "250-First\r\n250-Second\r\n250 OK\r\n";
+	for (std::size_t split = 1; split < reply.size(); ++split)
+	{
+		pdw::SmtpReply parser;
+		assert(parser.Append(reply.data(), split) == 0);
+		assert(parser.Append(reply.data() + split, reply.size() - split) == 250);
+	}
+	for (const std::string& invalid : { std::string("2\n"), std::string("22X text\n"),
+		std::string("250-First\n550 second\n"), std::string("220!bad\n"), std::string("250\rX\n"),
+		std::string("250 OK\r\n250 again\r\n"), std::string("250 \0x\n", 7), std::string(4096, '0') })
+		assert(pdw::SmtpReply().Append(invalid.data(), invalid.size()) == -1);
+	assert(pdw::SmtpReply().Append("334\r\n", 5) == 334);
+	assert(pdw::SmtpReply().Append("550 No\n", 7) == 550);
+	const std::string maximal = "250 " + std::string(4089, 'x') + "\r\n";
+	assert(pdw::SmtpReply().Append(maximal.data(), maximal.size()) == 250);
 	std::string message;
 	assert(!pdw::SmtpAppendField(message, nullptr, 32));
 	assert(pdw::SmtpAppendField(message, "12345", 32));

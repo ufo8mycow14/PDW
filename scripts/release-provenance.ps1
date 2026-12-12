@@ -2,6 +2,13 @@ Set-StrictMode -Version Latest
 
 $script:PdwInstallerInputManifestName = "PDW_INSTALLER_INPUT_SHA256SUMS.txt"
 
+function Assert-PdwNeutralProfile([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf) -or
+        [IO.File]::ReadAllText($Path) -cnotmatch '\A\[PDW\](?:\r?\n)?\z') {
+        throw 'Fresh PDW.INI must contain only the empty [PDW] section. Do not package tuning or operator settings.'
+    }
+}
+
 function Test-PdwPrivateTransactionArtifactName([string]$Name) {
     $leaf = [System.IO.Path]::GetFileName($Name)
     return (

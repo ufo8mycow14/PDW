@@ -57,6 +57,7 @@ DWORD WINAPI RtlSdrStopThread(LPVOID context)
 	return 0;
 }
 
+_Post_satisfies_(condition)
 void Expect(bool condition, const char* message)
 {
 	if (!condition)
@@ -118,9 +119,13 @@ void ExerciseRtlTcpStopQuarantine()
 		"RTL-TCP lifecycle test initializes Windows sockets");
 
 	RtlTcpLoopbackServer server;
-	server.listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-	Expect(server.listener != INVALID_SOCKET,
-		"RTL-TCP lifecycle test creates its loopback listener");
+	const SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+	if (listener == INVALID_SOCKET)
+	{
+		WSACleanup();
+		Expect(false, "RTL-TCP lifecycle test creates its loopback listener");
+	}
+	server.listener = listener;
 	sockaddr_in address = {};
 	address.sin_family = AF_INET;
 	address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -145,6 +150,8 @@ void ExerciseRtlTcpStopQuarantine()
 	CollectingSink sink;
 	RtlTcpSource source;
 	Expect(source.Stop(), "an idle RTL-TCP source stops successfully");
+	Expect(!config.frequencyHz && !source.Start(config, &sink), "untuned TCP source cannot connect");
+	config.frequencyHz = 1000000;
 	Expect(source.Start(config, &sink), "RTL-TCP source starts against loopback");
 
 	InterlockedExchange(&g_injectedWaitCalls, 0);
@@ -205,11 +212,11 @@ void ExerciseRtlSdrCancellationOwnership(pdw::signal::RtlSdrSource& source,
 	Expect(stopThread != NULL,
 		"RTL-SDR lifecycle test starts its stop worker");
 
-	const DWORD waitStarted = GetTickCount();
-	while (!cancelEntered() && GetTickCount() - waitStarted < 2000) Sleep(1);
+	const ULONGLONG waitStarted = GetTickCount64();
+	while (!cancelEntered() && GetTickCount64() - waitStarted < 2000) Sleep(1);
 	Expect(cancelEntered() != 0,
 		"RTL-SDR cancellation entered the injected blocking call");
-	while (!readAsyncReturning() && GetTickCount() - waitStarted < 2000) Sleep(1);
+	while (!readAsyncReturning() && GetTickCount64() - waitStarted < 2000) Sleep(1);
 	Expect(readAsyncReturning() != 0,
 		"RTL-SDR device worker reached its post-capture cleanup boundary");
 	Expect(closeCount() == 0,
@@ -497,6 +504,9 @@ int main(int argc, char** argv)
 		config.nfmBandwidthHz = 12000;
 		CollectingSink sink;
 		RtlSdrSource source;
+		RtlTcpConfig untuned;
+		untuned.receiverLibraryPath = argv[1];
+		Expect(!source.Start(untuned, 0, &sink), "untuned direct source cannot open the device");
 		Expect(!source.Start(config, 99, &sink), "unavailable RTL-SDR device reports failure");
 		Expect(source.state() == RTL_TCP_FAILED, "unavailable RTL-SDR state is failed");
 		Expect(source.Start(config, 0, &sink),
@@ -516,8 +526,8 @@ int main(int argc, char** argv)
 		RtlTcpConfig lossConfig = config;
 		lossConfig.frequencyHz = 148812501;
 		Expect(source.Start(lossConfig, 0, &sink), "RTL-SDR starts before simulated async loss");
-		const DWORD lossWaitStarted = GetTickCount();
-		while (source.state() != RTL_TCP_FAILED && GetTickCount() - lossWaitStarted < 2000) Sleep(5);
+		const ULONGLONG lossWaitStarted = GetTickCount64();
+		while (source.state() != RTL_TCP_FAILED && GetTickCount64() - lossWaitStarted < 2000) Sleep(5);
 		Expect(source.state() == RTL_TCP_FAILED, "unexpected async end is reported as failed");
 		Expect(source.lastError().find("ended unexpectedly") != std::string::npos,
 			"unexpected async end retains an actionable error");
@@ -529,11 +539,11 @@ int main(int argc, char** argv)
 		const bool started = source.Start(config, 0, &sink);
 		if (!started) std::cerr << "RTL-SDR start error: " << source.lastError() << '\n';
 		Expect(started, "RTL-SDR source starts");
-		const DWORD waitStarted = GetTickCount();
-		while (!source.lastIqCallbackTick() && GetTickCount() - waitStarted < 2000) Sleep(5);
+		const ULONGLONG waitStarted = GetTickCount64();
+		while (!source.lastIqCallbackTick() && GetTickCount64() - waitStarted < 2000) Sleep(5);
 		Expect(source.lastIqCallbackTick() != 0, "RTL-SDR exposes last IQ callback time");
 		while (InterlockedCompareExchange(&sink.callbacks, 0, 0) == 0 &&
-			GetTickCount() - waitStarted < 2000) Sleep(5);
+			GetTickCount64() - waitStarted < 2000) Sleep(5);
 		Expect(InterlockedCompareExchange(&sink.callbacks, 0, 0) > 0,
 			"RTL-SDR callback reaches the audio sink");
 		ExerciseRtlSdrCancellationOwnership(source, argv[1]);

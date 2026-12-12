@@ -56,6 +56,8 @@ typedef struct PdwLiveSignalSnapshot
 	int decoderPriorityElevated;
 	int decoderQuarantined;
 	unsigned long acceptedDecodeRows;
+	unsigned long joinedRows;
+	unsigned long incompleteRows;
 	unsigned long lastAcceptedDecodeTick;
 	unsigned long lastAcceptedDecodeAgeMs;
 	unsigned long processHandleCount;
@@ -103,7 +105,8 @@ bool SignalDiagnosticIsRecording(void);
 bool SignalDiagnosticIsReplaying(void);
 bool SignalDiagnosticToggleRecording(HWND owner);
 void SignalDiagnosticsRecordDecodeResult(int errors, bool pagingBch);
-void SignalDiagnosticsRecordAcceptedDecodeRow(void);
+enum class PdwRowState { Original, Joined, FlexPrefix, FlexContinuation, NumberedPart, Incomplete };
+void SignalDiagnosticsRecordAcceptedDecodeRow(PdwRowState state);
 bool SignalDiagnosticsGetLiveSnapshot(PdwLiveSignalSnapshot* snapshot);
 void SignalDecoderStateEnter(void);
 void SignalDecoderStateLeave(void);

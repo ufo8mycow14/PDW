@@ -42,6 +42,19 @@
 #define GATEWAY_OUTBOX_DLGBOX 138
 #define UPDATES_DLGBOX 139
 #define USB_SDR_CATALOG_DLGBOX 140
+#define SCROLLBACK_FIND_DLGBOX 141
+#define IDC_FIND_QUERY             2220
+#define IDC_FIND_FILTERED          2221
+#define IDC_FIND_CASE              2222
+#define IDC_FIND_REFRESH           2223
+#define IDC_FIND_RESULTS           2224
+#define IDC_FIND_DETAIL            2225
+#define IDC_FIND_STATUS            2226
+#define IDC_HISTORY_DETAIL         2227
+#define IDC_HISTORY_RANGE          2228
+#define IDC_HISTORY_ASSEMBLY       2229
+#define IDC_HISTORY_PREVIEW_LABEL  2230
+#define IDC_FIND_PREVIEW_LABEL     2231
 #define IDC_UPDATE_VERSION 1800
 #define IDC_UPDATE_FOLDER 1801
 #define IDC_UPDATE_LATEST 1802
@@ -126,6 +139,13 @@
 #define IDM_MULTI_CHANNEL          301
 #define IDM_GATEWAY_OUTBOX         302
 #define IDM_USB_SDR_CATALOG        303
+#define IDM_VIEW_SPLIT             304
+#define IDM_VIEW_MONITOR           305
+#define IDM_VIEW_FILTERED          306
+#define IDM_FIND_SCROLLBACK        307
+#define IDM_HIDE_MESSAGES          308
+#define IDM_FOCUS_WORKSPACE        309
+#define IDM_VIEW_ACTIVITY          310
 
 #define IDS_APPNAME                591
 #define IDS_SHORT_APPNAME          592
@@ -431,6 +451,8 @@
 
 #define IDW_TOOL_BAR              1200
 #define IDW_STATUS_BAR            1218
+#define IDW_WORKSPACE             2218
+#define IDW_MESSAGE_COVER         2219
 #define IDT_TOOLBAR_BTN0          1201
 #define IDT_TOOLBAR_BTN1          1202
 #define IDT_TOOLBAR_BTN2          1203
@@ -747,7 +769,6 @@
 #define IDC_MULTI_STATUS           1581
 
 #define IDC_AUDIO_BIND             1590
-#define IDC_AUDIO_PROFILE_APPLY    1591
 #define IDC_ABOUT_ARCHITECTURE     1592
 #define IDC_ABOUT_FEATURES         1593
 #define IDC_ABOUT_HISTORICAL       1594

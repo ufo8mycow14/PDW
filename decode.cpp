@@ -19,6 +19,7 @@
 #include "headers\initapp.h"
 #include "headers\sigind.h"
 #include "headers\decode.h"
+#include "headers\misc.h"
 #include "headers\acars.h"
 #include "headers\mobitex.h"
 #include "headers\ermes.h"
@@ -108,6 +109,7 @@ void pd_reset_all(void)
 	acars.reset();			// reset acars routines
 	pocsag.frame(-1);		// reset pocsag routines
 	flex_reset();			// reset flex routines
+	ResetDecodeQuality();
 
 	if (Profile.monitor_acars)				// Decoding ACARS?
 	{
@@ -251,6 +253,7 @@ void pdw_playback(void)
 // HWi Inserted recording again
 void Start_Recording(LPTSTR lpstrFile)
 {
+	if (!lpstrFile || !*lpstrFile || bRecording) return;
 	// HWi
 	char szBuffer[MAX_PATH + 32];
 	_snprintf_s(szBuffer, sizeof(szBuffer), _TRUNCATE, "Recording %s", lpstrFile ? lpstrFile : "");

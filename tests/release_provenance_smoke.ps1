@@ -58,6 +58,15 @@ if (Test-Path -LiteralPath $root) {
     throw "Release-provenance smoke target already exists: $root"
 }
 New-Item -ItemType Directory -Path $root | Out-Null
+$neutralFixture = Join-Path $root 'neutral.ini'
+[IO.File]::WriteAllText($neutralFixture, "[PDW]`r`n")
+Assert-PdwNeutralProfile $neutralFixture
+foreach ($setting in 'AudioEnabled=1','RtlFrequencyHz=1000000','[InputProfile]','[SMTP]','[MultiChannel1]') {
+    [IO.File]::WriteAllText($neutralFixture, "[PDW]`r`n$setting`r`n")
+    $rejected = $false
+    try { Assert-PdwNeutralProfile $neutralFixture } catch { $rejected = $true }
+    if (-not $rejected) { throw 'A configured profile passed the release gate.' }
+}
 $repository = Join-Path $root "repository"
 $snapshot = Join-Path $root "snapshot"
 $installerInput = Join-Path $root "installer-input"

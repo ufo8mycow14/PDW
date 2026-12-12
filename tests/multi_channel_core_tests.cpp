@@ -30,6 +30,8 @@ int main()
 	channels[0].enabled = true;
 	channels[0].host = "127.0.0.1";
 	channels[0].port = 1234;
+	Expect(!channels[0].frequencyHz && !ValidateChannels(channels, NULL, error), "no channel can start without tuning");
+	channels[0].frequencyHz = 1000000;
 	Expect(ValidateChannels(channels, NULL, error), "one valid rtl_tcp channel accepted");
 
 	channels[1] = channels[0];

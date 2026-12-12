@@ -30,6 +30,7 @@
 #include "headers\misc.h"
 #include "headers\acars.h"
 #include "headers\ui_theme.h"
+#include "headers\workspace.h"
 
 int PL1_SCount=0;		// pane1 label scroll position
 int PL2_SCount=0;		// pane2 label scroll position
@@ -37,22 +38,11 @@ int PL2_SCount=0;		// pane2 label scroll position
 int Max_X_Client=0;		// Holds the max clientX screen size in pixel. e.g. 800/640 etc
 int NewLinePoint=0;		// Holds the max characters that can fit in client area when full screen
 
-int iItemPositions[8] = { 0,
-						  DIVIDER_OFFSET,		// Address
-						  DIVIDER_OFFSET+70,	// Time
-						  DIVIDER_OFFSET+120,	// Date
-						  DIVIDER_OFFSET+215,	// Mode
-						  DIVIDER_OFFSET+250,	// Type
-						  DIVIDER_OFFSET+300,	// Bitrate
-						  DIVIDER_OFFSET+390 };	// Message
-
-int iItemWidths[7] = { 0,
-					  75,		// Address
-					  70,		// Time
-					  75,		// Date
-					  50,		// Mode
-					  55,		// Type
-					  55 };		// Bitrate
+pdw::display::MessageColumns CurrentMessageColumns()
+{
+	return pdw::display::MessageColumns::Measure(Profile.ScreenColumns, Profile.FlexGroupMode != 0,
+		Profile.monitor_acars, Profile.monitor_ermes, Profile.monitor_mobitex);
+}
 
 HBRUSH  hbr=NULL;		// background brush for main win, pain1/pain2
 HBRUSH  hboxbr=NULL;
@@ -105,304 +95,91 @@ void DrawTitleBarGfx(HWND hwnd)
 	// Common Controls v6 can expose the window before WM_CREATE has finished
 	// calculating the decoder font metrics.
 	if (!cxChar || !pdw_font[FONT_LABELS]) return;
-	SetMessageItemPositionsWidth();
 	DrawPaneLabels(hwnd, PANE1 | PANE2 | PANERXQUAL);
+}
+
+namespace
+{
+	const char* PaneColumnTitle(int field, bool monitor)
+	{
+		switch (field)
+		{
+			case MSG_CAPCODE: return Profile.monitor_acars ? "Aircraft Reg" : Profile.monitor_mobitex ? "MAN" : "Address";
+			case MSG_TIME: return "Time";
+			case MSG_DATE: return "Date";
+			case MSG_MODE: return Profile.monitor_acars ? "Msg.No." : Profile.monitor_mobitex ? "Sender" : "Mode";
+			case MSG_TYPE: return Profile.monitor_acars ? "DBI" : "Type";
+			case MSG_BITRATE: return Profile.monitor_acars ? "Mode" : "Bitrate";
+			case MSG_MESSAGE: return monitor ? "Monitored messages" : "Filtered messages";
+			default: return "";
+		}
+	}
+
+	void DrawHeaderRow(HDC context, HWND window, int top, int right, int scroll, bool monitor)
+	{
+		const int height = WorkspaceHeaderHeight(window);
+		const int saved = SaveDC(context);
+		IntersectClipRect(context, 0, top, right, top + height);
+		RECT bounds = {0, top, right, top + height};
+		SetDCBrushColor(context, PdwThemeHeaderColor());
+		FillRect(context, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+		SetDCBrushColor(context, PdwThemeBorderColor());
+		bounds.top = bounds.bottom - 1;
+		FillRect(context, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+		const auto columns = CurrentMessageColumns();
+		if (right < columns.offsets[MSG_MESSAGE] * static_cast<int>(cxChar) + PdwWindowScale(window, 160) && scroll == 0)
+		{
+			RECT title{PdwWindowScale(window, 12), top, right - 2, top + height - 1};
+			DrawTextA(context, PaneColumnTitle(MSG_MESSAGE, monitor), -1, &title, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+			RestoreDC(context, saved);
+			return;
+		}
+		int left = scroll;
+		for (int index = 0; index < 7 && left < right; ++index)
+		{
+			const int field = columns.fields[index];
+			if (field < MSG_CAPCODE || field > MSG_MESSAGE) break;
+			const int edge = field == MSG_MESSAGE ? right : left + (columns.widths[field] + (index ? 0 : 1)) * static_cast<int>(cxChar);
+			RECT cell = {left + 2, top, edge - 2, top + height - 1};
+			if (field == MSG_MESSAGE) cell.left += PdwWindowScale(window, 8);
+			DrawTextA(context, PaneColumnTitle(field, monitor), -1, &cell, DT_SINGLELINE | DT_VCENTER |
+				DT_END_ELLIPSIS | DT_NOPREFIX | (field == MSG_MESSAGE ? DT_LEFT : DT_CENTER));
+			RECT divider = {edge - 1, top + height / 4, edge, top + 3 * height / 4};
+			FillRect(context, &divider, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+			left = edge;
+		}
+		RestoreDC(context, saved);
+	}
 }
 
 void DrawPaneLabels(HWND hwnd, int pane)
 {
-	int left_edge, top_edge, i, w;
-	char qual[10];
-	extern double dRX_Quality;
-	RECT r;
-
-	HDC hdc = GetDC(hwnd);
-	if (!hdc) return;
-
-	GetClientRect(hwnd, &r);
-	const int headerTop = r.top + ToolbarHeight(hwnd);
-
-	/* Set new font/pen */
-	HGDIOBJ oldFont = SelectObject(hdc,pdw_font[FONT_LABELS]);
-	HGDIOBJ oldPen = SelectObject(hdc, SysPEN[DARKGRAY]);
-	SetAPEN_SYS(hdc,BLACK);
-
-	if (pane & PANE1)	// DRAW TITLE BAR AND GFX FOR PANE1
+	if (WorkspaceCovered() || !cyChar) return;
+	RECT client{};
+	if (!GetClientRect(hwnd, &client)) return;
+	HDC context = GetDC(hwnd);
+	if (!context) return;
+	const int saved = SaveDC(context);
+	SelectObject(context, PdwThemeUiFontForWindow(hwnd));
+	SetBkMode(context, TRANSPARENT);
+	SetTextColor(context, PdwThemeTextColor());
+	const int height = WorkspaceHeaderHeight(hwnd);
+	const int meter = client.right - PdwWindowScale(hwnd, 88);
+	if ((pane & PANE1) && pane1Height) DrawHeaderRow(context, hwnd, pane1Pos - height, meter, PL1_SCount, true);
+	if ((pane & PANE2) && pane2Height) DrawHeaderRow(context, hwnd, pane2Pos - height, pane1Height ? client.right : meter, PL2_SCount, false);
+	if (pane & PANERXQUAL)
 	{
-		left_edge = r.left + PL1_SCount;	// Work out left edge
-		top_edge  = headerTop;				// Work out top edge for all labels
-
-		// First, draw a grey line above all labels
-		SelectObject(hdc,SysPEN[DARKGRAY]);
-		MoveToEx(hdc,r.left,top_edge,NULL);
-		LineTo(hdc, r.right,top_edge);
-
-		top_edge+=1;		// Move one pixel down for labels
-
-		for (i=0, w=cxChar; i<7; i++, w=0)
-		{
-			if (Profile.ScreenColumns[i] == 0) break;
-
-			switch(Profile.ScreenColumns[i])
-			{
-				case 1 :	// Address-box
-
-				w += iItemWidths[1];
-				Draw3D_Box(hdc,left_edge,top_edge,w,TITLE_BAR_SIZE, i);
-
-				if (Profile.monitor_acars)
-				{
-					TextOut(hdc,left_edge+(i ? 1 : 5),top_edge+2,"Aircraft Reg",12);
-				}
-				else if (Profile.monitor_ermes || Profile.FlexGroupMode)
-				{
-					TextOut(hdc,left_edge+(i ? 9 : 12),top_edge+2,"Address",7);
-				}
-				else if (Profile.monitor_mobitex)
-				{
-					TextOut(hdc,left_edge+20,top_edge+2,"MAN",3);
-				}
-				else TextOut(hdc,left_edge+(i ? 12 : 14),top_edge+2,"Address",7);
-
-				left_edge += iItemWidths[1];
-
-				break;
-
-				case 2 :	// Time box
-
-				w += iItemWidths[2];
-				Draw3D_Box(hdc,left_edge,top_edge,w,TITLE_BAR_SIZE, i);
-				TextOut(hdc,left_edge+(i ? 18 : 20),top_edge+2,"Time", 4);
-				left_edge += iItemWidths[2];
-
-				break;
-
-				case 3 :	// Date box
-				
-				w += iItemWidths[3];
-				Draw3D_Box(hdc,left_edge,top_edge,w,TITLE_BAR_SIZE, i);
-				TextOut(hdc,left_edge+18,top_edge+2,"Date", 4);
-				left_edge += iItemWidths[3];
-
-				break;
-
-				case 4 :	// Mode box
-
-				w += iItemWidths[4];
-				Draw3D_Box(hdc,left_edge,top_edge,w,TITLE_BAR_SIZE, i);
-
-				if (Profile.monitor_acars)
-				{
-					TextOut(hdc,left_edge+9,top_edge+2,"Msg.No.", 7);
-				}
-				else if (Profile.monitor_mobitex)
-				{   
-					TextOut(hdc,left_edge+13,top_edge+2,"Sender", 6);
-				}
-				else TextOut(hdc,left_edge+14,top_edge+2,"Mode", 4);
-
-				left_edge += iItemWidths[4];
-
-				break;
-
-				case 5 :	// Type box
-
-				w += iItemWidths[5];
-				Draw3D_Box(hdc,left_edge,top_edge,w,TITLE_BAR_SIZE, i);
-
-				if (Profile.monitor_acars)
-				{
-					TextOut(hdc,left_edge+7,top_edge+2,"DBI", 3);
-				}
-				else TextOut(hdc,left_edge+14,top_edge+2,"Type", 4);
-
-				left_edge += iItemWidths[5];
-
-				break;
-
-				case 6 :	// Bitrate box
-
-				w += iItemWidths[6];
-				Draw3D_Box(hdc,left_edge,top_edge,w,TITLE_BAR_SIZE, i);
-
-				if (Profile.monitor_acars)
-				{
-					TextOut(hdc,left_edge+9,top_edge+2,"Mode", 4);
-				}
-				else TextOut(hdc,left_edge+6,top_edge+2,"Bitrate", 7);
-
-				left_edge += iItemWidths[6];
-
-				break;
-
-				case 7 :	// Message box
-
-				w = r.right-left_edge - 46;	// 46px smaller smaller for RX-Quality
-				Draw3D_Box(hdc,left_edge,top_edge,w,TITLE_BAR_SIZE, i);
-				TextOut(hdc,left_edge+10,top_edge+2,"Monitored Messages",18);
-
-				break;
-			}
-			if (!i) left_edge += cxChar;
-		}
-
-		// Add gray line to bottom edges
-		SelectObject(hdc,SysPEN[DARKGRAY]);
-		MoveToEx(hdc,r.left,top_edge+TITLE_BAR_SIZE,NULL);
-		LineTo(hdc,r.right, top_edge+TITLE_BAR_SIZE);
+		const int bottom = pane1Height ? pane1Pos : pane2Pos;
+		RECT badge = {meter, bottom - height, client.right, bottom};
+		char label[32] = "RX  --";
+		const double quality = ReadDecodeQuality();
+		if (quality > 0) snprintf(label, sizeof(label), "RX %.1f%%", quality);
+		SetDCBrushColor(context, PdwThemeSurfaceColor());
+		FillRect(context, &badge, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+		DrawTextA(context, label, -1, &badge, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
 	}
-
-	if (pane & PANE2)	// DRAW TITLE BAR AND GFX FOR PANE2
-	{
-		top_edge  = pane1Pos+pane1Height;	// Work out top edge for all labels
-		left_edge = r.left + PL2_SCount;	// Work out left edge
-
-		for (i=0, w=cxChar; i<7; i++, w=0)
-		{	
-			if (Profile.ScreenColumns[i] == 0) break;
-
-			switch(Profile.ScreenColumns[i])
-			{
-				case 1 :	// Address-box
-
-				w += iItemWidths[1];
-				Draw3D_Box(hdc,left_edge,top_edge,w,TITLE_BAR_SIZE, i);
-
-				if (Profile.monitor_acars)
-				{
-					TextOut(hdc,left_edge+(i ? 1 : 5),top_edge+2,"Aircraft Reg",12);
-				}
-				else if (Profile.monitor_ermes || Profile.FlexGroupMode)
-				{
-					TextOut(hdc,left_edge+(i ? 9 : 12),top_edge+2,"Address",7);
-				}
-				else if (Profile.monitor_mobitex)
-				{
-					TextOut(hdc,left_edge+20,top_edge+2,"MAN",3);
-				}
-				else TextOut(hdc,left_edge+(i ? 12 : 14),top_edge+2,"Address",7);
-
-				left_edge += iItemWidths[1];
-
-				break;
-
-				case 2 :	// Time box
-
-				w += iItemWidths[2];
-				Draw3D_Box(hdc,left_edge,top_edge,w,TITLE_BAR_SIZE, i);
-				TextOut(hdc,left_edge+(i ? 18 : 20),top_edge+2,"Time", 4);
-				left_edge += iItemWidths[2];
-
-				break;
-
-				case 3 :	// Date box
-				
-				w += iItemWidths[3];
-				Draw3D_Box(hdc,left_edge,top_edge,w,TITLE_BAR_SIZE, i);
-				TextOut(hdc,left_edge+18,top_edge+2,"Date", 4);
-				left_edge += iItemWidths[3];
-
-				break;
-
-				case 4 :	// Mode box
-
-				w += iItemWidths[4];
-				Draw3D_Box(hdc,left_edge,top_edge,w,TITLE_BAR_SIZE, i);
-
-				if (Profile.monitor_acars)
-				{
-					TextOut(hdc,left_edge+9,top_edge+2,"Msg.No.", 7);
-				}
-				else if (Profile.monitor_mobitex)
-				{   
-					TextOut(hdc,left_edge+13,top_edge+2,"Sender", 6);
-				}
-				else TextOut(hdc,left_edge+14,top_edge+2,"Mode", 4);
-
-				left_edge += iItemWidths[4];
-
-				break;
-
-				case 5 :	// Type box
-
-				w += iItemWidths[5];
-				Draw3D_Box(hdc,left_edge,top_edge,w,TITLE_BAR_SIZE, i);
-
-				if (Profile.monitor_acars)
-				{
-					TextOut(hdc,left_edge+7,top_edge+2,"DBI", 3);
-				}
-				else TextOut(hdc,left_edge+14,top_edge+2,"Type", 4);
-
-				left_edge += iItemWidths[5];
-
-				break;
-
-				case 6 :	// Bitrate box
-
-				w += iItemWidths[6];
-				Draw3D_Box(hdc,left_edge,top_edge,w,TITLE_BAR_SIZE, i);
-
-				if (Profile.monitor_acars)
-				{
-					TextOut(hdc,left_edge+9,top_edge+2,"Mode", 4);
-				}
-				else TextOut(hdc,left_edge+6,top_edge+2,"Bitrate", 7);
-
-				left_edge += iItemWidths[6];
-
-				break;
-
-				case 7 :	// Message box
-
-				w += r.right-left_edge;
-
-				Draw3D_Box(hdc,left_edge,top_edge,w,TITLE_BAR_SIZE, -1);	// -1 so no grey line at the right
-				TextOut(hdc,left_edge+10,top_edge+2,"Filtered Messages",17);
-
-				break;
-			}
-			if (!i) left_edge += cxChar;
-		}
-		// Add gray line to bottom edges
-		SelectObject(hdc,SysPEN[DARKGRAY]);
-		MoveToEx(hdc,r.left,top_edge+TITLE_BAR_SIZE,NULL);
-		LineTo(hdc,r.right, top_edge+TITLE_BAR_SIZE);
-	}
-
-	if (pane & PANERXQUAL)	// DRAW RX-Quality
-	{
-		/* Set new font/pen */
-		SelectObject(hdc,pdw_font[FONT_RXQUAL]);
-
-		if (dRX_Quality == 0)
-		{
-			strcpy(qual, "RX-Q");
-			SetAPEN_SYS(hdc, BLACK);
-			left_edge = r.right-39;
-		}
-		else
-		{
-			if (dRX_Quality < 96) SetAPEN_SYS(hdc, RED);
-			else SetAPEN_SYS(hdc, GREEN);
-			
-			if (dRX_Quality > 99.9)
-			{
-				strcpy(qual, "100%");
-				left_edge = r.right-42;
-			}
-			else
-			{
-				sprintf(qual, "%.1f%%", dRX_Quality);
-				left_edge = r.right-44;
-			}
-		}
-		Draw3D_Box(hdc, r.right-46, headerTop + 1, 46, TITLE_BAR_SIZE, -1);
-		TextOut(hdc, left_edge, headerTop + 3, qual, strlen(qual));
-	}
-	if (oldPen) SelectObject(hdc, oldPen);
-	if (oldFont) SelectObject(hdc, oldFont);
-	ReleaseDC(hwnd, hdc);
+	RestoreDC(context, saved);
+	ReleaseDC(hwnd, context);
 }
 
 
@@ -613,26 +390,6 @@ void SetAPEN_SYS(HDC hdc, int fpen)
 	SetBkMode(hdc, TRANSPARENT);
 }
 
-// Draw a filled 3D style box inside hwnd.
-// x,y are upper left corner of box.
-// w,h are width/height of box. Min for these is 6 pixels.
-// Fill color is light gray.
-void Draw3D_Box(HDC hdc, int x, int y, int w, int h, int item)
-{
-	(void)item;
-	RECT box = { x, y, x + w, y + h + 1 };
-	HBRUSH fill = CreateSolidBrush(PdwThemeHeaderColor());
-	HPEN border = CreatePen(PS_SOLID, 1, PdwThemeBorderColor());
-	FillRect(hdc, &box, fill);
-	HPEN oldPen = reinterpret_cast<HPEN>(SelectObject(hdc, border));
-	MoveToEx(hdc, x, y + h, NULL);
-	LineTo(hdc, x + w, y + h);
-	MoveToEx(hdc, x + w - 1, y, NULL);
-	LineTo(hdc, x + w - 1, y + h);
-	SelectObject(hdc, oldPen);
-	DeleteObject(border);
-	DeleteObject(fill);
-}
 
 // Draw unfilled-inverted 3D style box inside hwnd.
 // x,y are upper left corner of box.
@@ -649,95 +406,6 @@ void Draw3D_Box_INV(HDC hdc,int x, int y, int w, int h)
 	SelectObject(hdc,SysPEN[WHITE]);
 	LineTo(hdc,(x+w),(y+h));        // right line
 	LineTo(hdc,x-1,(y+h));          // bottom line1
-}
-
-
-void SetMessageItemPositionsWidth()
-{
-	memset(iItemPositions, 0, sizeof(iItemPositions));
-	int i, item, iTempPosition = 1;
-
-	iItemWidths[2] = 9*cxChar;	// Time
-	iItemWidths[3] = 9*cxChar;	// Date
-
-	if (Profile.FlexGroupMode || Profile.monitor_ermes)
-	{
-		iItemWidths[1] = 9*cxChar;	// Address
-		iItemWidths[4] = 9*cxChar;	// Mode
-		iItemWidths[5] = 8*cxChar;	// Type
-		iItemWidths[6] = 7*cxChar;	// Bitrate
-	}
-	else if (Profile.monitor_mobitex)
-	{
-		iItemWidths[1] = 9*cxChar;	// Address
-		iItemWidths[4] = 9*cxChar;	// Sender
-		iItemWidths[5] = 8*cxChar;	// Type
-		iItemWidths[6] = 7*cxChar;	// Bitrate
-	}
-	else // if (Profile.monitor_paging || ACARS)
-	{
-		iItemWidths[1] = 10*cxChar;	// Address / Aircraft Reg
-		iItemWidths[4] =  9*cxChar;	// Mode	/ Msg No
-		if (Profile.monitor_acars)
-		{
-			iItemWidths[5] = 5*cxChar;	// DBI
-		}
-		else iItemWidths[5] = 8*cxChar;	// Type
-		iItemWidths[6] =  7*cxChar;	// Bitrate / Mode
-	}
-
-	for (i=0; i<7; i++)
-	{
-		item = Profile.ScreenColumns[i];
-
-		if (item == 0) break;
-
-		iItemPositions[item] = iTempPosition;
-		iTempPosition+=iItemWidths[item]/cxChar;
-
-		switch(item)
-		{
-			case 1 : // Address
-
-			if (Profile.monitor_acars) iItemPositions[1]+=1;	// ACARS FlightNo
-			if (Profile.FlexGroupMode) iItemPositions[1]+=1;	// Flex Groupmode
-
-			break;
-
-			case 2 : // Time
-			break;
-
-			case 3 : // Date
-			break;
-
-			case 4 : // Mode
-
-			if (Profile.monitor_acars)   iItemPositions[4]+=2;	// ACARS Msg.No
-			if (Profile.monitor_ermes)   iItemPositions[4]+=1;	// ERMES Mode
-			if (Profile.monitor_mobitex) iItemPositions[4]+=1;	// Mobitex Sender
-
-			break;
-
-			case 5 : // Type
-
-			if (Profile.monitor_acars)   iItemPositions[5]+=2;	// ACARS DBI
-			if (Profile.monitor_mobitex) iItemPositions[5]+=1;	// Mobitex Type
-
-			break;
-
-			case 6 : // Bitrate
-
-			if (Profile.monitor_acars) iItemPositions[6]+=2;	// ACARS Mode
-
-			break;
-
-			case 7 : // Message
-
-			iItemPositions[7] += 1;
-
-			break;
-		}
-	}
 }
 
 

@@ -45,11 +45,9 @@ private:
 	unsigned int tapCount_;
 	unsigned int halfTapCount_;
 	unsigned int phaseCount_;
-	double inputSamplesPerOutput_;
-	double nextOutputTime_;
+	std::int64_t nextOutputIndex_;
+	std::uint64_t nextOutputRemainder_;
 	std::size_t readOffset_;
-	std::uint64_t bufferStartIndex_;
-	std::uint64_t totalInputSamples_;
 	std::vector<float> coefficients_;
 	std::vector<ComplexSample> buffer_;
 };

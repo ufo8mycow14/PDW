@@ -39,11 +39,11 @@ int rs232_connect(const SLICER_IN_STR *pInSlicer, SLICER_OUT_STR *pOutSlicer)
 	// This as user can switch to slicer/rs232 without ports are close/opened (yet)
 	bOrgcomPortRS232 = Profile.comPortRS232 ;
 	if(pInSlicer->com_port > 9) {
-		_snprintf(pcComPort, sizeof(pcComPort) - 1, R"(\\.\COM%d)", pInSlicer->com_port) ;
+		_snprintf(pcComPort, sizeof(pcComPort) - 1, R"(\\.\COM%u)", pInSlicer->com_port) ;
 		pcComPort[sizeof(pcComPort) - 1] = '\0';
 	}
 	else {
-		_snprintf(pcComPort, sizeof(pcComPort) - 1, "COM%d", pInSlicer->com_port) ;
+		_snprintf(pcComPort, sizeof(pcComPort) - 1, "COM%u", pInSlicer->com_port) ;
 		pcComPort[sizeof(pcComPort) - 1] = '\0';
 	}
 

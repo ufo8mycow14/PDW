@@ -18,6 +18,8 @@
 #include "headers\sound_in.h"
 #include "headers\ui_theme.h"
 #include "decoded_event.h"
+#include "review_layout.h"
+#include "history_window.h"
 
 extern HINSTANCE ghInstance;
 extern PROFILE Profile;
@@ -45,6 +47,7 @@ namespace
 	struct HistoryDialogState
 	{
 		std::vector<pdw::archive::HistoryRow> rows;
+		std::string sinceUtc;
 		int offset;
 		int total;
 		HistoryDialogState() : offset(0), total(0) {}
@@ -285,12 +288,25 @@ namespace
 		return text;
 	}
 
+	std::string HistorySince(HWND dialog)
+	{
+		const LRESULT range = SendDlgItemMessage(dialog, IDC_HISTORY_RANGE, CB_GETCURSEL, 0, 0);
+		if (range < 1 || range > 3) return {};
+		constexpr unsigned int hours[] = {0, 1, 24, 168};
+		return pdw::archive::HistorySinceHours(hours[range]);
+	}
+
 	pdw::archive::HistoryQuery HistoryQueryFromDialog(HWND dialog, int limit, int offset)
 	{
 		pdw::archive::HistoryQuery query;
 		query.search = ControlText(dialog, IDC_HISTORY_SEARCH);
 		query.protocol = SelectedProtocol(GetDlgItem(dialog, IDC_HISTORY_PROTOCOL));
 		query.filteredOnly = IsDlgButtonChecked(dialog, IDC_HISTORY_FILTERED) != 0;
+		const auto state = reinterpret_cast<HistoryDialogState*>(GetWindowLongPtr(dialog, GWLP_USERDATA));
+		if (state) query.sinceUtc = state->sinceUtc;
+		const LRESULT assembly = SendDlgItemMessage(dialog, IDC_HISTORY_ASSEMBLY, CB_GETCURSEL, 0, 0);
+		if (assembly == 1) query.assembly = pdw::archive::AssemblyFilter::Incomplete;
+		if (assembly == 2) query.assembly = pdw::archive::AssemblyFilter::Joined;
 		query.limit = limit;
 		query.offset = offset;
 		return query;
@@ -905,20 +921,31 @@ namespace
 
 	void InitializeHistoryList(HWND list)
 	{
-		ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
-		AddListColumn(list, 0, "Received", 135);
-		AddListColumn(list, 1, "Protocol", 78);
-		AddListColumn(list, 2, "Capcode", 78);
-		AddListColumn(list, 3, "Name", 120);
-		AddListColumn(list, 4, "Agency", 120);
-		AddListColumn(list, 5, "Type", 76);
-		AddListColumn(list, 6, "Message", 300);
-		AddListColumn(list, 7, "Filter", 110);
+		ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
+		const char* titles[] = {"Received (UTC)", "Assembly", "Capcode", "Name", "Message", "Protocol", "Agency", "Type", "Filter"};
+		const int widths[] = {174, 88, 86, 112, 300, 78, 120, 76, 110};
+		for (int index = 0; index < static_cast<int>(_countof(titles)); ++index)
+			AddListColumn(list, index, titles[index], widths[index]);
+	}
+
+	void ShowHistoryDetail(HWND dialog, const HistoryDialogState& state)
+	{
+		const int selectedIndex = ListView_GetNextItem(GetDlgItem(dialog, IDC_HISTORY_LIST), -1, LVNI_SELECTED);
+		const bool valid = selectedIndex >= 0 && static_cast<std::size_t>(selectedIndex) < state.rows.size();
+		EnableWindow(GetDlgItem(dialog, IDC_HISTORY_COPY), valid);
+		EnableWindow(GetDlgItem(dialog, IDC_HISTORY_ADD_CAPCODE), valid);
+		if (!valid) { SetDlgItemTextA(dialog, IDC_HISTORY_DETAIL, ""); return; }
+		const auto& row = state.rows[selectedIndex];
+		const auto& event = row.event;
+		SetUtf8Control(dialog, IDC_HISTORY_DETAIL, event.mode + "  |  " + event.address +
+			(row.displayName.empty() ? "" : "  |  " + row.displayName) +
+			(event.fragmented ? "  |  Incomplete" : event.assembled ? "  |  Joined" : "") + "\r\n" +
+			(event.message.empty() ? "No message text stored." : event.message));
 	}
 
 	void RefreshHistory(HWND dialog, HistoryDialogState* state, bool resetPage)
 	{
-		if (resetPage) state->offset = 0;
+		if (resetPage) { state->offset = 0; state->sinceUtc = HistorySince(dialog); }
 		pdw::archive::HistoryQuery query =
 			HistoryQueryFromDialog(dialog, 200, state->offset);
 		std::string error;
@@ -934,6 +961,7 @@ namespace
 			state->rows.clear();
 			state->offset = state->total = 0;
 			ListView_DeleteAllItems(list);
+			ShowHistoryDetail(dialog, *state);
 			EnableWindow(GetDlgItem(dialog, IDC_HISTORY_PREVIOUS), FALSE);
 			EnableWindow(GetDlgItem(dialog, IDC_HISTORY_NEXT), FALSE);
 			SetDlgItemTextA(dialog, IDC_HISTORY_PAGE, "History unavailable");
@@ -949,14 +977,17 @@ namespace
 			const pdw::archive::HistoryRow& row = state->rows[index];
 			const int listRow = static_cast<int>(index);
 			InsertListText(list, listRow, 0, row.event.timestamp);
-			InsertListText(list, listRow, 1, row.event.mode);
+			InsertListText(list, listRow, 1, row.event.fragmented ? "Incomplete" : row.event.assembled ? "Joined" : "-");
 			InsertListText(list, listRow, 2, row.event.address);
 			InsertListText(list, listRow, 3, row.displayName);
-			InsertListText(list, listRow, 4, row.agency);
-			InsertListText(list, listRow, 5, row.event.messageType);
-			InsertListText(list, listRow, 6, row.event.message);
-			InsertListText(list, listRow, 7, row.event.filterLabel);
+			InsertListText(list, listRow, 4, row.event.message);
+			InsertListText(list, listRow, 5, row.event.mode);
+			InsertListText(list, listRow, 6, row.agency);
+			InsertListText(list, listRow, 7, row.event.messageType);
+			InsertListText(list, listRow, 8, row.event.filterLabel);
 		}
+		if (!state->rows.empty()) ListView_SetItemState(list, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+		ShowHistoryDetail(dialog, *state);
 		if (suspendRedraw)
 		{
 			SendMessage(list, WM_SETREDRAW, TRUE, 0);
@@ -1537,6 +1568,12 @@ BOOL FAR PASCAL MessageHistoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARA
 			SetWindowLongPtr(hDlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
 			CenterWindow(hDlg);
 			InitializeHistoryList(GetDlgItem(hDlg, IDC_HISTORY_LIST));
+			for (const char* value : {"All time", "Last hour", "Last 24 hours", "Last 7 days"})
+				SendDlgItemMessageA(hDlg, IDC_HISTORY_RANGE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(value));
+			for (const char* value : {"All rows", "Incomplete", "Joined"})
+				SendDlgItemMessageA(hDlg, IDC_HISTORY_ASSEMBLY, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(value));
+			SendDlgItemMessage(hDlg, IDC_HISTORY_RANGE, CB_SETCURSEL, 0, 0);
+			SendDlgItemMessage(hDlg, IDC_HISTORY_ASSEMBLY, CB_SETCURSEL, 0, 0);
 			PopulateProtocolCombo(GetDlgItem(hDlg, IDC_HISTORY_PROTOCOL), true);
 			SendDlgItemMessageW(hDlg, IDC_HISTORY_SEARCH, EM_SETCUEBANNER, FALSE,
 				reinterpret_cast<LPARAM>(L"Capcode, name, agency or message"));
@@ -1545,13 +1582,34 @@ BOOL FAR PASCAL MessageHistoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARA
 			SetDlgItemInt(hDlg, IDC_HISTORY_RETENTION, Profile.messageHistoryRetentionDays, FALSE);
 			SetDlgItemTextA(hDlg, IDC_HISTORY_PATH, Profile.messageArchivePath);
 			RefreshHistory(hDlg, state, true);
+			SetFocus(GetDlgItem(hDlg, IDC_HISTORY_SEARCH));
+			return FALSE;
+
+		case WM_GETMINMAXINFO:
+			if (!state || !lParam) return FALSE;
+			pdw::display::ReviewLayout::Minimum(hDlg, lParam, 474, 356);
 			return TRUE;
+		case WM_SIZE:
+		{
+			if (!state || wParam == SIZE_MINIMIZED) return FALSE;
+			const pdw::display::ReviewLayout layout(hDlg, 474, 356);
+			layout.Place(IDC_HISTORY_LIST, 12, 138, 450, 106, true, false, true);
+			layout.Place(IDC_HISTORY_PREVIEW_LABEL, 12, 249, 170, 10, false);
+			layout.Place(IDC_HISTORY_DETAIL, 12, 261, 450, 38, false, false, true);
+			layout.Place(IDC_HISTORY_PREVIOUS, 12, 304, 60, 18, false);
+			layout.Place(IDC_HISTORY_NEXT, 78, 304, 48, 18, false);
+			layout.Place(IDC_HISTORY_PAGE, 136, 308, 242, 12, false, false, true);
+			layout.Place(IDOK, 398, 304, 64, 18, false, true);
+			layout.Place(IDC_HISTORY_STATUS, 12, 330, 450, 18, false, false, true);
+			return TRUE;
+		}
 
 		case WM_NOTIFY:
-			if (state && reinterpret_cast<NMHDR*>(lParam)->idFrom == IDC_HISTORY_LIST)
+			if (state && lParam && reinterpret_cast<NMHDR*>(lParam)->idFrom == IDC_HISTORY_LIST)
 			{
 				const int code = reinterpret_cast<NMHDR*>(lParam)->code;
-				if (code == LVN_KEYDOWN)
+				if (code == LVN_ITEMCHANGED) ShowHistoryDetail(hDlg, *state);
+				else if (code == LVN_KEYDOWN)
 				{
 					const NMLVKEYDOWN* key = reinterpret_cast<const NMLVKEYDOWN*>(lParam);
 					if (key->wVKey == 'C' && (GetKeyState(VK_CONTROL) & 0x8000) != 0)
@@ -1573,7 +1631,17 @@ BOOL FAR PASCAL MessageHistoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARA
 					if (SaveHistorySettings(hDlg)) RefreshHistory(hDlg, state, true);
 					return TRUE;
 				case IDC_HISTORY_REFRESH: RefreshHistory(hDlg, state, true); return TRUE;
+				case IDC_HISTORY_PROTOCOL:
+				case IDC_HISTORY_RANGE:
+				case IDC_HISTORY_ASSEMBLY:
+					if (HIWORD(wParam) == CBN_SELCHANGE) RefreshHistory(hDlg, state, true);
+					return TRUE;
+				case IDC_HISTORY_FILTERED:
+					if (HIWORD(wParam) == BN_CLICKED) RefreshHistory(hDlg, state, true);
+					return TRUE;
 				case IDC_HISTORY_CLEAR:
+					SendDlgItemMessage(hDlg, IDC_HISTORY_RANGE, CB_SETCURSEL, 0, 0);
+					SendDlgItemMessage(hDlg, IDC_HISTORY_ASSEMBLY, CB_SETCURSEL, 0, 0);
 					SetDlgItemTextA(hDlg, IDC_HISTORY_SEARCH, "");
 					SelectProtocol(GetDlgItem(hDlg, IDC_HISTORY_PROTOCOL), std::string());
 					CheckDlgButton(hDlg, IDC_HISTORY_FILTERED, BST_UNCHECKED);

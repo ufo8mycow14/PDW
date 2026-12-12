@@ -124,7 +124,7 @@ foreach ($required in @(
     "AGENTS.md", "SECURITY.md", "docs\PROJECT_RULES.md",
     "docs\DEPENDENCY_SECURITY.md", "docs\REPOSITORY_AUDIT.md",
     "docs\INSTALLATION.md", "installer\PDW.iss", "installer\INSTALL_NOTICE.txt",
-    "packaging\PDW.INI", "packaging\PDW-Adelaide-FLEX.INI",
+    "packaging\PDW.INI",
     "docs\SDRSHARP_VBCABLE_PROFILE.md",
     "scripts\stage-installer-input.ps1", "scripts\build-installer.ps1",
     "scripts\audit-installer.ps1",
@@ -147,19 +147,16 @@ Require-Match $installer ('(?m)^VersionInfoDescription=' + [regex]::Escape("$dis
 Require-Match $installer ('(?m)^VersionInfoProductName=' + [regex]::Escape($display) + '$') "Installer product name does not match $display."
 Require-Match $installer '(?m)^MinVersion=10\.0\.10586\s*$' "Installer does not enforce the Windows 10 build 10586 / Server 2016 support floor."
 Require-Match $installer 'RequestedProfile' "Installer does not validate a clean-install profile choice."
-Require-Match $installer 'adelaide-flex' "Installer does not offer the Adelaide FLEX profile."
-Require-Match $installer 'PDW-Adelaide-FLEX\.INI' "Installer does not stage the Adelaide FLEX profile."
+Require-NoMatch $installer '(?m)^Source: "[^"\n]*PDW-.*\.INI"|ProfilePage' 'Installer must not offer or stage receiver presets.'
+foreach ($target in 'Win32','X64') {
+    Require-Match $installer ('(?m)^Source: "\{#' + $target + 'Application\}\\PDW\.INI"; DestDir: "\{app\}"; Flags: onlyifdoesntexist uninsneveruninstall;') "Installer must preserve existing $target settings."
+}
 Require-NoMatch $installer '(?m)^Source: .*\\filters\.ini"' "Installer must not deploy a fresh retired filters.ini."
 
-$standardProfile = Read-RepoFile "packaging\PDW.INI"
-$adelaideProfile = Read-RepoFile "packaging\PDW-Adelaide-FLEX.INI"
-Require-Match $standardProfile '(?m)^AudioEnabled=1$' "Standard profile no longer preserves established local-audio startup behavior."
-Require-Match $standardProfile '(?m)^PresetId=$' "Standard profile silently selects a named input profile."
-Require-Match $standardProfile '(?m)^IdentityInvalid=0$' "Standard profile lacks a valid durable endpoint-identity state."
-Require-Match $adelaideProfile '(?m)^PresetId=sdrsharp-vbcable-adelaide-flex-v1$' "Adelaide FLEX profile ID is missing."
-Require-Match $adelaideProfile '(?m)^DeviceEndpointId=$' "Packaged Adelaide profile must not contain a machine-specific endpoint ID."
-Require-Match $adelaideProfile '(?m)^DeviceFriendlyName=CABLE Output \(VB-Audio Virtual Cable\)$' "Adelaide FLEX profile capture name is missing."
-Require-Match $adelaideProfile '(?m)^IdentityInvalid=0$' "Adelaide FLEX profile lacks a valid durable endpoint-identity state."
+Assert-PdwNeutralProfile (Join-Path $repoRoot 'packaging\PDW.INI')
+if (Get-ChildItem -LiteralPath (Join-Path $repoRoot 'packaging') -File -Filter 'PDW-*.INI') {
+    Add-Failure 'Do not ship named receiver profiles.'
+}
 
 $packageScript = Read-RepoFile "scripts\package-release.ps1"
 $stageScript = Read-RepoFile "scripts\stage-installer-input.ps1"
@@ -181,7 +178,7 @@ Require-Match $dependencyScript 'cmakeToolset\s*=\s*\$cmakeToolset' "Dependency 
 Require-Match $dependencyScript 'cmakeGenerator\s*=\s*\$cmakeGenerator' "Dependency locks do not record the CMake generator."
 Require-Match $dependencyScript 'cmakeVersion\s*=\s*\$cmakeVersion' "Dependency locks do not record the CMake version."
 Require-Match $dependencyScript 'resolverSha256\s*=\s*\$resolverSha256' "Dependency locks do not bind the generator resolver recipe."
-Require-Match $packageScript 'PDW-Adelaide-FLEX\.INI' "Portable packaging does not include the optional profile."
+Require-Match $packageScript 'Assert-PdwNeutralProfile' 'Portable packaging must validate the neutral profile.'
 Require-Match $packageScript 'SOURCE_COMMIT\.txt' "Portable packaging does not record its exact source commit."
 Require-Match $packageScript 'LastWriteTimeUtc\s+-lt\s+\$sourceCommitTime' "Portable packaging does not reject an executable older than the source commit."
 Require-Match $cmakeScript 'include\(InstallRequiredSystemLibraries\)' "CMake does not use InstallRequiredSystemLibraries for the app-local VC runtime."
@@ -237,7 +234,7 @@ Require-Match $releaseProvenance 'PDW-INSTALLER-INPUT-MANIFEST v1' "Installer-in
 Require-Match $installerSmoke 'PDW_BUILD_COMMIT\.txt' "Installer smoke does not verify installed source provenance."
 Require-Match $workflow 'out\\installer-input\\Win32' "Installer workflow inputs must remain under ignored out/ while exact-clean-HEAD checks run."
 Require-Match $workflow 'DependencyEvidence' "Workflow does not label non-runnable dependency evidence explicitly."
-Require-Match $stageScript 'PDW-Adelaide-FLEX\.INI' "Installer staging does not include the optional profile."
+Require-Match $stageScript 'Assert-PdwNeutralProfile' 'Installer staging must validate the neutral profile.'
 Require-NoMatch $stageScript 'packaging\\filters\.ini' "Installer staging must not restore fresh filters.ini deployment."
 Require-Match $packageScript '(?s)\$forbidden\s*=\s*Get-ChildItem.*?-Recurse.*?\.Name\s+-ieq\s+''filters\.ini''' "Portable packaging does not recursively reject a fresh filters.ini."
 Require-Match $stageScript '(?s)\$forbiddenArtifacts\s*=\s*Get-ChildItem.*?-Recurse.*?\.Name\s+-ieq\s+"filters\.ini"' "Installer staging does not recursively reject a fresh filters.ini."
@@ -283,7 +280,7 @@ Require-NoMatch ($packageScript + $stageScript) '(?im)(?:Copy-Item|Source\s*=).*
 Require-Match $installationGuide 'app-local Microsoft Visual C\+\+ runtime' "Installation guide does not explain the app-local VC runtime boundary."
 Require-Match $dependencyGuide 'Microsoft Visual C\+\+ runtime DLLs' "Dependency review does not record the VC runtime distribution decision."
 Require-Match $notices 'Microsoft Visual C\+\+ runtime' "Third-party notices do not record Microsoft runtime redistribution."
-Require-Match $installerSmoke 'adelaide-flex' "Installer smoke does not exercise the Adelaide profile."
+Require-Match $installerSmoke 'Assert-InvalidProfileRejected "adelaide-flex"' 'Installer smoke must reject retired profile selection.'
 Require-Match $installerSmoke 'PDW v5\.5 2026 Release\.exe' "Installer smoke does not verify v5.5 predecessor cleanup."
 Require-Match $installerSmoke 'pdw-history\.sqlite3' "Installer smoke does not preserve the Capcode Directory database."
 Require-Match $installerSmoke 'legacyFilters' "Installer smoke does not preserve a pre-existing legacy filters.ini."

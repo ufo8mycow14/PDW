@@ -22,7 +22,6 @@
 
 
 SOCKET clientSocket(char *,int);
-int	sockGets(SOCKET,char *,size_t);
 int	sockPuts(SOCKET sock,char *str);
 
 /*

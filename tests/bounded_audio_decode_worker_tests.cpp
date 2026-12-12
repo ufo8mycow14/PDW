@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 #include <vector>
 
 namespace
@@ -243,6 +244,27 @@ namespace
 			"process handle count remains bounded after restart soak");
 	}
 
+	void ExerciseConcurrentLifecycle()
+	{
+		CountingConsumer consumer;
+		pdw::signal::BoundedAudioDecodeWorker worker(4, 64);
+		auto cycle = [&]() {
+			for (int pass = 0; pass < 40; ++pass)
+			{
+				Require(worker.Start(&consumer), "overlapping start completed");
+				Require(worker.Stop(pass % 2 == 0), "overlapping stop completed");
+			}
+		};
+		std::thread other(cycle);
+		cycle();
+		other.join();
+		const auto metrics = worker.Snapshot();
+		Require(metrics.threadStarts == 80 && metrics.threadStops == metrics.threadStarts &&
+			metrics.handlesCreated == metrics.handlesClosed && !metrics.currentOwnedHandles &&
+			!metrics.running && !metrics.quarantined && !metrics.stopTimeouts,
+			"concurrent lifecycle owns and releases each thread and event exactly once");
+	}
+
 	void ExerciseIndependentServiceClock()
 	{
 		pdw::signal::BoundedAudioDecodeWorker worker(4, 64);
@@ -260,6 +282,7 @@ int main()
 	ExerciseSustainedRtlRateWithoutUiService();
 	ExerciseExplicitBackpressureAndDiscontinuity();
 	ExerciseCleanRestartAndResourceBounds();
+	ExerciseConcurrentLifecycle();
 	ExerciseIndependentServiceClock();
 	std::puts("Bounded audio decode worker tests passed");
 	return 0;

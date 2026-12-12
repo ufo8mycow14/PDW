@@ -115,39 +115,64 @@ AdaptiveSlicerState AdaptiveSlicer::Observe(float sample, bool track)
 	{
 		recentMax_ = std::max(sample, recentMax_ - 0.002f);
 		recentMin_ = std::min(sample, recentMin_ + 0.002f);
-		const bool activeModulation = (recentMax_ - recentMin_) >=
-			(config_.minimumEnvelope * 1.5f);
 
 		const float currentMid = 0.5f * (posRail_ + negRail_);
 		const float currentHalf = std::max(config_.minimumEnvelope,
 			0.5f * (posRail_ - negRail_));
+		// Require genuine bipolar excursions around the midpoint (or a large
+		// span change after retuning) before releasing rails inward. One-sided
+		// constant FLEX idle fill with small FM discriminator noise must never
+		// collapse the opposite rail and drag dcOffset onto the idle carrier.
+		const float recentSpan = recentMax_ - recentMin_;
+		const bool crossesMid = (recentMax_ > currentMid) && (recentMin_ < currentMid);
+		const bool strongModulation = recentSpan >= std::max(
+			config_.minimumEnvelope * 3.0f, currentHalf * 0.50f);
+		const bool activeModulation = recentSpan >= (config_.minimumEnvelope * 1.5f) &&
+			(crossesMid || strongModulation);
+		// When both recent peaks sit well inside the current rails while crossing
+		// midpoint (e.g. transitioning from wideband unkeyed noise to a clean FSK
+		// preamble), contract both rails faster so Sync-1 locks cleanly without
+		// disturbing normal 4-FSK outer-rail tracking.
+		const bool railsOverexpanded = crossesMid &&
+			(recentMax_ < currentMid + 0.70f * currentHalf) &&
+			(recentMin_ > currentMid - 0.70f * currentHalf);
+		const float releaseRate = railsOverexpanded
+			? (config_.envelopeReleaseRate * 10.0f)
+			: config_.envelopeReleaseRate;
 
 		if (sample > posRail_ || (state_.confidence > 0.25f &&
 			sample > currentMid + 0.55f * currentHalf))
 		{
-			// Symmetric tracking inside the upper outer-rail zone averages out
-			// zero-mean discriminator noise instead of riding noise peaks.
-			float step = config_.envelopeAttackRate * (sample - posRail_);
+			// Fast outward attack grabs true signal amplitude immediately, while
+			// gentler inward settling inside the outer zone keeps positive and
+			// negative rails balanced when stepping down from wideband noise.
+			const float rate = (sample >= posRail_)
+				? config_.envelopeAttackRate
+				: (config_.envelopeAttackRate * 0.25f);
+			float step = rate * (sample - posRail_);
 			if (state_.confidence > 0.25f)
 				step = Clamp(step, -0.04f, 0.04f);
 			posRail_ += step;
 		}
 		else if (activeModulation)
 		{
-			posRail_ += config_.envelopeReleaseRate * (sample - posRail_);
+			posRail_ += releaseRate * (recentMax_ - posRail_);
 		}
 
 		if (sample < negRail_ || (state_.confidence > 0.25f &&
 			sample < currentMid - 0.55f * currentHalf))
 		{
-			float step = config_.envelopeAttackRate * (sample - negRail_);
+			const float rate = (sample <= negRail_)
+				? config_.envelopeAttackRate
+				: (config_.envelopeAttackRate * 0.25f);
+			float step = rate * (sample - negRail_);
 			if (state_.confidence > 0.25f)
 				step = Clamp(step, -0.04f, 0.04f);
 			negRail_ += step;
 		}
 		else if (activeModulation)
 		{
-			negRail_ += config_.envelopeReleaseRate * (sample - negRail_);
+			negRail_ += releaseRate * (recentMin_ - negRail_);
 		}
 
 		const float midpoint = 0.5f * (posRail_ + negRail_);

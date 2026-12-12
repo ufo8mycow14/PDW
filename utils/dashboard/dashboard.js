@@ -3,6 +3,8 @@
 const byId = id => document.getElementById(id);
 const search = byId('q');
 const protocol = byId('protocol');
+const hours = byId('hours');
+const assembly = byId('assembly');
 const filtered = byId('filtered');
 const limit = byId('limit');
 const rows = byId('rows');
@@ -83,7 +85,8 @@ function renderRow(event) {
     detail(alias, event.agency, 'minor');
     const message = row.insertCell();
     if (event.filtered) detail(message, event.filter_label || 'Filtered', 'tag');
-    if (event.assembled) detail(message, 'Assembled', 'tag');
+    if (event.fragmented) detail(message, 'Incomplete', 'tag incomplete');
+    else if (event.assembled) detail(message, 'Joined', 'tag');
     detail(message, event.message || 'No stored text', event.message ? 'text' : 'minor');
     return row;
 }
@@ -99,7 +102,7 @@ function display(data) {
     byId('history').hidden = !count;
     notice.hidden = count !== 0;
     if (!count) {
-        notice.textContent = search.value || protocol.value || filtered.checked
+        notice.textContent = search.value || protocol.value || hours.value || assembly.value || filtered.checked
             ? 'No matching messages. Change your search or clear the filters.'
             : 'No messages yet. Check that Message History is enabled in PDW.';
     }
@@ -120,7 +123,7 @@ async function load() {
     byId('results').setAttribute('aria-busy', 'true');
     try {
         const params = new URLSearchParams({ limit: limit.value, offset, q: search.value,
-            protocol: protocol.value, filtered: filtered.checked ? '1' : '0' });
+            protocol: protocol.value, hours: hours.value, assembly: assembly.value, filtered: filtered.checked ? '1' : '0' });
         const response = await fetch('/api/v1/messages?' + params, {
             signal: controller.signal, cache: 'no-store', redirect: 'error'
         });
@@ -176,11 +179,15 @@ function browse(direction) {
 
 search.addEventListener('input', () => changePage(0, 250));
 protocol.addEventListener('change', firstPage);
+hours.addEventListener('change', firstPage);
+assembly.addEventListener('change', firstPage);
 filtered.addEventListener('change', firstPage);
 limit.addEventListener('change', firstPage);
 byId('clear').addEventListener('click', () => {
     search.value = '';
     protocol.value = '';
+    hours.value = '';
+    assembly.value = '';
     filtered.checked = false;
     search.focus();
     firstPage();

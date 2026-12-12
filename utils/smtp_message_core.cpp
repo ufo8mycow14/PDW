@@ -4,6 +4,43 @@
 #include <cstring>
 
 namespace pdw {
+
+int SmtpReply::Append(const char* bytes, std::size_t length)
+{
+	if (!bytes || !length || length > 4095 - received_) return result_ = -1;
+	received_ += length;
+	for (std::size_t index = 0; index < length; ++index)
+	{
+		const char current = bytes[index];
+		if (result_ || !current || (carriageReturn_ && current != '\n')) return result_ = -1;
+		if (current == '\r') { carriageReturn_ = true; continue; }
+		if (current == '\n')
+		{
+			if (column_ < 3 || code_ < 200 || code_ > 599 || (expected_ && code_ != expected_))
+				return result_ = -1;
+			if (!continuation_) result_ = code_;
+			expected_ = code_;
+			code_ = 0;
+			column_ = 0;
+			continuation_ = carriageReturn_ = false;
+			continue;
+		}
+		if (column_ < 3)
+		{
+			if (current < '0' || current > '9') return result_ = -1;
+			code_ = code_ * 10 + current - '0';
+		}
+		else if (column_ == 3)
+		{
+			if (current != ' ' && current != '-') return result_ = -1;
+			continuation_ = current == '-';
+		}
+		++column_;
+	}
+	if (!result_ && received_ == 4095) return result_ = -1;
+	return result_;
+}
+
 namespace {
 
 void AppendBounded(std::string& target, const char* value, std::size_t maxLength)

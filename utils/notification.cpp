@@ -634,7 +634,7 @@ namespace
 			}
 		}
 		else if (outcome.curlCode == CURLE_PEER_FAILED_VERIFICATION ||
-			outcome.curlCode == CURLE_SSL_CACERT || outcome.curlCode == CURLE_SSL_CONNECT_ERROR)
+			outcome.curlCode == CURLE_SSL_CONNECT_ERROR)
 		{
 			SetStatus("Apprise HTTPS certificate validation failed.");
 			AppendSanitizedLog(task.event, "tls-failure");

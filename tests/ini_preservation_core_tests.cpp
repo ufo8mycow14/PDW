@@ -203,6 +203,9 @@ int main()
 		"FailureThreshold=3\n";
 
 	const std::string merged = pdw::ini::MergeKnownSettings(existing, generated);
+	const auto untuned = pdw::ini::MergeKnownSettings("[PDW]\nRtlFrequencyHz=invalid\n[Other]\nRtlFrequencyHz=extension\n", generated);
+	Expect(untuned.find("invalid") == std::string::npos && untuned.find("RtlFrequencyHz=extension") != std::string::npos,
+		"remove stale PDW tuning but preserve third party keys");
 	Expect(merged.find("; operator note\r\n") != std::string::npos,
 		"comments are preserved");
 	Expect(merged.find("FutureLegacyFlag=keep") != std::string::npos,

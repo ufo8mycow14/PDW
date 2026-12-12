@@ -16,6 +16,15 @@ void Expect(bool condition, const char* message)
 int main()
 {
     using namespace pdw::legacy;
+    int setting = 3;
+    Expect(ReadSettingNumber("0x2F8", 16, 1, 65535, setting) && setting == 760, "serial hex address parses");
+    Expect(ReadSettingNumber("ffff", 16, 0, 65535, setting) && setting == 65535, "MOBITEX sync fits exactly");
+    for (const char* invalid : {"", "0x", "12junk", "-1", "10000", "FFFFFFFFFFFFFFFF"})
+        Expect(!ReadSettingNumber(invalid, 16, 0, 65535, setting) && setting == 65535, "bad setting preserves the previous value");
+    Expect(ReadSettingNumber("12", 10, 1, 255, setting) && setting == 12 &&
+        !ReadSettingNumber("0", 10, 1, 255, setting) && !ReadSettingNumber("FF", 10, 1, 255, setting) &&
+        !ReadSettingNumber("2147483648", 10, 0, (std::numeric_limits<int>::max)(), setting) && setting == 12,
+        "decimal settings reject overflow, out-of-range and hexadecimal tokens");
     MessageFields fields;
     fields[1] = "1234567";
     fields[2] = "12:34";
@@ -91,6 +100,15 @@ int main()
     cache.Append(1, 1, 100);
     cache.Expire(90, 60);
     Expect(cache.Contains(1, 1, 90, 60), "backwards wall-clock adjustment retains legacy expiry behaviour");
+    for (unsigned index = 1; index <= 3500; ++index) cache.Append(index, index, index);
+    cache.RejectLast(3500);
+    Expect(cache.Count() == 999 && !cache.Contains(2500, 2500, 3500, 2000) &&
+        cache.Contains(2501, 2501, 3500, 2000) && !cache.Contains(3500, 3500, 3500, 2000),
+        "circular cache preserves newest entries and rejects the last after multiple wraps");
+    cache.Append(42, 77, 0xfffffff0u);
+    cache.Expire(0xfffffffau, 60);
+    Expect(cache.Count() == 1 && cache.Contains(42, 77, 0xfffffffau, 60),
+        "a long-running session cannot overflow a future expiry deadline");
     Expect(guarded.before == 0x1234abcd && guarded.after == 0xdcba4321, "cache operations preserve adjacent sentinels");
     Expect(std::string(DuplicateStatus(false)) == "Blocked Duplicate Message" &&
         std::string(DuplicateStatus(true)) == "Blocked Duplicate GroupMessage", "both status paths are fixed content-free messages");

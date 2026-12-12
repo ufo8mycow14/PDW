@@ -1332,13 +1332,14 @@ namespace
 #else
 			SetDlgItemTextA(window, IDC_UPDATE_VERSION, PDW_DISPLAY_VERSION "\r\nArchitecture: Win32 (x86 compatibility)");
 #endif
-			wchar_t path[32768] = { 0 };
-			const DWORD length = GetModuleFileNameW(NULL, path, _countof(path));
-			if (length && length < _countof(path))
+			std::vector<wchar_t> path(32768);
+			const DWORD length = GetModuleFileNameW(NULL, path.data(), static_cast<DWORD>(path.size()));
+			if (length && length < path.size())
 			{
-				wchar_t* slash = wcsrchr(path, L'\\');
+				path[length] = L'\0';
+				wchar_t* slash = wcsrchr(path.data(), L'\\');
 				if (slash) *slash = 0;
-				SetDlgItemTextW(window, IDC_UPDATE_FOLDER, path);
+				SetDlgItemTextW(window, IDC_UPDATE_FOLDER, path.data());
 			}
 			return TRUE;
 		}

@@ -118,8 +118,8 @@ namespace
 			ListView_SetItemText(list, row, 6, snapshots[index].summary);
 		}
 
-		OUTPUT_HEALTH_EVENT events[100] = {};
-		const size_t eventCount = OutputHealthGetHistory(events, _countof(events));
+		std::vector<OUTPUT_HEALTH_EVENT> events(100);
+		const size_t eventCount = OutputHealthGetHistory(events.data(), events.size());
 		HWND history = GetDlgItem(dialog, IDC_HEALTH_HISTORY);
 		SendMessageA(history, LB_RESETCONTENT, 0, 0);
 		for (size_t index = 0; index < eventCount; ++index)

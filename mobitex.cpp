@@ -7,6 +7,8 @@
 #endif
 
 #include <windows.h>
+#include <fstream>
+#include "utils/mobitex_base_id.h"
 
 #include "headers\pdw.h"
 #include "headers\initapp.h"
@@ -435,11 +437,11 @@ void MOBITEX::barfrog()
 				memset(mb_msg_col, COLOR_MISC, nCharacters);
 				_snprintf_s(szDestination, sizeof(szDestination), _TRUNCATE, "%07u", LINK_CONTROL_INFO.Destination);	// Get RX-MAN
 
-				for (int i=0; i<10; i++)
+				for (int previous=0; previous<10; ++previous)
 				{
-					if (aPreviousMAN[RX][i] == LINK_CONTROL_INFO.Destination)
+					if (aPreviousMAN[RX][previous] == LINK_CONTROL_INFO.Destination)
 					{
-						_snprintf_s(szSender, sizeof(szSender), _TRUNCATE, "%07u", aPreviousMAN[TX][i]);	// Get TX-MAN
+						_snprintf_s(szSender, sizeof(szSender), _TRUNCATE, "%07u", static_cast<unsigned>(aPreviousMAN[TX][previous]));
 						break;
 					}
 					strcpy(szSender, "UNKNOWN");	// If Sender not found, show "UNKNOWN"
@@ -561,7 +563,7 @@ void MOBITEX::barfrog()
 
 			if (bPrimaryBlock)	// Is this the first (primary) block?
 			{
-				_snprintf_s(szType,        sizeof(szType),        _TRUNCATE, "<SVP%i>", SWEEP.type);
+				_snprintf_s(szType, sizeof(szType), _TRUNCATE, "<SVP%u>", SWEEP.type);
 				_snprintf_s(szDestination, sizeof(szDestination), _TRUNCATE, "       ");
 				_snprintf_s(szSender,      sizeof(szSender),      _TRUNCATE, " %s  ", LINK_CONTROL_INFO.BaseID);
 			}
@@ -601,7 +603,7 @@ void MOBITEX::barfrog()
 
 			if (!(mb.show & MOBITEX_VERBOSE)) return; // Don't show unknown frames
 
-			sprintf(mb_msg_buf, "<UNKNOWN FrameID=%i>", LINK_CONTROL_INFO.FrameID);
+			sprintf(mb_msg_buf, "<UNKNOWN FrameID=%u>", LINK_CONTROL_INFO.FrameID);
 			sprintf(szType, "      ");
 			nCharacters=strlen(mb_msg_buf);
 
@@ -1029,46 +1031,10 @@ void MOBITEX::GetFrameHeader(void)
 }
 */
 
-char *MOBITEX::GetBaseID(char *szBaseID, char *szBaseIdName)
+void MOBITEX::GetBaseID(const char* code, char (&name)[128])
 {
-	char *pSearch=NULL;
-	char *pBase = szBaseIdName;
- 	char szFilename[MAX_PATH], szLine[128];
-	bool bFound=false;
-	FILE *pFile;
-
-	sprintf(szFilename, "%s\\base-ids.txt", szPath);
-
-	pFile = fopen(szFilename ,"r");	// Check if filename exists
-
-	if (pFile)
-	{
-		while (fgets(szLine, sizeof(szLine), pFile) != NULL)
-		{
-			size_t lineLength = strlen(szLine);
-			while (lineLength > 0 && (szLine[lineLength-1] == '\r' || szLine[lineLength-1] == '\n'))
-			{
-				szLine[--lineLength] = '\0';
-			}
-
-			if (szLine[0] == '#' || !szLine[3] || !szLine[4])	// If comment or line is too short
-			{
-				continue;	// Skip comment
-			}
-			if (strncmp((char*)szBaseID, &szLine[0], 4) == 0)	// Find BaseID
-			{
-				for (int j=5; szLine[j]!=0 && (pBase - szBaseIdName) < 127; j++)		// Found BaseID
-				{
-					*pBase++ = szLine[j];				// Add Base Name
- 				}
-				break;
-			}
-		}
-		fclose(pFile);		// Close file
-		pFile=NULL;
-	}
-	*pBase = '\0';
-	return (szBaseIdName);	// Return Base Name
+	std::ifstream input(std::string(szPath) + "\\base-ids.txt");
+	pdw::legacy::ReadBaseName(input, code, name);
 }
 
 
@@ -1124,7 +1090,7 @@ bool MOBITEX::GetMpakHeader()
 
 		default :	// Just display the MAN-number
 
-		sprintf(szDestination, "%07i", MPAK_HEADER.Destination);
+		sprintf(szDestination, "%07u", MPAK_HEADER.Destination);
 
 		break;
 	}
@@ -1145,7 +1111,7 @@ bool MOBITEX::GetMpakHeader()
 
 		default :	// Just display the MAN-number
 
-		sprintf(szSender, "%07i", MPAK_HEADER.Sender);
+		sprintf(szSender, "%07u", MPAK_HEADER.Sender);
 
 		break;
 	}
@@ -1196,7 +1162,7 @@ bool MOBITEX::GetMpakHeader()
 
 			if ((mb.show & MOBITEX_SHOW_HPID))	// Show HPID:xxx before message
 			{
-				sprintf(mb_msg_buf, "[HPID:%i] ", MPAK_HEADER.HPID);
+				sprintf(mb_msg_buf, "[HPID:%u] ", MPAK_HEADER.HPID);
 				nCharacters=strlen(mb_msg_buf);
 				memset(mb_msg_col, COLOR_MISC, nCharacters);
 			}
@@ -1230,7 +1196,7 @@ bool MOBITEX::GetMpakHeader()
 				MOBITEX_TIME.Month  = (100*MOBITEX_TIME.MT)/3061-1-(12*(MOBITEX_TIME.MT/429));
 				MOBITEX_TIME.Day	= MOBITEX_TIME.MT-(((100*MOBITEX_TIME.MT)/3061)*3061)/100;
 
-				sprintf(szMPAK, "[TIME: %02i:%02i %02i-%02i-%i]", MOBITEX_TIME.Hour, MOBITEX_TIME.Minute, MOBITEX_TIME.Day, MOBITEX_TIME.Month, MOBITEX_TIME.Year);
+				sprintf_s(szMPAK, "[TIME: %02u:%02u %02u-%02u-%u]", MOBITEX_TIME.Hour, MOBITEX_TIME.Minute, MOBITEX_TIME.Day, MOBITEX_TIME.Month, MOBITEX_TIME.Year);
 			}
 		}
 		else if (MPAK_HEADER.MpakType == 6 ||	// BORN
@@ -1250,9 +1216,9 @@ bool MOBITEX::GetMpakHeader()
 			if (MPAK_HEADER.MpakType == 31)	// LOW POWER
 			{
 				int subtype = (block[12] & 0x0F);
-				sprintf(szMPAK, "[%s (%s) - ESN: %i.%i.%i]", MpakDteserv[MPAK_HEADER.MpakType], MpakDteserv[subtype], ESN_manufacturerscode, ESN_modelnumber, ESN_IDnumber);
+				_snprintf_s(szMPAK, sizeof(szMPAK), _TRUNCATE, "[%s (%s) - ESN: %u.%u.%u]", MpakDteserv[MPAK_HEADER.MpakType], MpakDteserv[subtype], ESN_manufacturerscode, ESN_modelnumber, ESN_IDnumber);
 			}
-			else sprintf(szMPAK, "[%s - ESN: %i.%i.%i]", MpakDteserv[MPAK_HEADER.MpakType], ESN_manufacturerscode, ESN_modelnumber, ESN_IDnumber);
+			else _snprintf_s(szMPAK, sizeof(szMPAK), _TRUNCATE, "[%s - ESN: %u.%u.%u]", MpakDteserv[MPAK_HEADER.MpakType], ESN_manufacturerscode, ESN_modelnumber, ESN_IDnumber);
 		}
 		else sprintf(szMPAK, "[%s]", MpakDteserv[MPAK_HEADER.MpakType]);
 
@@ -1327,7 +1293,7 @@ bool MOBITEX::GetNeighbourChannels()
 
 				default :	// Unknown FBI
 
-				sprintf(szNeighbourList, "[UKNOWN FBI(%i)]", SWEEP.fbi);
+				sprintf(szNeighbourList, "[UNKNOWN FBI(%u)]", SWEEP.fbi);
 				return(true);
 
 				break;

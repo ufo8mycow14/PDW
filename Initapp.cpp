@@ -338,8 +338,11 @@ void InitializePane(PaneStruct *pane)
 		if (pane->hWnd && GetCapture() == pane->hWnd) ReleaseCapture();
 	}
 
-	SetScrollRange(pane->hWnd, SB_VERT, 0, 0, TRUE);
-	SetScrollRange(pane->hWnd, SB_HORZ, 0, 0, TRUE);
+	if (pane->hWnd)
+	{
+		SetScrollRange(pane->hWnd, SB_VERT, 0, 0, TRUE);
+		SetScrollRange(pane->hWnd, SB_HORZ, 0, 0, TRUE);
+	}
 
 	return;
 } // end InitializePane

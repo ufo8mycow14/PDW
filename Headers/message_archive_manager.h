@@ -48,8 +48,7 @@ bool MessageArchiveExportHistoryCsv(const pdw::archive::HistoryQuery& query,
 bool MessageArchivePurgeHistory(unsigned int retentionDays, int& removed,
 	std::string& error);
 
-std::string MessageArchiveBuildMessagesJson(int limit, int offset,
-	const std::string& search, const std::string& protocol, bool filteredOnly);
+std::string MessageArchiveBuildMessagesJson(const pdw::archive::HistoryQuery& query);
 std::string MessageArchiveBuildCapcodesJson(const std::string& search);
 std::string MessageArchiveStatusText(void);
 unsigned short MessageArchiveDashboardPort(void);

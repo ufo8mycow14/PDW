@@ -9,7 +9,48 @@ attach messages, identifiers, recordings, credentials or operating profiles to
 issues. See the [operator guide and release history](Readme),
 [installation guide](docs/INSTALLATION.md) and [security policy](SECURITY.md).
 The bundled F1 manual describes an earlier release. Use the instructions here
-for the new History and dashboard controls.
+for the new monitor, History and dashboard controls.
+
+## First start and upgrades
+
+New portable and Setup installations start idle. The shipped `PDW.INI`
+contains only `[PDW]`. No station, pager frequency, personal receiver profile,
+filter list or output destination is supplied. **Source** opens Radio and
+Signal Sources. Choose your input, enter your authorised frequency in whole
+Hz for a radio, then select **Apply**. For a local audio device, serial port
+or slicer, use **Interface**. The values shown for inactive controls are not
+an instruction to start capture. Logging, history and outputs require opt-in.
+
+An upgrade keeps the existing settings, directory, history and receiver
+files. A saved receiver can therefore resume on an upgrade. A missing or
+invalid tuning value does not select a substitute station.
+
+## Monitor and investigate split messages
+
+Messages appear immediately **at the top** of each destination pane when
+ready. Filter rules decide which panes receive a message; changing the view
+does not change those rules. Wrapped lines and labels stay together in reading
+order. Scroll down to review older traffic, then return to the top to follow
+new arrivals. No scroll animation is required.
+
+| Action | Keyboard | What changes |
+| --- | --- | --- |
+| Split, Monitor or Filtered | Ctrl+1, Ctrl+2, Ctrl+3 | Select both panes or give one the full window. F11 switches single panes. Returning to Split preserves the divider setting. |
+| Focus workspace | F6 | Navigate the action strip with Tab or arrow keys. Enter or Space activates a button. Escape returns to the monitor. |
+| Find | Ctrl+Shift+F | Search a snapshot of the current pane without recording anything to disk. Choose Filtered pane or Match case, and Refresh to include new arrivals. |
+| History | Ctrl+H | Search the optional archive. Choose **Last hour** and **Incomplete** to inspect fragments, then **Joined** to review recovered chains. |
+| Hide text / Show text | Ctrl+Shift+H | Cover the panes and title in this window. Does not lock the computer, stop reception or change logs, notifications, other windows or network outputs. |
+
+**View > Activity summary** shows the age of the last accepted row, joined and
+incomplete counts, dropped audio blocks and, when space permits, queue lag and
+one minute of activity. These are session counters, not a count of radio frames
+that never arrived. The strip folds into two rows at compact widths; the summary
+steps aside when there is too little room for messages.
+
+To join FLEX headers, open **Settings > View and columns** and enable
+**Join FLEX alpha/secure parts** with Group Mode off. Numbered text such as
+`Part 1 of 2` is handled independently. A missing part cannot be recreated from
+the other recipient's copy. [Timing, limits and troubleshooting](docs/FLEX_FRAGMENTS.md).
 
 ## Review messages locally
 
@@ -29,18 +70,35 @@ browser extension, database server or cloud account is needed to run PDW.
 
 ```mermaid
 flowchart LR
-    Input[Receiver, audio or replay] --> Decode[Native decoders]
-    Decode --> Route[Filters and routing]
-    Route --> Display[Win32 display]
+    Input[Receiver, audio or replay] --> Audio[Source adapters and signal conditioning]
+    Audio --> Worker[Bounded audio worker]
+    Worker --> Decode[Native decoders]
+    Legacy[Serial and legacy inputs] --> Decode
+    Decode --> Join[Optional FLEX and numbered text assembly]
+    Join -->|Original, joined or incomplete| Route[Filters and routing]
+    Route --> Batch[Complete message block per destination]
+    Batch --> Display[Newest-first circular pane storage]
+    Display --> Snapshot[In-memory scrollback search]
+    Worker --> Metrics[Content-free receiver metrics]
+    Route --> Metrics
+    Metrics --> Workspace[Responsive Win32 workspace]
+    Display --> Workspace
     Route --> Outputs[Optional output workers]
     Route -->|History enabled| Queue[Bounded writer queue]
     Queue --> Store[(Windows SQLite)]
-    Store --> History[History and directory queries]
+    Store --> History[Shared typed archive queries]
     History --> Native[Message History and CSV]
     History -->|Retained fields only| Local[Loopback GET API]
     Assets[Embedded HTML, CSS and JS] --> Local
     Local --> Browser[Local browser]
 ```
+
+The receiver stays in-process so existing Win32 libraries, serial timing and
+offline use do not depend on a browser, service or runtime installation. The
+browser is an optional read-only client of the same archive, not a second
+decoder. Only accepted display rows increment the activity counters. Pane
+search reads at most 2,000 committed logical lines or 512 KiB; soft wrapping
+does not split a search result.
 
 ## Build and test
 

@@ -27,6 +27,7 @@
 namespace
 {
 	bool g_initialized = false;
+	bool g_bufferedPaint = false;
 	bool g_dark = false;
 	bool g_highContrast = false;
 	HBRUSH g_backgroundBrush = NULL;
@@ -144,8 +145,8 @@ namespace
 			g_surface = RGB(43, 43, 43);      // #2b2b2b
 			g_header = RGB(40, 40, 40);       // #282828
 			g_text = RGB(242, 242, 242);      // #f2f2f2
-			g_muted = RGB(181, 181, 181);     // #b5b5b5
-			g_border = RGB(73, 73, 73);       // #494949
+			g_muted = RGB(194, 194, 194);
+			g_border = RGB(126, 126, 126);
 			g_accent = RGB(96, 205, 255);     // #60cdff
 		}
 		else
@@ -154,9 +155,9 @@ namespace
 			g_surface = RGB(255, 255, 255);
 			g_header = RGB(250, 250, 250);
 			g_text = RGB(27, 27, 27);
-			g_muted = RGB(98, 98, 98);
-			g_border = RGB(209, 209, 209);
-			g_accent = RGB(0, 103, 192);
+			g_muted = RGB(76, 76, 76);
+			g_border = RGB(136, 136, 136);
+			g_accent = RGB(0, 76, 142);
 		}
 		RefreshNativeAppTheme();
 
@@ -176,7 +177,7 @@ namespace
 	{
 		char className[32] = { 0 };
 		GetClassNameA(hWnd, className, sizeof(className));
-		if (lstrcmpiA(className, "Button") == 0 &&
+		if (_stricmp(className, "Button") == 0 &&
 			(GetWindowLong(hWnd, GWL_STYLE) & BS_TYPEMASK) == BS_GROUPBOX)
 		{
 			// Classic group boxes use an almost-white etched frame in dark mode.
@@ -195,11 +196,17 @@ namespace
 		}
 		else
 		{
-			const bool inputControl = lstrcmpiA(className, "Edit") == 0 ||
-				lstrcmpiA(className, "ComboBox") == 0;
+			const bool inputControl = _stricmp(className, "Edit") == 0 ||
+				_stricmp(className, "ComboBox") == 0;
 			const wchar_t* theme = g_dark && !g_highContrast ?
 				(inputControl ? L"DarkMode_CFD" : L"DarkMode_Explorer") : L"Explorer";
 			SetWindowTheme(hWnd, theme, NULL);
+			if (_stricmp(className, WC_LISTVIEWA) == 0)
+			{
+				ListView_SetBkColor(hWnd, g_surface);
+				ListView_SetTextBkColor(hWnd, g_surface);
+				ListView_SetTextColor(hWnd, g_text);
+			}
 		}
 		return TRUE;
 	}
@@ -384,6 +391,7 @@ void PdwThemeInitialize(void)
 {
 	if (g_initialized) return;
 	g_initialized = true;
+	g_bufferedPaint = SUCCEEDED(BufferedPaintInit());
 	RefreshPalette();
 }
 
@@ -394,6 +402,8 @@ void PdwThemeShutdown(void)
 	DeleteThemeObjects();
 	for (const auto& entry : g_scaledFonts) DeleteObject(entry.second);
 	g_scaledFonts.clear();
+	if (g_bufferedPaint) BufferedPaintUnInit();
+	g_bufferedPaint = false;
 	g_initialized = false;
 }
 
@@ -581,8 +591,9 @@ HFONT PdwThemeUiSemiboldFont(void) { return g_uiSemiboldFont; }
 UINT PdwWindowDpi(HWND window)
 {
 	typedef UINT (WINAPI* GetDpiForWindowProc)(HWND);
-	const auto getDpi = reinterpret_cast<GetDpiForWindowProc>(
-		GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
+	const HMODULE user32 = GetModuleHandleW(L"user32.dll");
+	const auto getDpi = user32 ? reinterpret_cast<GetDpiForWindowProc>(
+		GetProcAddress(user32, "GetDpiForWindow")) : nullptr;
 	UINT dpi = getDpi && window ? getDpi(window) : 0;
 	if (!dpi)
 	{
@@ -598,18 +609,22 @@ int PdwWindowScale(HWND window, int value)
 	return MulDiv(value, PdwWindowDpi(window), 96);
 }
 
-HFONT PdwThemeUiFontForWindow(HWND window)
+static HFONT ScaledUiFont(HWND window, bool metric)
 {
 	const UINT dpi = PdwWindowDpi(window);
-	auto found = g_scaledFonts.find(dpi);
+	const UINT key = metric ? dpi | 0x10000U : dpi;
+	auto found = g_scaledFonts.find(key);
 	if (found != g_scaledFonts.end()) return found->second;
-	HFONT font = CreateFontW(-MulDiv(14, dpi, 96), 0, 0, 0, FW_NORMAL,
+	HFONT font = CreateFontW(-MulDiv(metric ? 18 : 14, dpi, 96), 0, 0, 0, metric ? FW_SEMIBOLD : FW_NORMAL,
 		FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
 		CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 	if (!font) return reinterpret_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
-	g_scaledFonts[dpi] = font;
+	g_scaledFonts[key] = font;
 	return font;
 }
+
+HFONT PdwThemeUiFontForWindow(HWND window) { return ScaledUiFont(window, false); }
+HFONT PdwThemeMetricFont(HWND window) { return ScaledUiFont(window, true); }
 
 void PdwThemeBeginDialogHook(void)
 {

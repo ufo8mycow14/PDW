@@ -286,5 +286,69 @@ CalibrationResult CalibrateLegacySlicer(const std::vector<float>& samples)
 	return best;
 }
 
+DecodeQualityTracker::DecodeQualityTracker(double maxWindowChecks)
+	: maxWindowChecks_(maxWindowChecks > 1.0 ? maxWindowChecks : 500.0),
+	  weightedErrors_(0.0),
+	  weightedChecks_(0.0),
+	  quality_(0.0)
+{
+}
+
+void DecodeQualityTracker::Reset()
+{
+	weightedErrors_ = 0.0;
+	weightedChecks_ = 0.0;
+	quality_ = 0.0;
+}
+
+double DecodeQualityTracker::Observe(int errors, bool pagingBch)
+{
+	const int clampedErrors = errors < 0 ? 0 : errors;
+	double errorWeight = 0.0;
+	double checkWeight = 1.0;
+
+	if (pagingBch)
+	{
+		// 1-bit and 2-bit BCH errors are fully repaired by extended
+		// BCH(32,21,6). Apply small margin-warning weights rather than
+		// penalising them identically to uncorrectable word loss.
+		if (clampedErrors == 1) errorWeight = 0.06;
+		else if (clampedErrors == 2) errorWeight = 0.25;
+		else if (clampedErrors >= 3)
+		{
+			errorWeight = 3.0;
+			checkWeight = 3.0;
+		}
+	}
+	else if (clampedErrors > 0)
+	{
+		errorWeight = static_cast<double>(clampedErrors);
+		checkWeight = static_cast<double>(clampedErrors);
+	}
+
+	weightedErrors_ += errorWeight;
+	weightedChecks_ += checkWeight;
+	if (weightedChecks_ > maxWindowChecks_)
+	{
+		const double scale = maxWindowChecks_ / weightedChecks_;
+		weightedErrors_ *= scale;
+		weightedChecks_ = maxWindowChecks_;
+	}
+
+	const double ratio = weightedChecks_ > 0.0
+		? (weightedErrors_ / weightedChecks_)
+		: 0.0;
+	double nextQuality = 100.0 * (1.0 - ratio);
+	if (nextQuality < 0.0) nextQuality = 0.0;
+	if (nextQuality > 100.0) nextQuality = 100.0;
+	quality_ = nextQuality;
+	return quality_;
+}
+
+double DecodeQualityTracker::quality() const
+{
+	return quality_;
+}
+
 } // namespace signal
 } // namespace pdw

@@ -16,6 +16,7 @@
 #include "headers\sound_in.h"
 #include "headers\status_bar.h"
 #include "headers\ui_theme.h"
+#include "headers\workspace.h"
 
 extern bool bPauseFlag;
 extern bool bPlayback;
@@ -77,17 +78,11 @@ namespace
 
 	void UpdateState(HWND window, StatusState& state)
 	{
-		char prevSource[sizeof(state.source)];
-		char prevDecoder[sizeof(state.decoder)];
-		char prevCapture[sizeof(state.capture)];
-		char prevOutputs[sizeof(state.outputs)];
-		std::memcpy(prevSource, state.source, sizeof(prevSource));
-		std::memcpy(prevDecoder, state.decoder, sizeof(prevDecoder));
-		std::memcpy(prevCapture, state.capture, sizeof(prevCapture));
-		std::memcpy(prevOutputs, state.outputs, sizeof(prevOutputs));
+		const StatusState previous = state;
 
 		PdwLiveSignalSnapshot signal;
 		SignalDiagnosticsGetLiveSnapshot(&signal);
+		WorkspaceObserve(signal);
 		snprintf(state.source, sizeof(state.source), "Source: %s", SourceName(signal));
 		snprintf(state.decoder, sizeof(state.decoder), "Decoder: %s", DecoderName());
 		if (bPauseFlag) strcpy(state.capture, "Monitor: Paused");
@@ -123,10 +118,10 @@ namespace
 		else
 			strcpy(state.outputs, "Outputs: Not configured");
 
-		if (std::strcmp(prevSource, state.source) != 0 ||
-			std::strcmp(prevDecoder, state.decoder) != 0 ||
-			std::strcmp(prevCapture, state.capture) != 0 ||
-			std::strcmp(prevOutputs, state.outputs) != 0)
+		if (std::strcmp(previous.source, state.source) != 0 ||
+			std::strcmp(previous.decoder, state.decoder) != 0 ||
+			std::strcmp(previous.capture, state.capture) != 0 ||
+			std::strcmp(previous.outputs, state.outputs) != 0)
 		{
 			InvalidateRect(window, NULL, FALSE);
 		}
@@ -136,6 +131,7 @@ namespace
 	{
 		PAINTSTRUCT paint;
 		HDC screenDc = BeginPaint(window, &paint);
+		if (!screenDc) return;
 		RECT client;
 		GetClientRect(window, &client);
 		const int width = (std::max)(1, static_cast<int>(client.right - client.left));
@@ -145,7 +141,7 @@ namespace
 		HDC memDc = CreateCompatibleDC(screenDc);
 		HBITMAP memBmp = memDc ? CreateCompatibleBitmap(screenDc, width, height) : NULL;
 		HGDIOBJ oldBmp = (memDc && memBmp) ? SelectObject(memDc, memBmp) : NULL;
-		HDC dc = (memDc && memBmp) ? memDc : screenDc;
+		HDC dc = (memDc && oldBmp) ? memDc : screenDc;
 
 		HBRUSH background = CreateSolidBrush(PdwThemeHeaderColor());
 		FillRect(dc, &client, background);
@@ -163,7 +159,7 @@ namespace
 		const int divPad = MulDiv(5, dpi, 96);
 		SetBkMode(dc, TRANSPARENT);
 		SetTextColor(dc, PdwThemeMutedTextColor());
-		HGDIOBJ oldFont = SelectObject(dc, PdwThemeUiFont());
+		HGDIOBJ oldFont = SelectObject(dc, PdwThemeUiFontForWindow(window));
 		for (int part = 0; part < state.visibleParts; ++part)
 		{
 			const int sourceIndex = state.visibleParts == 3 ? mappingNarrow[part] : part;
@@ -179,14 +175,17 @@ namespace
 			}
 			area.left += padLeft;
 			area.right -= padRight;
-			DrawTextA(dc, labels[sourceIndex], -1, &area,
+			const char* label = labels[sourceIndex];
+			const char* detail = std::strstr(label, ": ");
+			if (detail && state.visibleParts == 3) label = detail + 2;
+			DrawTextA(dc, label, -1, &area,
 				DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 		}
 		SelectObject(dc, oldFont);
 		SelectObject(dc, oldPen);
 		DeleteObject(border);
 
-		if (dc == memDc)
+		if (memDc && oldBmp)
 		{
 			BitBlt(screenDc, 0, 0, width, height, memDc, 0, 0, SRCCOPY);
 			SelectObject(memDc, oldBmp);

@@ -191,7 +191,7 @@ namespace
 		// These are intentionally optional/dynamic values owned by PDW. Keeping a
 		// missing old value would undo a user's reset-to-default or retain removed
 		// upload paths. All other unknown keys remain untouched.
-		if (sectionKey == "pdw" && key == "logfilepath") return true;
+		if (sectionKey == "pdw" && (key == "logfilepath" || key == "rtlfrequencyhz")) return true;
 		if (sectionKey == "ftp" && key.size() > 4 && key.compare(0, 4, "file") == 0)
 			return DecimalSuffix(key, 4);
 		return false;

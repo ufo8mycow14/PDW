@@ -44,7 +44,7 @@ body:
       options:
         - Installation, upgrade, or uninstall
         - Standard Windows audio
-        - SDR# plus VB-Audio Cable Adelaide FLEX profile
+        - SDR# plus VB-Audio Cable local input
         - RTL-TCP
         - Direct RTL-SDR USB
         - Serial or slicer hardware

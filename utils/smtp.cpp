@@ -330,7 +330,7 @@ void cleanupOpenSSL()
 
 #define SEND_RECIEVE_TO 30
 
-int receiveData_SSL(SSL* ssl, char* buf)
+static int receiveData_SSL(SSL* ssl, char* destination, int& length)
 {
 	int res = 0;
 	int offset = 0;
@@ -338,7 +338,7 @@ int receiveData_SSL(SSL* ssl, char* buf)
 	fd_set fdwrite;
 	int read_blocked_on_write = 0;
 
-	if(buf == NULL)
+	if(destination == NULL)
 		return RECVBUF_IS_EMPTY;
 
 	bool bFinish = false;
@@ -393,7 +393,7 @@ int receiveData_SSL(SSL* ssl, char* buf)
 						FD_ZERO(&fdwrite);
 						return LACK_OF_MEMORY;
 					}
-					memcpy(buf + offset, buff, res);
+					memcpy(destination + offset, buff, res);
 					offset += res;
 					if(SSL_pending(ssl))
 					{
@@ -438,7 +438,7 @@ int receiveData_SSL(SSL* ssl, char* buf)
 
 	FD_ZERO(&fdread);
 	FD_ZERO(&fdwrite);
-	buf[offset] = 0;
+	length = offset;
 	if(offset == 0)
 	{
 		return CONNECTION_CLOSED;
@@ -592,75 +592,6 @@ char *EncodeBase64(char *szIn, char *szOut)
 	return(szOut) ;
 }
 
-char *DecodeBase64(char *szIn, char *szOut)
-{
-	int i, j;
-	char *pIn = szIn, *pOut = szOut ;
-
-	for(i= 0;i<256;i++){
-		dtable[i]= 0x80;
-	}
-	for(i= 'A';i<='I';i++){
-		dtable[i]= 0+(i-'A');
-	}
-	for(i= 'J';i<='R';i++){
-		dtable[i]= 9+(i-'J');
-	}
-	for(i= 'S';i<='Z';i++){
-		dtable[i]= 18+(i-'S');
-	}
-	for(i= 'a';i<='i';i++){
-		dtable[i]= 26+(i-'a');
-	}
-	for(i= 'j';i<='r';i++){
-		dtable[i]= 35+(i-'j');
-	}
-	for(i= 's';i<='z';i++){
-		dtable[i]= 44+(i-'s');
-	}
-	for(i= '0';i<='9';i++){
-		dtable[i]= 52+(i-'0');
-	}
-	dtable['+']= 62;
-	dtable['/']= 63;
-	dtable['=']= 0;
-
-	while(TRUE){
-		byte a[4],b[4],o[3];
-		
-		for(i = 0; i < 4; i++){
-			int c = *pIn++;		
-			if(!c){
-				if(i> 0){
-					OUTPUTDEBUGMSG((("DecodeBase64(): Input line incomplete.\n")));
-				}
-				*pOut = '\0'  ;
-				OUTPUTDEBUGMSG((("DecodeBase64(): In >%s< out >%s< \n"),szIn, szOut));
-				return(szOut);
-			}
-			if(c < 0 || dtable[(unsigned char)c]&0x80){
-				OUTPUTDEBUGMSG((("DecodeBase64(): Illegal character '%c' in input line.\n"),c));
-				i--;
-				continue;
-			}
-			a[i]= (byte)c;
-			b[i]= (byte)dtable[(unsigned char)c];
-		}
-		o[0]= (b[0]<<2)|(b[1]>>4);
-		o[1]= (b[1]<<4)|(b[2]>>2);
-		o[2]= (b[2]<<6)|b[3];
-		i = a[2]=='='?1:(a[3]=='='?2:3);
-
-		for(j = 0; j < i; j++) {
-			*pOut++ = o[j] ;
-		}
-		if(i < 3){
-			*pOut = '\0'  ;
-			OUTPUTDEBUGMSG((("DecodeBase64(): In >%s< out >%s< \n"),szIn, szOut));
-			return(szOut);
-		}
-	}	
-}
 
 void AddResponse(char *buf) 
 {
@@ -852,34 +783,6 @@ static int sockPutsSecret(SOCKET sock, char *str)
 	return sockWrite(sock, str, strlen(str));
 }
 
-int sockGets(SOCKET sockfd,char *str,size_t count)
-{
-	int bytesRead;
-	size_t totalCount = 0;
-	char buf[1], *currentPosition;
-	char lastRead = 0;
-
-	currentPosition = str;
-	while(lastRead != 10) {
-		bytesRead=recv(sockfd,buf,1,0);
-		OUTPUTDEBUGMSG((("%s,%d\n"), __FILE__, bytesRead));
-		if(bytesRead <= 0) {
-			// the other side may have closed unexpectedly
-			OUTPUTDEBUGMSG((("ERRNO:%d\n"), WSAGetLastError()));
-			return (-1);
-		}
-		lastRead=buf[0];
-		if((totalCount < count) && (lastRead != 10) && (lastRead != 13)) {
-			*currentPosition=lastRead;
-			currentPosition++;
-			totalCount++;
-		}
-	}
-	if (count > 0) {
-		*currentPosition=0;
-	}
-	return (totalCount);
-}
 
 
 // disconnect to SMTP server and returns the socket fd
@@ -892,7 +795,7 @@ static void smtpDisconnect(SOCKET sfd)
 	smtp_socket = INVALID_SOCKET;
 }
 
-static int smtpResponse(int sfd);
+static int smtpResponse(SOCKET connection, int expected = 0);
 
 enum SmtpTlsMode
 {
@@ -951,7 +854,7 @@ static SOCKET smtpConnect(char *smtp_server,int port)
 	// Consume and validate the server's 220 greeting before sending EHLO. The
 	// legacy implementation read it as the HELO response and shifted every
 	// later reply by one command.
-	if (smtpResponse((int)sfd) != 0)
+	if (smtpResponse(sfd, 220) != 0)
 	{
 		smtpDisconnect(sfd);
 		return INVALID_SOCKET;
@@ -960,93 +863,33 @@ static SOCKET smtpConnect(char *smtp_server,int port)
 	return(sfd);
 }
 
-// read SMTP response. returns 0 on success, -1 on failure 
-static int smtpResponse(int sfd)
+static int smtpResponse(SOCKET connection, int expected)
 {
-	int n = 0, err = 0 ;
-	char buf[MY_BUFF_SIZE], tmp[MY_BUFF_SIZE] ;
-
-	memset(buf,0,sizeof(buf));
-
-	if (m_ssl != NULL)
+	pdw::SmtpReply reply;
+	const ULONGLONG started = GetTickCount64();
+	int code = 0;
+	while (!code && GetTickCount64() - started < SEND_RECIEVE_TO * 1000ULL)
 	{
-		size_t totalLen = 0;
-		for (;;)
+		char chunk[MY_BUFF_SIZE];
+		int length = 0;
+		if (m_ssl)
 		{
-			char chunk[MY_BUFF_SIZE] = {};
-			const int receiveResult = receiveData_SSL(m_ssl, chunk);
-			if (receiveResult != CSMTP_NO_ERROR)
-			{
-				nSMTPerrors++;
-				return -1;
-			}
-			const size_t chunkLen = strlen(chunk);
-			if (chunkLen == 0 || totalLen + chunkLen >= sizeof(buf))
-			{
-				nSMTPerrors++;
-				return -1;
-			}
-			memcpy(buf + totalLen, chunk, chunkLen + 1);
-			totalLen += chunkLen;
-			if (totalLen < 2 || buf[totalLen - 1] != '\n') continue;
-			char *lastLine = buf;
-			for (size_t pos = 0; pos + 1 < totalLen; ++pos)
-			{
-				if (buf[pos] == '\n' && buf[pos + 1] != '\0')
-					lastLine = buf + pos + 1;
-			}
-			if (strlen(lastLine) >= 4 &&
-				lastLine[0] >= '0' && lastLine[0] <= '9' &&
-				lastLine[1] >= '0' && lastLine[1] <= '9' &&
-				lastLine[2] >= '0' && lastLine[2] <= '9' &&
-				lastLine[3] == A_SPACE)
-			{
-				break;
-			}
+			if (receiveData_SSL(m_ssl, chunk, length) != CSMTP_NO_ERROR) break;
 		}
+		else length = recv(connection, chunk, sizeof(chunk), 0);
+		if (length <= 0) break;
+		code = reply.Append(chunk, static_cast<std::size_t>(length));
 	}
-	else
+	if (code > 0)
 	{
-		// Drain a multiline reply through its final "ddd " line so the next
-		// command cannot consume a stale EHLO capability line.
-		do
-		{
-			memset(buf,0,sizeof(buf));
-			n = sockGets((SOCKET)sfd, buf, sizeof(buf)-1);
-			if (n <= 0)
-			{
-				nSMTPerrors++;
-				return -1;
-			}
-			AddResponse(buf);
-		} while (strlen(buf) >= 4 && buf[3] == '-');
+		char status[48];
+		sprintf_s(status, "SMTP response: %d", code);
+		AddResponse(status);
+		if (expected ? code == expected : code / 100 == 2) return 0;
 	}
-//	OUTPUTDEBUGMSG((("smtpResponse() : %s\n"),buf));
-	if (m_ssl != NULL)
-		AddResponse(buf) ;
-	char *responseLine = buf;
-	for (char *cursor = buf; *cursor; ++cursor)
-	{
-		if (*cursor == '\n' && cursor[1] != '\0')
-			responseLine = cursor + 1;
-	}
-	if (responseLine[0] == '\r' && responseLine[1] == '\0')
-		responseLine = buf;
-	err = atoi(responseLine) ;
-	OUTPUTDEBUGMSG((("smtpResponse(): Err: %d!\n"), err));
-	if(err == 334) {
-		DecodeBase64(responseLine+4, tmp) ;
-	}
-
-	if((responseLine[0] == '1' || responseLine[0] == '2' || responseLine[0] == '3') &&
-		responseLine[3] == A_SPACE) {
-		return (0);
-	}
-	OUTPUTDEBUGMSG((("smtpResponse(): ERROR!\n")));
-	nSMTPerrors++;			// PH: Counts # Errors
-	iSMTPlastError = err;	// PH: Last Error
-
-	return (-1);
+	++nSMTPerrors;
+	iSMTPlastError = code > 0 ? code : 0;
+	return -1;
 }
 
 static void smtpBuildHeloArg(char *out, size_t outLength)
@@ -1085,7 +928,7 @@ static void smtpBuildHeloArg(char *out, size_t outLength)
 }
 
 // SMTP: EHLO/HELO and optional STARTTLS upgrade.
-static int smtpHelo(int sfd)
+static int smtpHelo(SOCKET sfd)
 {
 	char heloArgument[300] = {};
 	smtpBuildHeloArg(heloArgument, sizeof(heloArgument));
@@ -1105,7 +948,7 @@ static int smtpHelo(int sfd)
 	if (smtpTlsMode == SMTP_TLS_STARTTLS && m_ssl == NULL)
 	{
 		sockPuts(sfd, "STARTTLS\r\n");
-		if (smtpResponse(sfd) != 0)
+		if (smtpResponse(sfd, 220) != 0)
 			return -1;
 		if (initOpenSSL() != CSMTP_NO_ERROR || openSSLConnect() != CSMTP_NO_ERROR)
 		{
@@ -1124,7 +967,7 @@ static int smtpHelo(int sfd)
 
 
 // SMTP: Authentication
-static int smtpLogin(int sfd)
+static int smtpLogin(SOCKET sfd)
 {
 	char szTmp[200] ;
 
@@ -1132,9 +975,10 @@ static int smtpLogin(int sfd)
 	if(mail.options & MAIL_OPTION_AUTH) {
 		_snprintf(buf,sizeof(buf)-1,"AUTH LOGIN\r\n");
 		sockPuts(sfd,buf);
-		if(smtpResponse(sfd)) return(TRUE) ;
+		if(smtpResponse(sfd, 334)) return(TRUE) ;
 
-		if (!mail.user || !mail.password)
+		if (!mail.user || !mail.password || strlen(mail.user) > 3 * ((sizeof(szTmp) - 1) / 4) ||
+			strlen(mail.password) > 3 * ((sizeof(szTmp) - 1) / 4))
 			return TRUE;
 
 		_snprintf_s(buf,sizeof(buf), _TRUNCATE, "%s\r\n", EncodeBase64(mail.user, szTmp));
@@ -1142,14 +986,14 @@ static int smtpLogin(int sfd)
 		sockPutsSecret(sfd,buf);
 		SecureZeroMemory(szTmp, sizeof(szTmp));
 		SecureZeroMemory(buf, sizeof(buf));
-		if(smtpResponse(sfd)) return(TRUE) ;
+		if(smtpResponse(sfd, 334)) return(TRUE) ;
 
 		_snprintf_s(buf,sizeof(buf), _TRUNCATE, "%s\r\n", EncodeBase64(mail.password, szTmp));
 		AddResponse("[SMTP authentication password hidden]\n");
 		sockPutsSecret(sfd,buf);
 		SecureZeroMemory(szTmp, sizeof(szTmp));
 		SecureZeroMemory(buf, sizeof(buf));
-		return(smtpResponse(sfd));
+		return(smtpResponse(sfd, 235));
 	}
 	return(FALSE) ;
 }
@@ -1161,7 +1005,7 @@ static bool smtpSafeMailbox(const char *mailbox)
 	return mailbox && mailbox[0] && !strchr(mailbox, '\r') && !strchr(mailbox, '\n');
 }
 
-static int smtpMailFrom(int sfd)
+static int smtpMailFrom(SOCKET sfd)
 {
 	if (!smtpSafeMailbox(mail.from))
 		return -1;
@@ -1172,7 +1016,7 @@ static int smtpMailFrom(int sfd)
 }
 
 // SMTP: quit
-static int smtpQuit(int sfd)
+static int smtpQuit(SOCKET sfd)
 {
 	sockPuts(sfd,"QUIT\r\n");
 	return (smtpResponse(sfd));
@@ -1180,7 +1024,7 @@ static int smtpQuit(int sfd)
 
 // SMTP: RSET
 // aborts current mail transaction and cause both ends to reset
-static int smtpRset(int sfd)
+static int smtpRset(SOCKET sfd)
 {
 	sockPuts(sfd,"RSET\r\n");
 	return (smtpResponse(sfd));
@@ -1206,7 +1050,7 @@ char *StripSpecial(char *szStr)
 }
 
 // SMTP: RCPT TO
-static int smtpRcptTo(int sfd)
+static int smtpRcptTo(SOCKET sfd)
 {
 	char szTemp[(MAX_MAIL * 5) + 1] = {};
 	if (!mail.to)
@@ -1243,21 +1087,21 @@ static int smtpRcptTo(int sfd)
 }
 
 // SMTP: DATA
-static int smtpData(int sfd)
+static int smtpData(SOCKET sfd)
 {
 	sockPuts(sfd,"DATA\r\n");
-	return(smtpResponse(sfd));
+	return(smtpResponse(sfd, 354));
 }
 
 // SMTP: EOM
-static int smtpEom(int sfd)
+static int smtpEom(SOCKET sfd)
 {
 	sockPuts(sfd,"\r\n.\r\n");
 	return (smtpResponse(sfd));
 }
 
 // SMTP: mail
-static int smtpMail(int sfd, char *data)
+static int smtpMail(SOCKET sfd, char *data)
 {
 	char szBuffer[128], *pTmp ;
 	const pdw::SmtpMessageParts parts =

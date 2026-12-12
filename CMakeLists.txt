@@ -199,6 +199,8 @@ list(APPEND PDW_SRCS
   live_signal_meter.cpp
   settings_center.cpp
   status_bar.cpp
+  workspace.cpp
+  scrollback_find.cpp
   ui_theme.cpp
   printer.cpp
   sigind.cpp
@@ -684,6 +686,21 @@ if(BUILD_TESTING)
 		-FlexFixture $<TARGET_FILE:PDWFlexIqFixtureTests> -PocsagFixture $<TARGET_FILE:PDWPocsagFixtureTests>
 		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/receiver-native-text")
 	set_tests_properties(receiver-native-exact-text PROPERTIES TIMEOUT 60)
+	add_test(NAME receiver-native-split-messages
+		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
+		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1" -SplitMessages
+		-Executable $<TARGET_FILE:PDW> -MockReceiver $<TARGET_FILE:PDWMockRtlSdr>
+		-FlexFixture $<TARGET_FILE:PDWFlexIqFixtureTests> -PocsagFixture $<TARGET_FILE:PDWPocsagFixtureTests>
+		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/receiver-native-split")
+	set_tests_properties(receiver-native-split-messages PROPERTIES TIMEOUT 60)
+	add_test(NAME receiver-native-filtered-feed
+		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
+		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1" -SplitMessages
+		-Executable $<TARGET_FILE:PDW> -MockReceiver $<TARGET_FILE:PDWMockRtlSdr>
+		-FlexFixture $<TARGET_FILE:PDWFlexIqFixtureTests> -PocsagFixture $<TARGET_FILE:PDWPocsagFixtureTests>
+		-RoutingFixture $<TARGET_FILE:PDWMessageArchiveTests>
+		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/receiver-native-filtered")
+	set_tests_properties(receiver-native-filtered-feed PROPERTIES TIMEOUT 60)
 	add_test(NAME receiver-restart-and-crash-decoding
 		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
 		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1" -RecoveryCycle
@@ -1013,9 +1030,12 @@ target_compile_definitions(PDWMessageArchiveManagerTests PRIVATE
 		"$<$<COMPILE_LANGUAGE:CXX>:/source-charset:utf-8>"
 		"$<$<COMPILE_LANGUAGE:CXX>:/execution-charset:.1252>"
 	)
-	add_test(NAME release-defaults COMMAND PDWReleaseDefaultsTests
-		"${CMAKE_CURRENT_SOURCE_DIR}/packaging/PDW.INI"
-		"${CMAKE_CURRENT_SOURCE_DIR}/packaging/PDW-Adelaide-FLEX.INI")
+	add_test(NAME release-defaults COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -File
+		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1"
+		-Executable $<TARGET_FILE:PDW> -MockReceiver $<TARGET_FILE:PDWMockRtlSdr>
+		-DefaultCheck $<TARGET_FILE:PDWReleaseDefaultsTests>
+		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/release-defaults")
+	set_tests_properties(release-defaults PROPERTIES TIMEOUT 60)
 
 	add_executable(PDWLocalAudioProfileTests
 		tests/local_audio_profile_tests.cpp

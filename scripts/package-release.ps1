@@ -158,24 +158,7 @@ try {
     New-PdwGitCommitSnapshot $SourceRoot $sourceCommit $sourceSnapshot
 
     $standardProfile = Join-Path $sourceSnapshot "packaging\PDW.INI"
-    $adelaideProfile = Join-Path $sourceSnapshot "packaging\PDW-Adelaide-FLEX.INI"
-    foreach ($profilePath in @($standardProfile, $adelaideProfile)) {
-        if (-not (Test-Path -LiteralPath $profilePath -PathType Leaf)) {
-            throw "Required clean-install profile is missing from commit $sourceCommit`: $profilePath"
-        }
-    }
-    $adelaideProfileText = Get-Content -LiteralPath $adelaideProfile -Raw
-    foreach ($requiredSetting in @(
-        'PresetId=sdrsharp-vbcable-adelaide-flex-v1',
-        'DeviceFriendlyName=CABLE Output (VB-Audio Virtual Cable)',
-        'AudioConfiguration=0',
-        'BTSYNC=13107',
-        'Threshold1600=2'
-    )) {
-        if ($adelaideProfileText -notmatch ('(?m)^' + [regex]::Escape($requiredSetting) + '\r?$')) {
-            throw "The Adelaide FLEX package profile is incomplete: $requiredSetting"
-        }
-    }
+    Assert-PdwNeutralProfile $standardProfile
 
     $versionHeader = Get-Content -LiteralPath (Join-Path $sourceSnapshot "Headers\version.h") -Raw
     $major = [regex]::Match($versionHeader, '#define PDW_VERSION_MAJOR ([0-9]+)').Groups[1].Value
@@ -228,8 +211,6 @@ try {
 
     $application = Join-Path $staging "Application"
     New-Item -ItemType Directory -Path $application | Out-Null
-    $profilesDirectory = Join-Path $application "Profiles"
-    New-Item -ItemType Directory -Path $profilesDirectory | Out-Null
 
     Copy-PdwFileHashStable $executable (Join-Path $application "$displayName.exe")
     Copy-PdwFileHashStable $buildCommitMarker (Join-Path $application "PDW_BUILD_COMMIT.txt")
@@ -250,7 +231,6 @@ try {
     foreach ($runtime in $runtimeFiles) {
         Copy-PdwFileHashStable $runtime.FullName (Join-Path $application $runtime.Name)
     }
-    Copy-Item -LiteralPath $adelaideProfile -Destination (Join-Path $profilesDirectory "PDW-Adelaide-FLEX.INI")
 
     Copy-Item -LiteralPath (Join-Path $sourceSnapshot "docs") -Destination $application -Recurse
     Copy-Item -LiteralPath (Join-Path $sourceSnapshot "Receivers") -Destination $application -Recurse

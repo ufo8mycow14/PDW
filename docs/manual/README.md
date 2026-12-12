@@ -1,5 +1,10 @@
 # Editable user manual source
 
+For the v6.0.0 candidate, use the [monitor and shortcut guide](../../README.md),
+[split-message guide](../FLEX_FRAGMENTS.md) and [history and dashboard reference](../MESSAGE_ARCHIVE_AND_DASHBOARD.md)
+as supplements. The existing F1 PDF and editable v5.5.2 document are historical;
+they do not illustrate the new workspace. Do not relabel old images as v6.
+
 `PDW-v5.5.2-2026-Release-User-Manual.docx` is the editable source for the
 repository-root `pdw-manual.pdf`.
 

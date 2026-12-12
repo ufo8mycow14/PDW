@@ -1,6 +1,39 @@
 # Repository file audit
 
-## v6.0.0 source candidate — 12 December 2026
+## v6.0.0 native candidate — 12 December 2026
+
+The scope is the maintained source index, not build outputs, unrelated local
+analysis scripts, recordings, installed profiles or historical release trees.
+The first review below predates the native monitor and receiver changes.
+
+The revised index contains 399 blobs, including 128 C++ translation units and
+96 headers. Recomputed Git object hashes, checked translation unit names in
+CMake, scanned the text lines for key material and inventoried SQL, I/O and
+concurrency calls. Parsed 24 PowerShell files, the Python and JavaScript
+sources, JSON and application manifest. Relative Markdown targets resolved.
+Checked the 230 ZIP/DOCX members for CRC and path containment, 47 image and
+12 audio headers, two PE headers and the PDF envelope. These checks do not
+establish binary trust, manual inspection of every line or hardware coverage.
+
+### Defensive review by OWASP Top 10:2025 category
+
+The [OWASP categories](https://owasp.org/Top10/2025/) organise the review;
+they are not a claim of certification or a test of external services.
+
+| Category | Control, regression or remaining boundary |
+| --- | --- |
+| A01 Broken access control | `local-dashboard-core`: loopback bind, Host, fixed GET paths, no write operations. Other local processes are not excluded; leave disabled on shared systems. |
+| A02 Security misconfiguration | `release-defaults`, `ini-preservation`: fresh profile only, no capture on invalid tuning, optional outputs off and masking on. Preserve explicit existing choices. |
+| A03 Software supply chain failures | [Vendor review](DEPENDENCY_SECURITY.md), pinned source digests, target-matched binaries, immutable archive and installer manifests. Recheck the exact build and signing separately. |
+| A04 Cryptographic failures | `configuration-backup-core`: authenticated backup and tamper checks. Retain TLS and SFTP verification. Plain FTP and legacy operator SMTP password storage remain exceptions, not secure defaults. |
+| A05 Injection | `message-archive`, `sqlite-output`, `data-output-core`, `smtp-message-core`: prepared values, restricted identifiers, formula-safe export and bounded header handling. Browser renders messages as text. |
+| A06 Insecure design | Bound decoder work, wait times, retention, snapshots and replay caches. `message-pane-reflow` stresses 20,000 arrivals. `bounded-audio-decode-worker` checks shutdown and backpressure. |
+| A07 Authentication failures | Output credential isolation and no echo of authentication data. The dashboard has no authentication; never forward its port. Do not infer remote account security from local tests. |
+| A08 Software or data integrity failures | `release_provenance_smoke.ps1`, `gateway-outbox`, `message-archive`: reject mutated inputs, concurrent sequence collisions and unrelated databases. Never repair an unrecognised file in place. |
+| A09 Security logging and alerting failures | `output-health-core`, `signal-diagnostics-core`, `receiver-native-split-messages`: content-free health and assembly counters. Operator-enabled message logs and exports remain sensitive. |
+| A10 Mishandling of exceptional conditions | `receiver-restart-and-crash-decoding`, `receiver-startup-recovery`, `smtp-message-core`, both reassemblers: device loss, bounded malformed replies, expiry, replay, conflict and capacity paths. |
+
+### Earlier dashboard candidate
 
 The candidate index contained 391 tracked files. Git object verification
 covered all 391; this checks integrity, not the behaviour of each file.
@@ -87,12 +120,11 @@ x64/Win32 source, pinned dependencies, test targets, or executable name.
   the corresponding receiver source and redistribution evidence.
 - `Receivers/Driver Tools/zadig-2.9.exe`, the libwdi source ZIP, and GPL notice
   are the documented optional driver-installation set.
-- `packaging/PDW.INI` is the sanitized release default, not operator data.
+- `packaging/PDW.INI` contains only `[PDW]`. It is not operator data.
   Filter persistence is owned by the Capcode Directory in `pdw-history.sqlite3`;
   fresh packages intentionally do not ship `filters.ini`.
-- `packaging/PDW-Adelaide-FLEX.INI` is the sanitized, explicit clean-install
-  SDR# + VB-Audio Cable profile. It contains no machine endpoint ID, traffic,
-  credential, or filter data and does not replace `packaging/PDW.INI`.
+- No alternate tuned profile is packaged. The installer checks a fresh
+  profile separately from upgrade preservation of existing settings.
 - `docs/SDRSHARP_VBCABLE_PROFILE.md` documents the external/operator-installed
   signal path, stable-identity fail-closed boundary, endpoint-specific WASAPI
   capture, and lawful-use acceptance.

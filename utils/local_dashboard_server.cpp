@@ -14,6 +14,7 @@
 #include <sstream>
 
 #include "headers\message_archive_manager.h"
+#include "history_window.h"
 
 namespace pdw
 {
@@ -97,12 +98,17 @@ bool ParseRequestTarget(const std::string& request, std::string& path,
 	path.clear();
 	query.clear();
 	const std::size_t lineEnd = request.find("\r\n");
+	if (lineEnd == std::string::npos) return false;
 	const std::string firstLine = request.substr(0, lineEnd);
 	if (firstLine.compare(0, 4, "GET ") != 0) return false;
 	const std::size_t targetEnd = firstLine.find(' ', 4);
 	if (targetEnd == std::string::npos) return false;
+	const std::string version = firstLine.substr(targetEnd + 1);
+	if (version != "HTTP/1.0" && version != "HTTP/1.1") return false;
 	const std::string target = firstLine.substr(4, targetEnd - 4);
 	if (target.empty() || target[0] != '/' || target.size() > 2048) return false;
+	for (unsigned char character : target)
+		if (character < 33 || character == 127 || character == '#' || character == '\\') return false;
 	const std::size_t question = target.find('?');
 	path = target.substr(0, question);
 	if (question != std::string::npos) query = target.substr(question + 1);
@@ -119,11 +125,14 @@ bool HasAllowedHostHeader(const std::string& request, unsigned short boundPort)
 	{
 		const std::size_t lineEnd = request.find("\r\n", lineStart);
 		if (lineEnd == std::string::npos) return false;
-		if (lineEnd == lineStart) break;
+		if (lineEnd == lineStart) return foundHost;
 		const std::string line = request.substr(lineStart, lineEnd - lineStart);
 		const std::size_t colon = line.find(':');
-		if (colon == std::string::npos) return false;
+		if (colon == std::string::npos || !colon) return false;
+		for (unsigned char character : line)
+			if ((character < 32 && character != '\t') || character == 127) return false;
 		std::string name = line.substr(0, colon);
+		if (name.find_first_of(" \t") != std::string::npos) return false;
 		for (std::size_t index = 0; index < name.size(); ++index)
 			name[index] = static_cast<char>(std::tolower(static_cast<unsigned char>(name[index])));
 		if (name == "host")
@@ -156,7 +165,7 @@ bool HasAllowedHostHeader(const std::string& request, unsigned short boundPort)
 		}
 		lineStart = lineEnd + 2;
 	}
-	return foundHost;
+	return false;
 }
 
 std::string UrlDecode(const std::string& value)
@@ -262,12 +271,21 @@ namespace
 				SendResponse(client, 200, "OK", "text/javascript; charset=utf-8", DashboardScript);
 			else if (path == "/api/v1/messages")
 			{
-				const int limit = IntegerQuery(query, "limit", 200, 1, 500);
-				const int offset = IntegerQuery(query, "offset", 0, 0, 100000000);
-				const bool filtered = QueryValue(query, "filtered") == "1";
-				SendResponse(client, 200, "OK", "application/json; charset=utf-8",
-					MessageArchiveBuildMessagesJson(limit, offset, QueryValue(query, "q"),
-						QueryValue(query, "protocol"), filtered));
+				pdw::archive::HistoryQuery review;
+				review.limit = IntegerQuery(query, "limit", 200, 1, 500);
+				review.offset = IntegerQuery(query, "offset", 0, 0, 100000000);
+				review.filteredOnly = QueryValue(query, "filtered") == "1";
+				review.protocol = QueryValue(query, "protocol");
+				review.search = QueryValue(query, "q");
+				const auto assembly = QueryValue(query, "assembly");
+				const auto hours = QueryValue(query, "hours");
+				if (assembly == "incomplete") review.assembly = pdw::archive::AssemblyFilter::Incomplete;
+				if (assembly == "joined") review.assembly = pdw::archive::AssemblyFilter::Joined;
+				if (!hours.empty()) review.sinceUtc = pdw::archive::HistorySinceHours(IntegerQuery(query, "hours", 0, 1, 168));
+				if ((!assembly.empty() && review.assembly == pdw::archive::AssemblyFilter::All) ||
+					(!hours.empty() && review.sinceUtc.empty()))
+					SendResponse(client, 400, "Bad Request", "text/plain; charset=utf-8", "Invalid review filter.\n");
+				else SendResponse(client, 200, "OK", "application/json; charset=utf-8", MessageArchiveBuildMessagesJson(review));
 			}
 			else if (path == "/api/v1/capcodes")
 				SendResponse(client, 200, "OK", "application/json; charset=utf-8",
@@ -336,13 +354,13 @@ bool LocalDashboardServer::Start(unsigned short port, std::string& error)
 		return false;
 	}
 	BOOL exclusive = TRUE;
-	setsockopt(state_->listener, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
-		reinterpret_cast<const char*>(&exclusive), sizeof(exclusive));
 	sockaddr_in endpoint = {};
 	endpoint.sin_family = AF_INET;
 	endpoint.sin_port = htons(port);
-	inet_pton(AF_INET, "127.0.0.1", &endpoint.sin_addr);
-	if (::bind(state_->listener, reinterpret_cast<sockaddr*>(&endpoint), sizeof(endpoint)) == SOCKET_ERROR ||
+	endpoint.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	if (setsockopt(state_->listener, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+		reinterpret_cast<const char*>(&exclusive), sizeof(exclusive)) == SOCKET_ERROR ||
+		::bind(state_->listener, reinterpret_cast<sockaddr*>(&endpoint), sizeof(endpoint)) == SOCKET_ERROR ||
 		listen(state_->listener, SOMAXCONN) == SOCKET_ERROR)
 	{
 		error = "The local dashboard could not bind 127.0.0.1 on the selected port.";

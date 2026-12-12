@@ -1,79 +1,32 @@
-# SDR# + VB-Audio Cable (Adelaide FLEX)
+# SDR# and VB-Audio Cable: saved input compatibility
 
-This named local-input profile preserves the decoder settings that restored live FLEX decoding on the Adelaide test setup. It is an explicit clean-install or operator-confirmed choice; PDW never silently applies these radio-specific values to the Standard profile.
+PDW 6 starts without a listening profile. Setup does not configure a station,
+install a virtual cable or select an audio endpoint. **Apply** uses the input
+you chose. It does not load the former regional preset.
 
-SDR# and VB-Audio Cable are external, operator-installed products. PDW does not bundle, license, install, tune or configure either product.
+## Select a local input
 
-> [!CAUTION]
-> This profile is retained in PDW v5.5.2. Automated
-> endpoint, fail-closed, profile and installer checks pass, but the exact
-> physical SDR#/VB-CABLE workflow has not been maintainer-validated. Confirm
-> lawful use, protect operator configuration, and report only content-free
-> results through the maintained PDW v5.5.2 feedback form on GitHub.
+1. Configure the external receiver and cable separately. Use only authorised
+   sources. Route receiver audio to the cable's playback side.
+2. In PDW, use **Interface** to select the matching recording endpoint. Check
+   which side is which in Windows Sound settings. Do not rely on a device
+   number remaining the same after a restart or driver change.
+3. Check level, clipping and accepted decoder rows in **Radio and Signal
+   Sources** using a known, authorised signal. A moving meter alone does not
+   show that the intended protocol is decoding.
 
-## Signal path
+## Upgrade from an earlier named profile
 
-Configure SDR# manually as follows:
+Setup keeps the existing `PDW.INI`. Older profiles retain their saved
+decoder settings and stable endpoint identity. The named workflow uses
+endpoint-specific WASAPI, not an arbitrary WinMM index or the default
+microphone. If a required endpoint cannot be identified uniquely, capture
+stays off. Reconnect the device or choose the correct input explicitly.
 
-- frequency: `148.8125 MHz`
-- mode: `NFM`
-- Filter Audio: off (`filterAudio=False`)
-- audio: unmuted
-- output: `[WASAPI] CABLE Input (VB-Audio Virtual Cable)`
+Use **Settings > General > Backup / Restore** before changing a working
+configuration. Keep earlier INI backups private. They may contain operator
+settings or credentials. Do not attach them, endpoint IDs, recordings or
+decoder traffic to an issue. Report architecture, application version and
+content-free counters instead.
 
-PDW captures the matching recording endpoint, `CABLE Output (VB-Audio Virtual Cable)`. `CABLE Input` is the playback side selected in SDR#; `CABLE Output` is the capture side selected in PDW.
-
-The installer option and packaged profile set:
-
-```ini
-[PDW]
-AudioEnabled=1
-AudioSource=0
-AudioDevice=0
-AudioSampleRate=44100
-AudioConfiguration=0
-ComPortEnabled=0
-DecodePocsag=1
-DecodeFlex=1
-PocsagFlex=1
-PocsagShowBoth=1
-ShowCFS=1
-Flex1600=1
-Flex3200=0
-Flex6400=0
-BTSYNC=13107
-MINMSG=15
-InvertData=1
-Percent=69
-Threshold1600=2
-
-[InputProfile]
-PresetId=sdrsharp-vbcable-adelaide-flex-v1
-PresetName=SDR# + VB-Audio Cable (Adelaide FLEX)
-DeviceEndpointId=
-DeviceFriendlyName=CABLE Output (VB-Audio Virtual Cable)
-IdentityInvalid=0
-```
-
-`AudioDevice=0` is retained only for compatibility. Before first capture, PDW resolves the unique VB-Cable recording endpoint by name and durably records its opaque Windows endpoint ID. It then opens that exact ID through WASAPI from the start, even if WinMM device ordering changes. If identity persistence fails or the stored endpoint is missing, PDW stops local capture and asks the operator to choose an input; it does not silently capture the default microphone.
-
-## Install, reinstall and explicit apply behavior
-
-- A clean installer offers `Standard PDW settings` and `SDR# + VB-Audio Cable (Adelaide FLEX)`.
-- If `PDW.INI` already exists, setup does not replace or modify it, regardless of the selected profile or command-line option.
-- Existing and portable installations can use **Radio and Signal Sources > Apply Adelaide FLEX...**. PDW previews the decoder/slicer changes, requires confirmation, resolves one unique active VB-Cable endpoint, and refuses ambiguous or missing devices.
-- Before an approved apply, PDW probes the exact endpoint, creates a verified byte-exact `PDW.INI.pre-adelaide-flex-YYYYMMDD-HHMMSS.bak` copy, and commits the new INI through a same-directory temporary file. The backup can contain private operator settings and must be protected accordingly.
-- The clean-install Adelaide file has only the documented differences from Standard because Standard already supplies many compatible defaults. The in-app **Apply Adelaide FLEX...** command is deliberately broader: after its exact preview and default-No confirmation it resets the complete known-good local-input, decoder and Custom-slicer state. This is reversible through the verified backup and is never run automatically.
-- Fresh installations do not contain `filters.ini`. Profile choice never creates, imports, replaces or removes filters, the Capcode Directory database, aliases, hit counters or migration markers. Existing legacy `filters.ini` files remain available only for PDW's established one-time Capcode Directory migration and recovery path.
-- Reinstall and normal uninstall preserve `PDW.INI`, `pdw-history.sqlite3`, existing legacy filters, receivers, WAV files and other operator data.
-
-This profile does not tune or reconfigure SDR#. A live meter proves only that audio is arriving; verify real FLEX traffic after changes to SDR#, Windows audio devices, or VB-Cable.
-
-## Lawful use and validation evidence
-
-Only monitor radio traffic where reception and use are lawful and authorised.
-Public test evidence, screenshots and fixtures must use synthetic, redacted or
-licensed representative data; do not publish decoded traffic, capcodes, real
-endpoint IDs or operator settings. Until representative v5.5.2 reports
-complete the documented physical SDR#/VB-Cable workflow, describe this profile
-as configured or operator-reported rather than hardware-validated.
+See [installation](INSTALLATION.md) and [signal sources](SIGNAL_SOURCES.md).

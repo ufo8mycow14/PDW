@@ -4,6 +4,16 @@
 
 **12 December 2026 — source candidate, not a signed release**
 
+- `fix(setup)`: ship only an empty `[PDW]` section, remove the regional wizard choice and require explicit input and radio tuning. **Apply** uses the operator's selection; upgrades retain existing settings.
+- `fix(feed)`: publish complete blocks at the top of both destination panes. Keep wrapped lines, labels and colors in order, preserve scrollback anchors and use character-cell offsets even before first paint.
+- `fix(assembly)`: allow four minutes between matching FLEX fragments, keep damaged-header recovery narrow, preserve secure payload bytes and prevent a late numbered replay from completing a different message.
+- `fix(flex)`: keep a valid short address independent of its neighbour, recover a uniquely matched sync with up to two damaged bits, and prevent duplicate delivery of a conflicting partial. Preserve group operation and never join across recipients.
+- `fix(messages)`: accept reordered compact numbered parts across FLEX phases, reject ambiguous recipients and prose, and distinguish missing or truncated text from complete joins before filtering and routing.
+- `feat(monitor)`: switch panes without losing the split ratio, search logical scrollback lines without retention, hide the panes and title, and see accepted-row age, join counts, queue lag, drops and a one-minute trend.
+- `feat(history)`: add resizable review and detail, shared time and assembly filters for native queries, CSV and local API, plus incomplete and joined badges in the browser.
+- `refactor(receiver)`: serialize worker start and stop, publish quality snapshots atomically, retain exact sample ratios across blocks and bound duplicate tracking and statistics work.
+- `fix(safety)`: validate serial settings, bound device strings, recording paths and MOBITEX lookup, validate incremental SMTP replies and keep transport diagnostics free of authentication payloads.
+- `test(receiver)`: exercise joined text through generated IQ, the mock receiver, the actual Win32 application, logs, diagnostics and search. Extend keyboard, light/dark, compact layout, configuration and concurrency regressions.
 - `feat(dashboard)`: review older pages, choose 25–500 rows, pause or resume live updates, reset filters and hide the screen without changing reception or retention.
 - `feat(windows)`: open Message History from dashboard setup, use keyboard shortcuts to clear filters and open only a running PDW listener.
 - `fix(history)`: keep legacy directory labels searchable and consistent in history and CSV. Clear stale results on failure and recover when retention removes a page.

@@ -11,6 +11,9 @@ namespace pdw
 namespace flex
 {
 
+constexpr std::uint64_t FragmentWindowMs = 240000;
+constexpr std::uint64_t DamagedHeaderWindowMs = 12000;
+
 enum FragmentStatus
 {
 	FRAGMENT_INVALID = 0,
@@ -54,6 +57,7 @@ struct FragmentResult
 	bool truncated;
 	bool heldInBuffer;
 	bool isPartialFlush;
+	bool unmatchedContinuation;
 	std::string displayAddress;
 	std::string displayTime;
 	std::string displayDate;
@@ -77,14 +81,14 @@ class FragmentReassembler
 public:
 	explicit FragmentReassembler(
 		std::size_t maximumSlots = 16,
-		std::uint64_t timeoutMs = 120000,
+		std::uint64_t timeoutMs = FragmentWindowMs,
 		std::size_t maximumBytes = 5119,
 		std::size_t maximumCompletedIdentities = 256,
 		std::uint64_t completionTimeoutMs = 0);
 
 	FragmentResult Observe(const FragmentObservation& observation);
 	FragmentResult ObserveDamagedHeaderCandidate(const FragmentObservation& observation,
-		std::uint64_t holdWindowMs = 6000);
+		std::uint64_t holdWindowMs = DamagedHeaderWindowMs);
 	bool FindSingleActiveChainForAddress(std::uint32_t address,
 		unsigned int messageType, std::uint64_t nowMs,
 		unsigned int& outMessageNumber, unsigned int& outNextFragment) const;

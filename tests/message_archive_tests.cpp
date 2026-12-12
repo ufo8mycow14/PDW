@@ -12,6 +12,7 @@
 
 namespace
 {
+	_Post_satisfies_(condition)
 	void Expect(bool condition, const char* message)
 	{
 		if (!condition)
@@ -39,8 +40,30 @@ namespace
 	};
 }
 
-int main()
+int main(int argc, char** argv)
 {
+	if (argc == 3 && std::string(argv[1]) == "--create-filter-fixture")
+	{
+		const HANDLE created = CreateFileA(argv[2], GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+		Expect(created != INVALID_HANDLE_VALUE, "a routing fixture must not replace an existing database");
+		CloseHandle(created);
+		pdw::archive::MessageArchive directory;
+		std::string failure;
+		Expect(directory.Open(argv[2], failure), "synthetic routing directory opens");
+		for (const char* address : {"0123456", "0123457"})
+		{
+			pdw::archive::CapcodeEntry route;
+			route.protocol = "FLEX";
+			route.address = address;
+			route.filterType = pdw::archive::CAPCODE_FILTER_TYPE_FLEX;
+			route.filterEnabled = true;
+			route.showFilterLabel = false;
+			Expect(directory.UpsertCapcode(route, failure), "synthetic lower-pane filter is saved");
+		}
+		directory.Close();
+		return 0;
+	}
+	Expect(argc == 1, "unknown archive fixture command");
     // Live filter CSV and history export share this spreadsheet-facing boundary.
     for (const std::string& value : {std::string("=1+1"), std::string("+1"),
         std::string("-1"), std::string("@SUM(A1)"), std::string("  =1"),
@@ -527,11 +550,14 @@ int main()
 	orderA.timestamp = "2026-08-11T00:00:00.000Z";
 	orderA.messageType = "ALPHA";
 	orderA.message = "bulk export order A";
+	orderA.fragmented = true;
 	orderA.filterLabel = "\tplain filter";
 	Expect(archive.StoreEvent(orderA, true, error), "first tied CSV export event stores");
 	pdw::publishing::PublishEvent orderB(orderA);
 	orderB.id = "export-order-b";
 	orderB.message = "bulk export order B";
+	orderB.fragmented = false;
+	orderB.assembled = true;
 	Expect(archive.StoreEvent(orderB, true, error), "second tied CSV export event stores");
 	pdw::archive::HistoryQuery tiedOrderQuery;
 	tiedOrderQuery.search = "bulk export order";
@@ -544,6 +570,23 @@ int main()
 		tiedOrderRows[0].event.id == "export-order-b" &&
 		tiedOrderRows[1].event.id == "export-order-a",
 		"interactive history and CSV export use the same stable tie ordering");
+	for (const bool partial : {true, false})
+	{
+		pdw::archive::HistoryQuery review;
+		review.assembly = partial ? pdw::archive::AssemblyFilter::Incomplete : pdw::archive::AssemblyFilter::Joined;
+		review.sinceUtc = orderA.timestamp;
+		const auto& expected = partial ? orderA : orderB;
+		Expect(archive.QueryHistory(review, rows, total, error) && total == 1 && rows.size() == 1 &&
+			rows.front().event.id == expected.id, "inclusive UTC threshold and assembly filter select one row");
+		std::ostringstream selection;
+		int selectedCount = 0;
+		Expect(pdw::archive::ExportHistoryCsv(databasePath, review, selection, selectedCount, error) &&
+			selectedCount == 1 && selection.str().find(expected.message) != std::string::npos,
+			"assembly and time filters apply to CSV and interactive history equally");
+		review.sinceUtc = "2026-08-11T00:00:00.001Z";
+		Expect(archive.QueryHistory(review, rows, total, error) && total == 0 && rows.empty(),
+			"history excludes rows before the requested start");
+	}
 	pdw::archive::HistoryQuery pageQuery;
 	pageQuery.search = "bulk export";
 	pageQuery.protocol = "FLEX";

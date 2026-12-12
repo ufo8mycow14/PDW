@@ -287,6 +287,7 @@
 
 #include "utils/profile_snapshot.h"
 #include "utils/legacy_message_safety.h"
+#include "utils/receiver_frequency.h"
 #include <windows.h>
 #include <commctrl.h>
 #include <mmsystem.h>
@@ -297,8 +298,11 @@
 #include <commdlg.h>
 #include <string.h>
 #include <string>
+#include <memory>
+#include <new>
 #include <time.h>
 #include <shlobj.h>
+#include <uxtheme.h>
 
 #include "headers\resource.h"
 #include "headers\config_backup.h"
@@ -330,6 +334,7 @@
 #include "utils\multi_channel_manager.h"
 #include "headers\settings_center.h"
 #include "headers\status_bar.h"
+#include "headers\workspace.h"
 #include "headers\ui_theme.h"
 #include "headers\version.h"
 #include "utils\rs232.h"
@@ -346,8 +351,6 @@
 #define MIN_X_WIN_SIZE		444		// Smallest main win X size can be (was 444)
 #define MIN_Y_WIN_SIZE		261		// Smallest main win Y size can be (was 261)
 
-#define TOOLBAR_SIZE		ToolbarHeight(ghWnd)
-#define WIN_DIVIDER_SIZE	19		// Pane1/Pane2 seperator size (was 56)
 #define PANE1_SIZE			1000	// Pane1 default scrollback size
 #define PANE2_SIZE			200		// Pane2 default scrollback size
 #define SCROLL_TIMER		102
@@ -380,7 +383,6 @@ bool bPauseFlag		= false;		// Decides if message output is paused.
 HWND hStatusBar		= NULL;
 bool bUpdateFilters	= false;		// Directory-backed runtime hit state changed.
 
-double dRX_Quality;
 
 int nCount_Messages=0;				// PH: Counts # Messages
 int nCount_Groupcalls=0;			// PH: Counts # Groupcalls
@@ -442,7 +444,7 @@ namespace
 	{
 		EnsureWindowTitleLock();
 		EnterCriticalSection(&g_windowTitleLock);
-		lstrcpynA(g_pendingWindowTitle, title ? title : "", _countof(g_pendingWindowTitle));
+		strncpy_s(g_pendingWindowTitle, title ? title : "", _TRUNCATE);
 		LeaveCriticalSection(&g_windowTitleLock);
 		if (InterlockedExchange(&g_windowTitlePending, 1) == 0 && ghWnd)
 			PostMessage(ghWnd, PDW_DEFERRED_WINDOW_TITLE_MESSAGE, 0, 0);
@@ -453,10 +455,10 @@ namespace
 		char title[MAX_STR_LEN] = {};
 		EnsureWindowTitleLock();
 		EnterCriticalSection(&g_windowTitleLock);
-		lstrcpynA(title, g_pendingWindowTitle, _countof(title));
+		strncpy_s(title, g_pendingWindowTitle, _TRUNCATE);
 		InterlockedExchange(&g_windowTitlePending, 0);
 		LeaveCriticalSection(&g_windowTitleLock);
-		if (ghWnd) SetWindowTextA(ghWnd, title);
+		if (ghWnd && !WorkspaceCovered()) SetWindowTextA(ghWnd, title);
 	}
 }
 
@@ -653,7 +655,7 @@ bool MigrateLegacyFiltersToDirectory()
 }
 
 
-int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLine, int nCmdShow)
+int PASCAL WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, _In_ LPSTR lpszCmdLine, _In_ int nCmdShow)
 {
 	int watchExit = 0;
 	if (RunReceiverWatchMode(lpszCmdLine, watchExit)) return watchExit;
@@ -709,8 +711,8 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLi
 	Profile.publishingFilteredOnly = 1;
 	Profile.publishingStaticEnabled = 1;
 	Profile.publishingWebhookEnabled = 0;
-	Profile.publishingMaskAddress = 0;
-	Profile.publishingIncludeMessage = 1;
+	Profile.publishingMaskAddress = 1;
+	Profile.publishingIncludeMessage = 0;
 	Profile.publishingMinimumIntervalSeconds = 0;
 	strcpy(Profile.publishingOutputPath, "Published");
 	Profile.publishingWebhookUrl[0] = '\0';
@@ -796,7 +798,7 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLi
 	Profile.percent			= 65;	// Set pane1 to 65% of client area
 
 	// setup default font information
-	Profile.fontInfo.lfHeight			= -11;
+	Profile.fontInfo.lfHeight			= -16;
 	Profile.fontInfo.lfWidth			= 0;
 	Profile.fontInfo.lfEscapement		= 0;
 	Profile.fontInfo.lfOrientation		= 0;
@@ -804,25 +806,25 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLi
 	Profile.fontInfo.lfItalic			= 0;
 	Profile.fontInfo.lfUnderline		= 0;
 	Profile.fontInfo.lfStrikeOut		= 0;
-	Profile.fontInfo.lfCharSet			= OEM_CHARSET;
+	Profile.fontInfo.lfCharSet			= DEFAULT_CHARSET;
 	Profile.fontInfo.lfOutPrecision		= OUT_STROKE_PRECIS;
 	Profile.fontInfo.lfClipPrecision	= CLIP_DEFAULT_PRECIS;
 	Profile.fontInfo.lfQuality			= DEFAULT_QUALITY;
 	Profile.fontInfo.lfPitchAndFamily	= FIXED_PITCH | FF_MODERN;
-	lstrcpy(Profile.fontInfo.lfFaceName, "Courier New");
+	lstrcpy(Profile.fontInfo.lfFaceName, "Consolas");
 
 	Profile.reverse_msg = FALSE;	// Flag to reverse message output.
 	Profile.lang_mi_index = 0;		// Set default language menu item.
 	Profile.lang_tbl_index= 0;		// Decides language character map.
 
-	Profile.logfile_enabled	 = 1;
+	Profile.logfile_enabled	 = 0;
 	Profile.logfile[0]		 = '\0';
 	Profile.logfile_use_date = 1;
 
 	Profile.edit_save_file[0] = '\0';
 	Profile.maximize_flg	  = 1;
 
-	Profile.filterfile_enabled		= 1;
+	Profile.filterfile_enabled		= 0;
 	Profile.filterfile[0]			= '\0';
 	Profile.filterfile_use_date		= 1;
 	Profile.filter_cmd_file_enabled	= 0;
@@ -833,22 +835,22 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLi
 	Profile.filters.clear();
 
 	// COLORS.
-	Profile.color_background	= RGB(rgbColor[BLACK][0],  rgbColor[BLACK][1],  rgbColor[BLACK][2]);
-	Profile.color_address		= RGB(rgbColor[WHITE][0],  rgbColor[WHITE][1],  rgbColor[WHITE][2]);
-	Profile.color_modetypebit	= RGB(rgbColor[RED][0],    rgbColor[RED][1],    rgbColor[RED][2]);
-	Profile.color_timestamp		= RGB(rgbColor[LTBLUE][0], rgbColor[LTBLUE][1], rgbColor[LTBLUE][2]);
-	Profile.color_numeric		= RGB(rgbColor[RED][0],    rgbColor[RED][1],    rgbColor[RED][2]);
-	Profile.color_message		= RGB(rgbColor[LTCYAN][0], rgbColor[LTCYAN][1], rgbColor[LTCYAN][2]);
-	Profile.color_misc			= RGB(rgbColor[BROWN][0],  rgbColor[BROWN][1],  rgbColor[BROWN][2]);
+	Profile.color_background	= RGB(15, 23, 35);
+	Profile.color_address		= RGB(190, 221, 255);
+	Profile.color_modetypebit	= RGB(148, 218, 208);
+	Profile.color_timestamp		= RGB(177, 196, 221);
+	Profile.color_numeric		= RGB(255, 202, 125);
+	Profile.color_message		= RGB(247, 250, 255);
+	Profile.color_misc			= RGB(224, 192, 255);
 	Profile.color_biterrors		= RGB(rgbColor[LTGRAY][0], rgbColor[LTGRAY][1], rgbColor[LTGRAY][2]);
 	Profile.color_filtermatch	= RGB(rgbColor[LTGREEN][0],rgbColor[LTGREEN][1],rgbColor[LTGREEN][2]);
 	Profile.color_instructions	= RGB(rgbColor[LTCYAN][0], rgbColor[LTCYAN][1], rgbColor[LTCYAN][2]);
 	Profile.color_ac_message_nr	= RGB(rgbColor[WHITE][0],  rgbColor[WHITE][1],  rgbColor[WHITE][2]);
-	Profile.color_ac_dbi		= RGB(rgbColor[RED][0],    rgbColor[RED][1],    rgbColor[RED][2]);
-	Profile.color_mb_sender		= RGB(rgbColor[RED][0],    rgbColor[RED][1],    rgbColor[RED][2]);
+	Profile.color_ac_dbi		= Profile.color_modetypebit;
+	Profile.color_mb_sender		= Profile.color_modetypebit;
 
 	// Filter label colors
-	Profile.color_filterlabel[0]	= RGB(rgbColor[LTBLUE][0], rgbColor[LTBLUE][1], rgbColor[LTBLUE][2]);
+	Profile.color_filterlabel[0]	= RGB(156, 213, 255);
 	Profile.color_filterlabel[1]	= RGB(rgbColor[YELLOW][0], rgbColor[YELLOW][1], rgbColor[YELLOW][2]);
 	Profile.color_filterlabel[2]	= RGB(rgbColor[RED][0],    rgbColor[RED][1],    rgbColor[RED][2]);
 	Profile.color_filterlabel[3]	= RGB(0xFF, 0xAA, 0x00);      /* orange */
@@ -876,7 +878,7 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLi
 	Profile.stat_file_use_date	= 0;
 
 	// These control Audio input.
-	Profile.audioEnabled		= 1;
+	Profile.audioEnabled		= 0;
 	Profile.audioDevice			= 0;
 	Profile.audioSampleRate		= 44100;
 	Profile.audioConfig			= 5;		// Audio input configuration.
@@ -888,7 +890,7 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLi
 	Profile.audioDeviceIdentityInvalid = 0;
 	strcpy(Profile.rtlTcpHost, "127.0.0.1");
 	Profile.rtlTcpPort			= 1234;
-	Profile.rtlFrequencyHz		= 148000000;
+	Profile.rtlFrequencyHz		= 0;
 	Profile.rtlSampleRate		= 1024000;
 	Profile.rtlAudioSampleRate	= 48000;
 	Profile.rtlGainTenthsDb		= 0;
@@ -1018,6 +1020,7 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLi
 	while (GetMessage(&msg, NULL, 0, 0))
 	{
 		if (SettingsCenterIsDialogMessage(&msg)) continue;
+		if (WorkspaceKey(msg)) continue;
 		if (!TranslateAccelerator(ghWnd, ghAccel, &msg))
 		{
 			TranslateMessage(&msg);
@@ -1398,7 +1401,7 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 		InitializePane(&Pane1);
 		InitializePane(&Pane2);
 
-		Pane1.hWnd = CreateWindow(gszPane1Class, NULL, WS_CHILD | WS_VISIBLE, 0,0,0,0, hWnd,
+		Pane1.hWnd = CreateWindow(gszPane1Class, "Monitored messages", WS_CHILD | WS_VISIBLE, 0,0,0,0, hWnd,
 								  NULL, reinterpret_cast<HINSTANCE>(GetWindowLongPtr(hWnd, GWLP_HINSTANCE)), 0);
 		if (Pane1.hWnd == NULL)
 		{
@@ -1406,10 +1409,10 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 			return(-1);
 		}
 
-		Pane2.hWnd = CreateWindow(gszPane2Class, NULL, WS_CHILD | WS_VISIBLE, 0,0,0,0, hWnd,
+		Pane2.hWnd = CreateWindow(gszPane2Class, "Filtered messages", WS_CHILD | WS_VISIBLE, 0,0,0,0, hWnd,
 								  NULL, reinterpret_cast<HINSTANCE>(GetWindowLongPtr(hWnd, GWLP_HINSTANCE)), 0);
 
-		if (Pane2.hWnd == NULL)
+		if (Pane2.hWnd == NULL || !WorkspaceCreate(hWnd))
 		{
 			Free_Common_Objects();  // Free any objects we got!
 			return(-1);
@@ -1471,6 +1474,7 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 					"PDW Channel Worker", MB_ICONINFORMATION);
 				break;
 			}
+			if (WorkspaceCommand(hWnd, LOWORD(wParam))) return 0;
 			switch (LOWORD(wParam))
 			{
 				case IDM_ENGLISH:     // select English character mapping
@@ -2037,6 +2041,11 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 
 				case IDM_KEYBOARD_SHORTCUTS:
 					MessageBoxA(hWnd,
+						"Ctrl+1 / 2 / 3  Split, monitor only or filtered only\n"
+						"Ctrl+Shift+F    Find in scrollback without enabling history\n"
+						"Ctrl+H          Review local Message History\n"
+						"Ctrl+Shift+H    Hide or show text without stopping reception\n"
+						"F6              Focus workspace; arrows or Tab to move, Esc to return\n"
 						"Ctrl+,          Open or focus Settings (Ctrl+F inside Settings searches)\n"
 						"Ctrl+F          Open Capcode Directory and filters\n"
 						"Ctrl+R          Reload Capcode Directory runtime rules\n"
@@ -2166,6 +2175,8 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 
 		pane1 = (GetKeyState(VK_SHIFT) & 0x80) ? false : true;
 		pane1 = (Profile.percent < 50) ? !pane1 : pane1;
+		if (!pane1Height || !pane2Height) pane1 = pane1Height != 0;
+		if (WorkspaceCovered()) break;
 
 		if (GetKeyState(VK_HOME)  & 0x80) SendMessage(pane1 ? Pane1.hWnd : Pane2.hWnd, WM_VSCROLL, SB_TOP, 0L);
 		if (GetKeyState(VK_END)   & 0x80) SendMessage(pane1 ? Pane1.hWnd : Pane2.hWnd, WM_VSCROLL, SB_BOTTOM, 0L);
@@ -2217,8 +2228,8 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 		if (bTrayed || !lParam) break; // Don't handle tracking limits while trayed
 
 		lpMMI=(LPMINMAXINFO)lParam;
-		lpMMI->ptMinTrackSize.x = GetSystemMetrics(SM_CXFULLSCREEN) / 2; // Window's Minimum X-size
-		lpMMI->ptMinTrackSize.y = GetSystemMetrics(SM_CYFULLSCREEN) / 3; // Window's Minimum Y-size
+		lpMMI->ptMinTrackSize.x = PdwWindowScale(hWnd, MIN_X_WIN_SIZE);
+		lpMMI->ptMinTrackSize.y = PdwWindowScale(hWnd, 424);
 
 		break;
 
@@ -2344,23 +2355,7 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 			// height and therefore cannot overlap icon labels during a relayout.
 			TB_AutoSize(hToolbar);
 			statusHeight = PdwStatusBarHeight(hWnd);
-			g_yNew -= TOOLBAR_SIZE + TITLE_BAR_SIZE + 2 + WIN_DIVIDER_SIZE + statusHeight; // Allow space for command bar, pane1 title bar, divider and status bar
-			if (g_yNew < 2 * static_cast<int>(cyChar)) g_yNew = 2 * static_cast<int>(cyChar);
-
-			// The following code sets pane1 to n% percent of main win client area.
-			pane1Pos    = TOOLBAR_SIZE + TITLE_BAR_SIZE + 2;
-			pane1Height = (g_yNew * Profile.percent) / 100;
-			pane1Height /= cyChar;	// Divide by character height to get number of lines (without 'rest')
-			pane1Height *= cyChar;	// Multiply by character height again
-			if (pane1Height < static_cast<int>(cyChar)) pane1Height = static_cast<int>(cyChar);
-			MoveWindow(Pane1.hWnd, 0, pane1Pos, g_xNew, pane1Height, TRUE);
-
-			// The following code sets pane2 to n% percent of main win client area,
-			// it also allows for toolbar space and dividing space between both panes.
-			pane2Pos = pane1Pos + pane1Height + WIN_DIVIDER_SIZE;
-			pane2Height = (g_yNew - pane1Height) - 2;
-			if (pane2Height < static_cast<int>(cyChar)) pane2Height = static_cast<int>(cyChar);
-			MoveWindow(Pane2.hWnd, 0, pane2Pos, g_xNew, pane2Height, TRUE);
+			WorkspaceResize(hWnd, g_xNew, ToolbarHeight(hWnd), g_yNew - statusHeight);
 
 			GetWindowRect(Pane1.hWnd, &g_rect);
 			pane1Top = g_rect.top;
@@ -2636,7 +2631,6 @@ LRESULT FAR PASCAL Pane1WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 			{
 				GetClientRect(GetParent(hWnd), &parent_rect);
 				pane1Height = 2 * GetSystemMetrics(SM_CYFRAME) + cyChar + 1;
-				pane1Pos = TOOLBAR_SIZE + TITLE_BAR_SIZE + 2;
 				MoveWindow(hWnd, 0, pane1Pos, parent_rect.right, pane1Height, TRUE);
 				GetWindowRect(hWnd, &rect);
 				pane1Top = rect.top;
@@ -2733,9 +2727,9 @@ LRESULT FAR PASCAL Pane1WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 		}
 		break;
 
+		case WM_ERASEBKGND: return TRUE;
 		case WM_PAINT:
 		PanePaint(&Pane1);
-//		DrawPaneLabels(ghWnd, PANE1);
 		break;
 
 		case WM_HSCROLL:
@@ -2861,6 +2855,7 @@ LRESULT FAR PASCAL Pane2WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 		}
 		break;
 
+		case WM_ERASEBKGND: return TRUE;
 		case WM_PAINT:
 		PanePaint(&Pane2);
 		break;
@@ -3058,7 +3053,7 @@ void CopyToClipboard(PaneStruct *pane, UINT min_col, UINT max_col, UINT min_row,
 	for (index = min_row; index <= max_row; index++)
 	{
 		line_no = pane->iVscrollPos + index;
-		offset  = line_no * (LINE_SIZE+1);
+		offset = PdwPaneRowOffset(pane, line_no);
 
 		const size_t length = strnlen_s(pchar + offset, LINE_SIZE);
 		for (xx = min_col; xx <= max_col && xx < length; xx++)
@@ -3097,13 +3092,25 @@ void PanePaint(PaneStruct *pane)
 	POINT		lpPoint;
 	int			x, y, iPaintBeg, iPaintEnd;
 	int			len, pos, size, num_lines;
-	char		lineChars[LINE_SIZE + 1];
-	BYTE		lineColors[LINE_SIZE + 1];
+	struct PaintRow { char text[LINE_SIZE + 1]; BYTE colors[LINE_SIZE + 1]; };
 	BYTE		color = COLOR_UNUSED;
 
 	if (select_on && selected && (pane == select_pane)) InvertSelection();
 
-	hDC = BeginPaint(pane->hWnd, &ps);
+	const HDC target = BeginPaint(pane->hWnd, &ps);
+	if (!target || IsRectEmpty(&ps.rcPaint) || !cyChar)
+	{
+		EndPaint(pane->hWnd, &ps);
+		if (select_on && selected && (pane == select_pane)) InvertSelection();
+		return;
+	}
+	HDC backBuffer = nullptr;
+	const HPAINTBUFFER buffer = BeginBufferedPaint(target, &ps.rcPaint, BPBF_COMPATIBLEBITMAP, nullptr, &backBuffer);
+	hDC = buffer ? backBuffer : target;
+	const bool highContrast = PdwThemeIsHighContrast();
+	const COLORREF background = highContrast ? GetSysColor(COLOR_WINDOW) : Profile.color_background;
+	SetDCBrushColor(hDC, background);
+	FillRect(hDC, &ps.rcPaint, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
 	hOldFont = (HFONT)SelectObject(hDC, hfont);
 
 	num_lines = ps.rcPaint.top / cyChar;
@@ -3114,33 +3121,42 @@ void PanePaint(PaneStruct *pane)
 	verticalPosition = pane->iVscrollPos;
 	horizontalPosition = pane->iHscrollPos;
 	iPaintBeg = max(0, verticalPosition + num_lines);
-	// The line at Bottom is still being assembled by the decoder. Paint only
-	// rows committed by display_line so a UI refresh can never expose a partial
-	// worker-owned row.
 	iPaintEnd = min(static_cast<int>(pane->Bottom) - 1,
 		verticalPosition + ps.rcPaint.bottom / cyChar);
+	const int rowCount = max(0, iPaintEnd - iPaintBeg + 1);
+	std::unique_ptr<PaintRow[]> snapshot(rowCount ? new (std::nothrow) PaintRow[rowCount] : nullptr);
+	const char* const characters = pane->buff_char;
+	const BYTE* const colors = pane->buff_color;
+	if (snapshot && characters && colors && pane->buff_lines)
+	{
+		for (int row = iPaintBeg; row <= iPaintEnd; ++row)
+		{
+			auto& copy = snapshot[row - iPaintBeg];
+			const int offset = PdwPaneRowOffset(pane, row);
+			int column = 0;
+			while (column < LINE_SIZE && characters[offset + column])
+			{
+				copy.text[column] = characters[offset + column];
+				copy.colors[column] = colors[offset + column];
+				++column;
+			}
+			copy.text[column] = '\0';
+		}
+	}
+	else iPaintEnd = iPaintBeg - 1;
 	PdwPaneDataLeave();
 
 	SetBkMode(hDC, OPAQUE);
-	SetBkColor(hDC, Profile.color_background);
+	SetBkColor(hDC, background);
+	if (highContrast) SetTextColor(hDC, GetSysColor(COLOR_WINDOWTEXT));
 
 	// let Windows handle aligning the characters as TextOut goes along
 	SetTextAlign(hDC, TA_UPDATECP);
 
 	for (int i=iPaintBeg; i<=iPaintEnd; i++)
 	{
-		bool lineAvailable = false;
-		PdwPaneDataEnter();
-		if (i >= 0 && i < static_cast<int>(pane->Bottom) &&
-			pane->buff_char && pane->buff_color)
-		{
-			memcpy(lineChars, &pane->buff_char[i*(LINE_SIZE+1)], sizeof(lineChars));
-			memcpy(lineColors, &pane->buff_color[i*(LINE_SIZE+1)], sizeof(lineColors));
-			lineAvailable = true;
-		}
-		PdwPaneDataLeave();
-		if (!lineAvailable) break;
-		lineChars[LINE_SIZE] = '\0';
+		auto& lineChars = snapshot[i - iPaintBeg].text;
+		const auto& lineColors = snapshot[i - iPaintBeg].colors;
 
 		x = cxChar * (1 - horizontalPosition) - cxChar;
 		y = cyChar * (1 - verticalPosition + i) - cyChar;
@@ -3158,11 +3174,11 @@ void PanePaint(PaneStruct *pane)
 			if (lineColors[pos] != color)
 			{
 				color = lineColors[pos];
-				SetTextColor(hDC, GetColorRGB(color));	// now set the text color
+				if (!highContrast) SetTextColor(hDC, GetColorRGB(color));
 			}
 			// calculate how many characters are this color
 			size = 0;
-			while ((lineColors[pos + size] == color) && (pos+size < len)) size++;
+			while (pos + size < len && lineColors[pos + size] == color) size++;
 
 			// print out the characters in the current color
 			TextOut(hDC, 0, 0, &lineChars[pos], size);
@@ -3173,6 +3189,7 @@ void PanePaint(PaneStruct *pane)
 	}
 
 	SelectObject(hDC, hOldFont);
+	if (buffer) EndBufferedPaint(buffer, TRUE);
 	EndPaint(pane->hWnd, &ps);
 
 	if (select_on && selected && (pane == select_pane)) InvertSelection();
@@ -4395,11 +4412,12 @@ BOOL FAR PASCAL SetupDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
 					case 5:
 
-					if (GetDlgItemText(hDlg, IDC_COMADDR,(LPSTR) temp, 6) == 0)
+					if (!GetDlgItemText(hDlg, IDC_COMADDR, temp, _countof(temp)) ||
+						!pdw::legacy::ReadSettingNumber(temp, 16, 1, 65535, Profile.comPortAddr))
 					{
 						RestoreProfile(Profile, attemptOriginalProfile);
 						SetAudioConfig(Profile.audioConfig);
-						MessageBox(hDlg,"You must provide an I/O Address!","PDW Setup",MB_ICONERROR);
+						MessageBox(hDlg,"Enter a hexadecimal I/O address from 1 to FFFF.","PDW Setup",MB_ICONERROR);
 						SetFocus(GetDlgItem(hDlg, IDC_COMADDR));
 						return (FALSE);
 					}
@@ -4412,7 +4430,6 @@ BOOL FAR PASCAL SetupDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
 						SetFocus(GetDlgItem(hDlg, IDC_COMIRQ));
 						return (FALSE);
 					}
-					sscanf(temp, "%x", &Profile.comPortAddr);
 					int irqSelection = (int)SendDlgItemMessage(hDlg, IDC_COMIRQ,
 						CB_GETCURSEL, 0, 0L);
 					if (irqSelection < 0 || irqSelection > 8) irqSelection = 0;
@@ -6531,12 +6548,11 @@ BOOL FAR PASCAL OptionsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPara
 				len = GetDlgItemText(hDlg, IDC_MB_FRSYNC,(LPSTR) tbuf, 5);
 				if (len > 1)
 				{
-					sscanf(tbuf, "%04X", &mb.frsync);
-					mb.frsync_rev = ~mb.frsync;
+					if (pdw::legacy::ReadSettingNumber(tbuf, 16, 0, 65535, mb.frsync)) mb.frsync_rev = ~mb.frsync;
 				}
 	                  
 				len = GetDlgItemText(hDlg, IDC_MB_MIN_MSG, (LPSTR) tbuf, 3);
-				if (len) sscanf(tbuf, "%d", &mb.min_msg_len);
+				if (len) pdw::legacy::ReadSettingNumber(tbuf, 10, 0, 99, mb.min_msg_len);
 			}
 
 			WriteSettings();
@@ -6894,7 +6910,6 @@ BOOL FAR PASCAL ScreenOptionsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 				{
 					Profile.ScreenColumns[i-1] = SendDlgItemMessage(hDlg, IDC_SCREEN_COLUMN+i, CB_GETCURSEL, 0, 0L);
 				}
-				SetMessageItemPositionsWidth();
 
 				Profile.FlexGroupMode = IsDlgButtonChecked(hDlg, IDC_FLEXGROUPMODE);
 				if (Profile.FlexGroupMode)
@@ -6988,8 +7003,11 @@ static bool ReplacePaneStorage(PaneStruct *pane, int requestedLines, int fallbac
 
 	if (oldCharacters) free(oldCharacters);
 	if (oldColors) free(oldColors);
-	SetScrollRange(pane->hWnd, SB_VERT, 0, 0, TRUE);
-	SetScrollRange(pane->hWnd, SB_HORZ, 0, 0, TRUE);
+	if (pane->hWnd)
+	{
+		SetScrollRange(pane->hWnd, SB_VERT, 0, 0, TRUE);
+		SetScrollRange(pane->hWnd, SB_HORZ, 0, 0, TRUE);
+	}
 	*installedLines = lines;
 	return true;
 }
@@ -7114,8 +7132,7 @@ BOOL FAR PASCAL ScrollDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam
 			
 			if ((value < 10) || (value > 90))
 			{
-				sprintf(tbuf, "Please enter a percentage between 10 and 90!", PANE1_SIZE);
-				MessageBox(hDlg, tbuf, "PDW Scrollback", MB_ICONERROR);
+				MessageBox(hDlg, "Please enter a percentage between 10 and 90!", "PDW Scrollback", MB_ICONERROR);
 				SendDlgItemMessage(hDlg,  IDC_PERCENTPANE1, EM_SETSEL, 0, -1);
 				SetFocus(GetDlgItem(hDlg, IDC_PERCENTPANE1));
 				return (FALSE);
@@ -7462,7 +7479,7 @@ BOOL FAR PASCAL FilterDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam
 			{
 				if (bEditFilter) break;
 
-				sprintf(szTEMP, "PDW Filters (%zu) - %i filters selected", Profile.filters.size(), ListView_GetSelectedCount(hListView));
+				sprintf(szTEMP, "PDW Filters (%zu) - %u filters selected", Profile.filters.size(), ListView_GetSelectedCount(hListView));
 				SetWindowText(hDlg, (LPSTR) szTEMP);
 			}
 			else if ((index = ListView_GetNextItem(hListView, -1, LVNI_SELECTED)) != CB_ERR)
@@ -8271,7 +8288,8 @@ BOOL FAR PASCAL FilterEditDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 	static bool bApplying=false, bFilterJump=false;
 
 	int type=0, monitor_only=0, reject=0, match_exact=0, label_en=0, smtp=0;
-	int filter_cmd=0, color=0, audio=0, iHits=0;
+	int filter_cmd=0, color=0, audio=0;
+	unsigned long long totalHits = 0;
 	int sep_en=0, sep1=0, sep2=0, sep3=0;
 	
 	char temp_cap[FILTER_CAPCODE_LEN+1]="",
@@ -8599,7 +8617,7 @@ BOOL FAR PASCAL FilterEditDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 					if (Profile.filters[index].sep_filterfile_en != filter.sep_filterfile_en) sep_en=1;
 					if (Profile.filters[index].sep_filterfiles > sep_filterfiles) sep_filterfiles = Profile.filters[index].sep_filterfiles;
 
-					{ PdwSignalDecoderStateGuard counterSnapshot; iHits += Profile.filters[index].hitcounter; }
+					{ PdwSignalDecoderStateGuard counterSnapshot; totalHits += Profile.filters[index].hitcounter; }
 				}
 
 				if (monitor_only) SendDlgItemMessage(hDlg, IDC_FILTER_MONITOR_ONLY, BM_SETSTYLE, BS_AUTO3STATE, TRUE);
@@ -8610,7 +8628,7 @@ BOOL FAR PASCAL FilterEditDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 				if (sep_en)       SendDlgItemMessage(hDlg, IDC_SEPFILTERFILEEN,     BM_SETSTYLE, BS_AUTO3STATE, TRUE);
 				if (smtp)         SendDlgItemMessage(hDlg, IDC_FILTERSMTP,          BM_SETSTYLE, BS_AUTO3STATE, TRUE);
 
-				sprintf(temp, "Total number of hits: %i", iHits);
+				sprintf_s(temp, "Total number of hits: %llu", totalHits);
 				SetDlgItemText(hDlg, IDC_FILTERHITS, temp);
 				SetDlgItemText(hDlg, IDC_FILTERLASTHIT, "(total of selection)");
 
@@ -8623,7 +8641,7 @@ BOOL FAR PASCAL FilterEditDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 			}
 			else	// If editing only one filter
 			{
-				sprintf(temp, "Number of hits: %i", filter.hitcounter);
+				sprintf(temp, "Number of hits: %u", filter.hitcounter);
 				SetDlgItemText(hDlg, IDC_FILTERHITS, temp);
 
 				if (filter.hitcounter)	// If filter has been 'hit' at least one time
@@ -10492,22 +10510,14 @@ BOOL GetPrivateProfileSettings(LPCTSTR lpszAppTitle, LPCTSTR lpszIniPathName, PP
 
 	GetPrivateProfileString(lpszAppTitle, TEXT("ComPort"), NULL, ValBuf, 16, lpszIniPathName);
 
-	if  (strcmp(ValBuf, "Custom") == 0) Profile.comPort = 5;
-	else sscanf(ValBuf, "COM%d", &Profile.comPort);
+	if (strcmp(ValBuf, "Custom") == 0) pProfile->comPort = 5;
+	else if (strncmp(ValBuf, "COM", 3) == 0) pdw::legacy::ReadSettingNumber(ValBuf + 3, 10, 1, 65535, pProfile->comPort);
 
-	if (!GetPrivateProfileString(lpszAppTitle, TEXT("ComPortAddr"),
-			NULL, ValBuf, 16, lpszIniPathName))
-	{
-		Profile.comPort = 2;
-	}
-	else sscanf(ValBuf, "0x%x", &Profile.comPortAddr);
+	if (GetPrivateProfileString(lpszAppTitle, TEXT("ComPortAddr"), NULL, ValBuf, _countof(ValBuf), lpszIniPathName))
+		pdw::legacy::ReadSettingNumber(ValBuf, 16, 1, 65535, pProfile->comPortAddr);
 
-	if (!GetPrivateProfileString(lpszAppTitle, TEXT("ComPortIRQ"),
-			NULL, ValBuf, 16, lpszIniPathName))
-	{
-		Profile.comPort = 2;
-	}
-	else sscanf(ValBuf, "%d", &Profile.comPortIRQ);
+	if (GetPrivateProfileString(lpszAppTitle, TEXT("ComPortIRQ"), NULL, ValBuf, _countof(ValBuf), lpszIniPathName))
+		pdw::legacy::ReadSettingNumber(ValBuf, 10, 1, 255, pProfile->comPortIRQ);
 
 	pProfile->fontInfo.lfHeight			= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("Font.Height"), pProfile->fontInfo.lfHeight, lpszIniPathName);
 	pProfile->fontInfo.lfWidth			= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("Font.Width"), pProfile->fontInfo.lfWidth, lpszIniPathName);
@@ -10521,7 +10531,7 @@ BOOL GetPrivateProfileSettings(LPCTSTR lpszAppTitle, LPCTSTR lpszIniPathName, PP
 	pProfile->fontInfo.lfQuality		=(BYTE) GetPrivateProfileInt(lpszAppTitle, TEXT("Font.Quality"), (INT) pProfile->fontInfo.lfQuality, lpszIniPathName);
 	pProfile->fontInfo.lfPitchAndFamily	=(BYTE) GetPrivateProfileInt(lpszAppTitle, TEXT("Font.PitchAndFamily"), (INT) pProfile->fontInfo.lfPitchAndFamily, lpszIniPathName);
 
-	GetPrivateProfileString(lpszAppTitle, TEXT("Font.FaceName"),"Courier New", pProfile->fontInfo.lfFaceName, LF_FACESIZE, lpszIniPathName);
+	GetPrivateProfileString(lpszAppTitle, TEXT("Font.FaceName"),"Consolas", pProfile->fontInfo.lfFaceName, LF_FACESIZE, lpszIniPathName);
 
 	GetPrivateProfileString(lpszAppTitle, TEXT("Color.Background"), "", color_str, 13, lpszIniPathName);
 	if (sscanf(color_str, "%d,%d,%d", &red, &green, &blue) == 3) pProfile->color_background = RGB(red, green, blue);
@@ -10587,7 +10597,8 @@ BOOL GetPrivateProfileSettings(LPCTSTR lpszAppTitle, LPCTSTR lpszIniPathName, PP
 		pdw::audio_profile::MAX_ENDPOINT_NAME_UTF8_BYTES, pProfile->audioDeviceIdentityInvalid);
 	GetPrivateProfileString(lpszAppTitle, TEXT("RtlTcpHost"), "127.0.0.1", pProfile->rtlTcpHost, sizeof(pProfile->rtlTcpHost), lpszIniPathName);
 	pProfile->rtlTcpPort				= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("RtlTcpPort"), pProfile->rtlTcpPort, lpszIniPathName);
-	pProfile->rtlFrequencyHz			= (unsigned int) GetPrivateProfileInt(lpszAppTitle, TEXT("RtlFrequencyHz"), pProfile->rtlFrequencyHz, lpszIniPathName);
+	GetPrivateProfileString(lpszAppTitle, TEXT("RtlFrequencyHz"), "", ValBuf, sizeof(ValBuf), lpszIniPathName);
+	pProfile->rtlFrequencyHz = pdw::signal::ReadFrequency(ValBuf);
 	pProfile->rtlSampleRate			= (unsigned int) GetPrivateProfileInt(lpszAppTitle, TEXT("RtlSampleRate"), pProfile->rtlSampleRate, lpszIniPathName);
 	pProfile->rtlAudioSampleRate		= (unsigned int) GetPrivateProfileInt(lpszAppTitle, TEXT("RtlAudioSampleRate"), pProfile->rtlAudioSampleRate, lpszIniPathName);
 	pProfile->rtlGainTenthsDb			= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("RtlGainTenthsDb"), pProfile->rtlGainTenthsDb, lpszIniPathName);
@@ -10621,9 +10632,13 @@ BOOL GetPrivateProfileSettings(LPCTSTR lpszAppTitle, LPCTSTR lpszIniPathName, PP
 	if (pProfile->audioConfig < 0 || pProfile->audioConfig > 13)
 		pProfile->audioConfig = 5;
 	if (pProfile->audioSource < AUDIO_SOURCE_LOCAL || pProfile->audioSource > AUDIO_SOURCE_RTL_SDR)
+	{
 		pProfile->audioSource = AUDIO_SOURCE_LOCAL;
+		pProfile->audioEnabled = 0;
+	}
+	if (pProfile->audioSource != AUDIO_SOURCE_LOCAL && !pProfile->rtlFrequencyHz)
+		pProfile->audioEnabled = 0;
 	if (pProfile->rtlTcpPort < 1 || pProfile->rtlTcpPort > 65535) pProfile->rtlTcpPort = 1234;
-	if (pProfile->rtlFrequencyHz < 100000 || pProfile->rtlFrequencyHz > 2000000000u) pProfile->rtlFrequencyHz = 148000000;
 	if (pProfile->rtlSampleRate < 240000 || pProfile->rtlSampleRate > 3200000) pProfile->rtlSampleRate = 1024000;
 	if (pProfile->rtlAudioSampleRate < 8000 || pProfile->rtlAudioSampleRate > 192000 ||
 		pProfile->rtlAudioSampleRate > pProfile->rtlSampleRate) pProfile->rtlAudioSampleRate = 48000;
@@ -10752,8 +10767,8 @@ BOOL GetPrivateProfileSettings(LPCTSTR lpszAppTitle, LPCTSTR lpszIniPathName, PP
 	pProfile->publishingFilteredOnly = (INT) GetPrivateProfileInt("Publishing", TEXT("FilteredOnly"), 1, lpszIniPathName);
 	pProfile->publishingStaticEnabled = (INT) GetPrivateProfileInt("Publishing", TEXT("StaticEnabled"), 1, lpszIniPathName);
 	pProfile->publishingWebhookEnabled = (INT) GetPrivateProfileInt("Publishing", TEXT("WebhookEnabled"), 0, lpszIniPathName);
-	pProfile->publishingMaskAddress = (INT) GetPrivateProfileInt("Publishing", TEXT("MaskAddress"), 0, lpszIniPathName);
-	pProfile->publishingIncludeMessage = (INT) GetPrivateProfileInt("Publishing", TEXT("IncludeMessage"), 1, lpszIniPathName);
+	pProfile->publishingMaskAddress = (INT) GetPrivateProfileInt("Publishing", TEXT("MaskAddress"), 1, lpszIniPathName);
+	pProfile->publishingIncludeMessage = (INT) GetPrivateProfileInt("Publishing", TEXT("IncludeMessage"), 0, lpszIniPathName);
 	pProfile->publishingMinimumIntervalSeconds = (unsigned int) GetPrivateProfileInt("Publishing", TEXT("MinimumIntervalSeconds"), 0, lpszIniPathName);
 	GetPrivateProfileString("Publishing", TEXT("OutputPath"), "Published", pProfile->publishingOutputPath, sizeof(pProfile->publishingOutputPath), lpszIniPathName);
 	GetPrivateProfileString("Publishing", TEXT("WebhookUrl"), "", pProfile->publishingWebhookUrl, sizeof(pProfile->publishingWebhookUrl), lpszIniPathName);
@@ -11237,24 +11252,24 @@ bool TryWriteSettings()
 		fprintf(pFile, "Theme=%i\n",					Profile.uiTheme);
 		fprintf(pFile, "Maximize=%i\n",					Profile.maximize_flg);
 		fprintf(pFile, "LangIndex=%i\n",				Profile.lang_mi_index);
-		fprintf(pFile, "ConfirmExit=%i\n",				Profile.confirmExit);
-		fprintf(pFile, "FilterBeep=%i\n",				Profile.filterbeep);
-		fprintf(pFile, "FilterWindowOnly=%i\n",			Profile.filterwindowonly);
-		fprintf(pFile, "DecodePocsag=%i\n",				Profile.decodepocsag);
-		fprintf(pFile, "Pocsag512=%i\n",				Profile.pocsag_512);
-		fprintf(pFile, "Pocsag1200=%i\n",				Profile.pocsag_1200);
-		fprintf(pFile, "Pocsag2400=%i\n",				Profile.pocsag_2400);
-		fprintf(pFile, "PocsagFNU=%i\n",				Profile.pocsag_fnu);
-		fprintf(pFile, "PocsagShowBoth=%i\n",			Profile.pocsag_showboth);
-		fprintf(pFile, "DecodeFlex=%i\n",				Profile.decodeflex);
-		fprintf(pFile, "ShowInstr=%i\n",				Profile.showinstr);
-		fprintf(pFile, "ConvertInstr=%i\n",				Profile.convert_si);
-		fprintf(pFile, "ShowCFS=%i\n",					Profile.show_cfs);
-		fprintf(pFile, "ShowRejectBlocked=%i\n",		Profile.show_rejectblocked);
-		fprintf(pFile, "Flex1600=%i\n",					Profile.flex_1600);
-		fprintf(pFile, "Flex3200=%i\n",					Profile.flex_3200);
-		fprintf(pFile, "Flex6400=%i\n",					Profile.flex_6400);
-		fprintf(pFile, "AcarsParityCheck=%i\n",			Profile.acars_parity_check);
+		fprintf(pFile, "ConfirmExit=%u\n",				Profile.confirmExit);
+		fprintf(pFile, "FilterBeep=%u\n",				Profile.filterbeep);
+		fprintf(pFile, "FilterWindowOnly=%u\n",			Profile.filterwindowonly);
+		fprintf(pFile, "DecodePocsag=%u\n",				Profile.decodepocsag);
+		fprintf(pFile, "Pocsag512=%u\n",				Profile.pocsag_512);
+		fprintf(pFile, "Pocsag1200=%u\n",				Profile.pocsag_1200);
+		fprintf(pFile, "Pocsag2400=%u\n",				Profile.pocsag_2400);
+		fprintf(pFile, "PocsagFNU=%u\n",				Profile.pocsag_fnu);
+		fprintf(pFile, "PocsagShowBoth=%u\n",			Profile.pocsag_showboth);
+		fprintf(pFile, "DecodeFlex=%u\n",				Profile.decodeflex);
+		fprintf(pFile, "ShowInstr=%u\n",				Profile.showinstr);
+		fprintf(pFile, "ConvertInstr=%u\n",				Profile.convert_si);
+		fprintf(pFile, "ShowCFS=%u\n",					Profile.show_cfs);
+		fprintf(pFile, "ShowRejectBlocked=%u\n",		Profile.show_rejectblocked);
+		fprintf(pFile, "Flex1600=%u\n",					Profile.flex_1600);
+		fprintf(pFile, "Flex3200=%u\n",					Profile.flex_3200);
+		fprintf(pFile, "Flex6400=%u\n",					Profile.flex_6400);
+		fprintf(pFile, "AcarsParityCheck=%u\n",			Profile.acars_parity_check);
 		fprintf(pFile, "PocsagFlex=%i\n",				Profile.monitor_paging);
 		fprintf(pFile, "Acars=%i\n",					Profile.monitor_acars);
 		fprintf(pFile, "Mobitex=%i\n",					Profile.monitor_mobitex);
@@ -11267,9 +11282,9 @@ bool TryWriteSettings()
 		fprintf(pFile, "RAMNET=%i\n",					mb.ramnet);
 		fprintf(pFile, "MINMSG=%i\n",					mb.min_msg_len);
 		fprintf(pFile, "SHOW=%i\n",						mb.show);
-		fprintf(pFile, "ShowTone=%i\n",					Profile.showtone);
-		fprintf(pFile, "ShowNumeric=%i\n",				Profile.shownumeric);
-		fprintf(pFile, "ShowBinary=%i\n",				Profile.showmisc);
+		fprintf(pFile, "ShowTone=%u\n",					Profile.showtone);
+		fprintf(pFile, "ShowNumeric=%u\n",				Profile.shownumeric);
+		fprintf(pFile, "ShowBinary=%u\n",				Profile.showmisc);
 		fprintf(pFile, "FilterWindowColors=%i\n",		Profile.FilterWindowColors);
 		fprintf(pFile, "FilterWindowExtra=%i\n",		Profile.FilterWindowExtra);
 		fprintf(pFile, "4LevelInterface=%i\n",			Profile.fourlevel);
@@ -11343,7 +11358,7 @@ bool TryWriteSettings()
 		fprintf(pFile, "AudioSource=%i\n",			Profile.audioSource);
 		fprintf(pFile, "RtlTcpHost=%s\n",			Profile.rtlTcpHost);
 		fprintf(pFile, "RtlTcpPort=%i\n",			Profile.rtlTcpPort);
-		fprintf(pFile, "RtlFrequencyHz=%u\n",		Profile.rtlFrequencyHz);
+		if (Profile.rtlFrequencyHz) fprintf(pFile, "RtlFrequencyHz=%u\n", Profile.rtlFrequencyHz);
 		fprintf(pFile, "RtlSampleRate=%u\n",			Profile.rtlSampleRate);
 		fprintf(pFile, "RtlAudioSampleRate=%u\n",		Profile.rtlAudioSampleRate);
 		fprintf(pFile, "RtlGainTenthsDb=%i\n",		Profile.rtlGainTenthsDb);
@@ -11707,7 +11722,7 @@ void WriteFilters(PPROFILE pProfile, int backup)
 			{
 				strcat(szLine, ",");
 
-				sprintf(szTEMP, "%i,%s,%s", pProfile->filters[index].hitcounter,
+				sprintf(szTEMP, "%u,%s,%s", pProfile->filters[index].hitcounter,
 											pProfile->filters[index].lasthit_date,
 											pProfile->filters[index].lasthit_time);
 				strcat(szLine, szTEMP);
@@ -12508,8 +12523,6 @@ void SetWindowPaneSize(int param)
 		maximize_state = Profile.maximize_flg;
 
 		SendMessage(ghWnd, WM_SIZE, SIZENORMAL, (LPARAM) MAKELONG(rect.right - rect.left, rect.bottom - rect.top));
-		SendMessage(Pane1.hWnd, WM_VSCROLL, SB_BOTTOM, 0L);
-		SendMessage(Pane2.hWnd, WM_VSCROLL, SB_BOTTOM, 0L);
 
 		Profile.maximize_flg = maximize_state;
 	}
@@ -12650,8 +12663,8 @@ void SetNewWindowText(char *text)
 		QueueDeferredWindowTitle(title);
 		return;
 	}
-	lstrcpynA(szTEMP, title, _countof(szTEMP));
-	SetWindowText(ghWnd, (LPSTR) title);
+	strncpy_s(szTEMP, title, _TRUNCATE);
+	if (ghWnd && !WorkspaceCovered()) SetWindowText(ghWnd, title);
 }
 
 
@@ -12663,7 +12676,7 @@ void AutoRecording()
 	char szFilename[MAX_PATH]="";
 	static char szTMPfile[MAX_PATH]="";
 
-	sprintf(szPathname, "%s\\Recordings", szPath);
+	if (_snprintf_s(szPathname, sizeof(szPathname), _TRUNCATE, "%s\\Recordings", szPath) < 0) return;
 
 	if (!FileExists(szPathname)) CreateDirectory(szPathname, NULL);
 
@@ -12675,24 +12688,22 @@ void AutoRecording()
 	{
 		Stop_Recording();
 
-		strncpy(szFilename, szTMPfile, strlen(szTMPfile)-5);
-		 strcat(szFilename, "-");
-		strncat(szFilename, &szCurrentTime[0], 2);
-		strncat(szFilename, &szCurrentTime[3], 2);
-		strncat(szFilename, &szCurrentTime[6], 2);
-		 strcat(szFilename, "].rec");
-
-		CopyFile(szTMPfile, szFilename, false);
-		DeleteFile(szTMPfile);
+		const int length = static_cast<int>(strlen(szTMPfile));
+		if (length > 5 && _snprintf_s(szFilename, sizeof(szFilename), _TRUNCATE,
+			"%.*s-%.2s%.2s%.2s].rec", length - 5, szTMPfile, szCurrentTime,
+			szCurrentTime + 3, szCurrentTime + 6) >= 0)
+			MoveFileA(szTMPfile, szFilename);
 	}
 
 	CreateDateFilename("", NULL);
 
-	sprintf(szTMPfile, "%s\\%s [", szPathname, szFilenameDate);
-	strncat(szTMPfile, &szCurrentTime[0], 2);
-	strncat(szTMPfile, &szCurrentTime[3], 2);
-	strncat(szTMPfile, &szCurrentTime[6], 2);
-	 strcat(szTMPfile, "].rec");
+	if (_snprintf_s(szTMPfile, sizeof(szTMPfile), _TRUNCATE,
+		"%s\\%s [%.2s%.2s%.2s].rec", szPathname, szFilenameDate, szCurrentTime,
+		szCurrentTime + 3, szCurrentTime + 6) < 0)
+	{
+		bAutoRecording = false;
+		return;
+	}
 
 	Start_Recording(szTMPfile);
 }
@@ -12709,26 +12720,26 @@ void ShowContextMenu(int menu, HWND hWindow)
 	{
 		case HMENU_FILTERS:
 		more = ListView_GetSelectedCount(hListView) > 1;
-		AppendMenu(hMenu, MF_STRING | CheckSelection(true) ? 0 : MF_GRAYED, IDT_MENU_SORT_ADDRESS, "Sort by Address") ;
-		AppendMenu(hMenu, MF_STRING | CheckSelection(true) ? 0 : MF_GRAYED, IDT_MENU_SORT_LABEL,   "Sort by Label") ;
+		AppendMenu(hMenu, MF_STRING | (CheckSelection(true) ? 0 : MF_GRAYED), IDT_MENU_SORT_ADDRESS, "Sort by Address") ;
+		AppendMenu(hMenu, MF_STRING | (CheckSelection(true) ? 0 : MF_GRAYED), IDT_MENU_SORT_LABEL,   "Sort by Label") ;
 		AppendMenu(hMenu, MF_SEPARATOR, NULL, NULL);
 		AppendMenu(hMenu, MF_STRING,										IDT_MENU_SELECTALL, "Select All") ;
-		AppendMenu(hMenu, MF_STRING | CheckSelection(false) ? 0 : MF_GRAYED, IDT_MENU_COPY, "Copy") ;
-		AppendMenu(hMenu, MF_STRING | CheckSelection(false) && (nCopyEnd != -1) ? 0 : MF_GRAYED, IDT_MENU_PASTE, "Paste") ;
+		AppendMenu(hMenu, MF_STRING | (CheckSelection(false) ? 0 : MF_GRAYED), IDT_MENU_COPY, "Copy") ;
+		AppendMenu(hMenu, MF_STRING | (CheckSelection(false) && (nCopyEnd != -1) ? 0 : MF_GRAYED), IDT_MENU_PASTE, "Paste") ;
 		AppendMenu(hMenu, MF_SEPARATOR, NULL, NULL);
-		AppendMenu(hMenu, MF_STRING | more ? MF_GRAYED : 0,					IDC_FILTERADD, "Add...") ;
+		AppendMenu(hMenu, MF_STRING | (more ? MF_GRAYED : 0),					IDC_FILTERADD, "Add...") ;
 		AppendMenu(hMenu, MF_STRING,										IDC_FILTEREDIT,"Edit...");
 		AppendMenu(hMenu, MF_STRING,										IDC_FILTERDEL, "Delete...") ;
 		AppendMenu(hMenu, MF_SEPARATOR, NULL, NULL);
 		AppendMenu(hMenu, MF_STRING,										IDT_MENU_RESET, more ? "Reset Hitcounters" : "Reset Hitcounter") ;
-		AppendMenu(hMenu, MF_STRING | (more || !Profile.filters.size()) ? MF_GRAYED : 0, IDC_FILTERFIND,"Find Filter") ;
+		AppendMenu(hMenu, MF_STRING | ((more || !Profile.filters.size()) ? MF_GRAYED : 0), IDC_FILTERFIND,"Find Filter") ;
 		AppendMenu(hMenu, MF_STRING,						                IDT_FILTERCHECKDUPLICATE,"Check for duplicate filters") ;
 		AppendMenu(hMenu, MF_STRING,						                IDC_FILTEROPTIONS,"Filter Options...") ;
 		break;
 
 		case HMENU_MAIN:
 
-		AppendMenu(hMenu, MF_STRING  | selected ? 0 : MF_GRAYED, IDM_COPY_SELECTION, "Copy Selection");
+		AppendMenu(hMenu, MF_STRING | (selected ? 0 : MF_GRAYED), IDM_COPY_SELECTION, "Copy Selection");
 		AppendMenu(hMenu, MF_SEPARATOR, NULL, NULL);
 		AppendMenu(hMenu, MF_STRING,    IDM_OPTIONS,      "Options...") ;
 		AppendMenu(hMenu, MF_STRING,    IDM_FILTERS,      "Filter List...") ;
@@ -12740,7 +12751,7 @@ void ShowContextMenu(int menu, HWND hWindow)
 		break;
 
 		case HMENU_SYSTRAY:
-		AppendMenu(hMenu, MF_STRING | bTrayed ? 0 : MF_GRAYED, IDT_MENU_RESTORE, "Restore");
+		AppendMenu(hMenu, MF_STRING | (bTrayed ? 0 : MF_GRAYED), IDT_MENU_RESTORE, "Restore");
 		AppendMenu(hMenu, MF_STRING,	IDM_SYSTEMTRAY,   "Settings...");
 		AppendMenu(hMenu, MF_SEPARATOR, NULL, NULL);
 		AppendMenu(hMenu, MF_STRING,    IDM_FILTERS,      "Filter List...");
@@ -12760,7 +12771,7 @@ void SelectByDoubleClick(HWND hWnd, PaneStruct *pane, int iPosition, int StartRo
 
 	PdwPaneDataEnter();
 	const int line_no = pane->iVscrollPos + iSelectionStartRow;
-	const int offset = line_no * (LINE_SIZE + 1);
+	const int offset = PdwPaneRowOffset(pane, line_no);
 	char *pchar = pane->buff_char;
 	if (pchar && iPosition >= 0 && iPosition < LINE_SIZE &&
 		line_no >= 0 && line_no < static_cast<int>(pane->Bottom) &&
@@ -12812,15 +12823,15 @@ void GoogleMaps(int iPosition)
 	const int line_no = Pane1.iVscrollPos + iSelectionStartRow;
 	if (Pane1.buff_char && line_no >= 0 && line_no < static_cast<int>(Pane1.Bottom))
 	{
-		memcpy(line, &Pane1.buff_char[line_no * (LINE_SIZE + 1)], LINE_SIZE);
+		memcpy(line, &Pane1.buff_char[PdwPaneRowOffset(&Pane1, line_no)], LINE_SIZE);
 		line[LINE_SIZE] = '\0';
 		lineAvailable = true;
 	}
 	PdwPaneDataLeave();
 	if (!lineAvailable) return;
-	if (iSelectionStartCol < 0 || iSelectionStartCol >= LINE_SIZE) return;
+	if (iSelectionStartCol >= LINE_SIZE) return;
 
-	if (Profile.monitor_mobitex && iPosition == iItemPositions[MSG_MESSAGE])
+	if (Profile.monitor_mobitex && iPosition == CurrentMessageColumns().offsets[MSG_MESSAGE])
 	{
 		for (i=0, xx = iSelectionStartCol;
 			xx <= (iSelectionStartCol+18) && xx < LINE_SIZE; i++, xx++)
@@ -12852,6 +12863,7 @@ void GoogleMaps(int iPosition)
 	}
 	else if ((iSelectionEndCol - iSelectionStartCol) == 5)
 	{
+		if (iSelectionStartCol > LINE_SIZE - 6 || strlen(line) < iSelectionStartCol + 6) return;
 		for (i=0, xx = iSelectionStartCol; i<6; i++, xx++)
 		{
 			if (i < 4)
@@ -12870,7 +12882,7 @@ void GoogleMaps(int iPosition)
 	}
 	else return;
 
-	sprintf(szTMP, "http://maps.google.nl/maps?q=%s", szString);
+	sprintf_s(szTMP, "https://maps.google.nl/maps?q=%s", szString);
 
 	ShellExecute(NULL, "open", szTMP, NULL, NULL, SW_SHOWNORMAL);
 }

@@ -9,6 +9,7 @@
 #include "headers\resource.h"
 #include "headers\ui_theme.h"
 #include "multi_channel_manager.h"
+#include "receiver_frequency.h"
 
 namespace
 {
@@ -60,7 +61,7 @@ namespace
 			std::snprintf(slot, sizeof(slot), "%u", static_cast<unsigned int>(index + 1));
 			if (channel.source == AUDIO_SOURCE_RTL_TCP) std::snprintf(endpoint, sizeof(endpoint), "%s:%u", channel.host.c_str(), channel.port);
 			else std::snprintf(endpoint, sizeof(endpoint), "RTL-SDR device %u", channel.deviceIndex);
-			std::snprintf(frequency, sizeof(frequency), "%u", channel.frequencyHz);
+			if (channel.frequencyHz) std::snprintf(frequency, sizeof(frequency), "%u", channel.frequencyHz);
 			SetListText(list, static_cast<int>(index), 0, slot);
 			SetListText(list, static_cast<int>(index), 1, channel.enabled ? "Yes" : "No");
 			SetListText(list, static_cast<int>(index), 2, channel.label.c_str());
@@ -83,7 +84,8 @@ namespace
 		SetDlgItemTextA(dialog, IDC_MULTI_HOST, channel.host.c_str());
 		SetDlgItemInt(dialog, IDC_MULTI_PORT, channel.port, FALSE);
 		SetDlgItemInt(dialog, IDC_MULTI_DEVICE, channel.deviceIndex, FALSE);
-		SetDlgItemInt(dialog, IDC_MULTI_FREQUENCY, channel.frequencyHz, FALSE);
+		if (channel.frequencyHz) SetDlgItemInt(dialog, IDC_MULTI_FREQUENCY, channel.frequencyHz, FALSE);
+		else SetDlgItemTextA(dialog, IDC_MULTI_FREQUENCY, "");
 	}
 
 	void SaveEditor(HWND dialog, DialogState* state)
@@ -97,7 +99,7 @@ namespace
 		BOOL translated = FALSE;
 		channel.port = GetDlgItemInt(dialog, IDC_MULTI_PORT, &translated, FALSE);
 		channel.deviceIndex = GetDlgItemInt(dialog, IDC_MULTI_DEVICE, &translated, FALSE);
-		channel.frequencyHz = GetDlgItemInt(dialog, IDC_MULTI_FREQUENCY, &translated, FALSE);
+		channel.frequencyHz = pdw::signal::ReadFrequency(Text(dialog, IDC_MULTI_FREQUENCY).c_str());
 	}
 }
 

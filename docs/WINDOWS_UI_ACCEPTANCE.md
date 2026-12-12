@@ -10,6 +10,28 @@ synthetic messages, or the documented configuration-only test actions. Do not
 include credentials, decoded addresses, message text, queues, or recordings in
 screenshots or issue reports.
 
+## v6 monitor and first run
+
+On 12 December 2026 the synthetic x64 and Win32 developer builds passed the
+view switch, cover, local search, title, About, Settings and nested History
+flows. Generated IQ produced two joined rows and a separate control row. The
+1040 px and 480 px captures showed the control above both joins. The narrow
+body wraps below the metadata without separating the bitrate digits. A blank
+profile showed no selected input or frequency and a disabled **Apply**.
+With two synthetic directory rules, the monitor held three logical rows and
+the lower pane held just the two matching joins in newest-first order. With
+no rules, the lower pane was empty. The Find snapshot confirmed both counts.
+These are developer-build checks, not signed-package acceptance.
+
+- [ ] On the installed candidate, verify Help, keyboard focus, F6, Tab and
+  arrows, Enter, Escape, Ctrl+1/2/3 and F11 in both themes and High Contrast.
+- [ ] Check that a matching lower-pane filter receives the whole block at the
+  top, with no moving entry or reversed wrapped lines. Repeat with filters off.
+  While reading an older row, verify arrivals preserve its viewport anchor.
+- [ ] At 125%, 150%, 175% and 200% scale, check text size, clipping and focus
+  when changing displays. Verify labels, state changes and errors with a
+  screen reader, including while message text is covered.
+
 ## Dashboard and history
 
 `dashboard-window` uses a synthetic receiver in an isolated profile to check

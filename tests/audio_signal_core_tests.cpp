@@ -280,6 +280,84 @@ int main()
 			"simulcast-null collapsed symbol receives low soft reliability");
 	}
 
+	{
+		// Regression: after bNoMoreData / bEmpty_Frame unlocks AdaptiveSlicer,
+		// up to 1.6 s of constant one-sided FLEX idle fill (+0.30 +/- 0.025 FM
+		// noise) must not collapse the opposite rail or drag dcOffset onto the
+		// idle carrier before the next back-to-back FLEX Sync-1 arrives.
+		AdaptiveSlicer idleSlicer;
+		for (int sym = 0; sym < 120; ++sym)
+		{
+			const float level = (sym & 1) ? 0.30f : -0.30f;
+			for (int s = 0; s < 28; ++s) idleSlicer.Observe(level, true);
+		}
+		Expect(std::fabs(idleSlicer.state().dcOffset) < 0.02f &&
+			idleSlicer.state().envelope > 0.27f,
+			"baseline alternating FLEX preamble establishes +/-0.30 rails");
+		std::uint32_t rng = 1234567u;
+		for (int s = 0; s < 88200; ++s)
+		{
+			rng = rng * 1664525u + 1013904223u;
+			const float noise = ((static_cast<float>((rng >> 16) & 0xFFFFu) / 32767.5f) - 1.0f) * 0.025f;
+			idleSlicer.Observe(0.30f + noise, true);
+		}
+		Expect(std::fabs(idleSlicer.state().dcOffset) < 0.04f,
+			"noisy one-sided FLEX idle fill must not drag dcOffset onto the idle rail");
+		Expect(idleSlicer.state().envelope > 0.24f,
+			"noisy one-sided FLEX idle fill must not collapse the opposite rail");
+		Expect(idleSlicer.SliceTwoLevel(0.28f) == 0 && idleSlicer.SliceTwoLevel(-0.28f) == 3,
+			"back-to-back Sync-1 immediately after noisy idle fill must slice cleanly");
+
+		// Regression: wideband unkeyed discriminator noise (+/-0.60) inflating
+		// slicer rails must contract cleanly onto +/-0.30 FSK Sync-1 symbols.
+		AdaptiveSlicer noiseSlicer;
+		for (int sym = 0; sym < 64; ++sym)
+		{
+			const float level = (sym & 1) ? 0.62f : -0.62f;
+			for (int s = 0; s < 16; ++s) noiseSlicer.Observe(level, true);
+		}
+		for (int sym = 0; sym < 24; ++sym)
+		{
+			const float level = (sym & 1) ? 0.30f : -0.30f;
+			for (int s = 0; s < 28; ++s) noiseSlicer.Observe(level, true);
+		}
+		Expect(noiseSlicer.state().envelope < 0.38f &&
+			std::fabs(noiseSlicer.state().dcOffset) < 0.03f,
+			"noise-inflated slicer rails must recover quickly on +/-0.30 FSK preamble");
+	}
+
+	{
+		// Regression: PolyphaseFirResampler exact integer-ratio stepping must
+		// match identically across arbitrary chunk boundaries and repeated rebasing.
+		PolyphaseFirResampler whole;
+		PolyphaseFirResampler chunked;
+		whole.Configure(256000, 96000, 16000.0f);
+		chunked.Configure(256000, 96000, 16000.0f);
+		std::vector<ComplexSample> input(32768);
+		for (std::size_t i = 0; i < input.size(); ++i)
+		{
+			const double angle = 2.0 * 3.141592653589793 * 1200.0 * static_cast<double>(i) / 256000.0;
+			input[i].i = static_cast<float>(std::cos(angle));
+			input[i].q = static_cast<float>(std::sin(angle));
+		}
+		std::vector<ComplexSample> wholeOut, chunkedOut, part;
+		whole.Process(input.data(), input.size(), wholeOut);
+		for (std::size_t offset = 0; offset < input.size(); offset += 521)
+		{
+			part.clear();
+			const std::size_t n = std::min<std::size_t>(521, input.size() - offset);
+			chunked.Process(input.data() + offset, n, part);
+			chunkedOut.insert(chunkedOut.end(), part.begin(), part.end());
+		}
+		Expect(wholeOut.size() == chunkedOut.size() && wholeOut.size() > 12000,
+			"rebased polyphase resampler preserves exact output length across chunks");
+		for (std::size_t i = 0; i < wholeOut.size(); ++i)
+		{
+			Expect(wholeOut[i].i == chunkedOut[i].i && wholeOut[i].q == chunkedOut[i].q,
+				"rebased polyphase resampler is bit-identical across chunk boundaries");
+		}
+	}
+
 	std::cout << "audio signal core tests passed\n";
 	return 0;
 }

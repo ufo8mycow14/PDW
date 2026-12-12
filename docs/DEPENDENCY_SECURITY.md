@@ -22,6 +22,13 @@ Playwright is an optional development test tool, not installed by Setup.
 | Receiver and audio integrations | [Airspy](https://airspy.com/download/), [VB-Audio](https://vb-audio.com/Cable/), [RTL-SDR Blog](https://github.com/rtlsdrblog/rtl-sdr-blog/releases), [Zadig](https://zadig.akeo.ie/) and [libwdi](https://github.com/pbatard/libwdi/releases). | SDR# production 1921, beta 1922; VB-CABLE Windows Pack 46 is now listed. No automatic driver change. Keep Pack 45 as the previous test reference. Retain the x86 receiver 1.4.0 with matching source and Zadig 2.9/libwdi 1.5.1 until refreshed hardware, licensing and packaging acceptance, including receiver 1.4.1. |
 | MySQL ODBC | [Official tags](https://github.com/mysql/mysql-connector-odbc/tags) list 26.10.0. Checked [Oracle security notices](https://www.oracle.com/security-alerts/) and [December update](https://www.oracle.com/security-alerts/cspudec2026.html). The download and release-note pages returned HTTP 403 to the reviewer. | No driver shipped. Verify current vendor remediation, architecture, credentials and a disposable DSN before enabling. No claim about the installed driver. |
 
+The native monitor, search and reassembly changes use the existing C++ and
+Windows APIs. No new runtime, web font, CDN, service or receiver DLL is needed.
+The empty shipped INI is checked again on the immutable package input; no
+alternate tuned profile is staged. The browser fixture and Node.js are test
+tools only. Legacy operator SMTP credentials remain a compatibility exception
+under [the secure engineering rule](PROJECT_RULES.md#secure-engineering-rule).
+
 Remaining gates: exact-commit dual CI, source and package integrity, supported
 Windows servicing, Setup, signatures, Defender, live integrations and physical
 device checks. See `HANDOVER.md` for observed builds and tests.

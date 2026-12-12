@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <vector>
 
 #include "audio_capture_core.h"
@@ -105,8 +106,10 @@ private:
 	bool ProcessOneBlock();
 	void ServiceTickIfDue(ULONGLONG& nextTick);
 	void CleanupJoinedThread();
+	bool StopLocked(bool drainQueuedAudio);
 	void ClearQueuedBlocksLocked(bool countAsReset);
 
+	std::mutex lifecycle_;
 	mutable CRITICAL_SECTION lock_;
 	std::vector<Slot> slots_;
 	const std::size_t capacity_;

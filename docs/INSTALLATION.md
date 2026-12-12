@@ -69,13 +69,11 @@ then guides the user through:
 
 1. an installation folder under `%LOCALAPPDATA%\Programs\PDW` by default;
 2. x64 or Win32 compatibility selection on 64-bit Windows;
-3. for a new settings file only, Standard PDW settings (the default) or the
-   optional SDR# + VB-Audio Cable Adelaide FLEX profile;
-4. confirmation that the application, `PDW.INI`, Capcode Directory, receivers, WAV
+3. confirmation that the application, `PDW.INI`, Capcode Directory, receivers, WAV
    files, and logs remain together in that PDW installation folder;
-5. Start Menu, optional Desktop, and optional delayed Windows-startup
+4. Start Menu, optional Desktop, and optional delayed Windows-startup
    shortcuts; and
-6. a final option to launch PDW.
+5. a final option to launch PDW.
 
 Use x64 with Windows audio, `rtl_tcp`, and matching x64 receiver DLLs. Choose
 Win32 compatibility for the bundled x86 RTL-SDR library or another x86-only
@@ -86,23 +84,23 @@ Telnet, or Windows notification output. It never copies passwords into its log.
 Existing supported credentials remain available through Windows Credential
 Manager for the same Windows user.
 
-The Adelaide FLEX choice changes only the documented local-input, decoder and
-slicer keys in
-the new `PDW.INI`. SDR# and VB-Audio Cable are separate, operator-installed
-products; Setup neither installs nor configures them. A pre-existing `PDW.INI`
-always wins, so upgrades skip the profile choice and never replace current
-settings. Existing and portable users can instead review and explicitly apply
-the same preset from **Settings > Radio and Signal Sources > Apply Adelaide
-FLEX...**. PDW requires one unambiguous active VB-Cable endpoint and saves its
-stable Windows identity; a missing or ambiguous saved endpoint fails closed
-instead of silently selecting another recording device.
+The fresh profile contains only the `[PDW]` heading. No input is active and
+no frequency or regional preset is supplied. For unattended installation omit
+`/PROFILE`; `standard` remains accepted for compatibility. Other values fail
+instead of configuring a station. A pre-existing `PDW.INI` always wins.
 
-The clean-install profile contains only its audited differences from Standard.
-The in-app action is intentionally a complete known-good reset of local-input,
-decoder and Custom-slicer values for this named workflow. PDW shows every group
-that will change, defaults the confirmation to No, probes the exact endpoint
-before writing, and preserves a verified byte-exact `PDW.INI` backup. It is not
-an automatic migration and it does not touch Capcode Directory or filter data.
+1. Start PDW. Open **Source** and select a signal source. Until you choose
+   one, **Apply** and **OK** are disabled. Detecting hardware is not consent
+   to start it.
+2. For a direct or network receiver, enter the authorised frequency in Hz
+   (digits only, 100,000 to 2,000,000, subject to hardware limits). For local
+   audio, serial ports and slicers use **Interface** to select your device.
+3. Select **Apply**. It applies the displayed selection, not a hidden preset.
+   Reopen the dialog to check the signal and decoder counters. Enable logging,
+   retention and external outputs separately only where appropriate.
+
+SDR# and VB-Audio Cable are operator-installed. See the [audio endpoint
+guide](SDRSHARP_VBCABLE_PROFILE.md) for existing saved profiles.
 
 Setup does not offer a separate settings or data location. To bring settings
 from another portable or installed copy, finish installation and use
