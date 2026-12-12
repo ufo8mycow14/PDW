@@ -1,10 +1,29 @@
 # Dependency and security review
 
-Reviewed: 12 December 2026 (v6.0.0 source candidate)
+Reviewed: 13 December 2026 (v6.0.0 source candidate)
 
 This record must be refreshed from official upstream release and security
 pages before each PDW release. A newer version is not adopted until it passes
 the complete Win32 and x64 gates and preserves legacy support.
+
+## 13 December 2026 decoder follow-up
+
+The final-word check and its counters use the existing decoder, C++ standard
+library and Windows controls. No new dependency, distribution host, service,
+permission or stored message field was introduced. Rechecked the official
+release and security references linked in the candidate review below. The
+curl 8.24.0 page listed no published vulnerabilities. The OpenSSL 3.5 notices
+reviewed name affected ranges ending before 3.5.10. The libssh2 repository
+listed 1.11.1 and no published advisories. Retain the existing pins. These
+are supplier observations, not proof of no vulnerabilities.
+
+Keep the Windows-serviced APIs, v145 CI, Inno 6.7.4 and existing external
+integration boundaries. The VS December update page lists 18.13.0; a local
+v143 analysis does not establish the CI image patch level. Keep the separate
+receiver 1.4.1 hardware review and the operator-managed Apprise and ODBC
+checks open. No live accounts or receiver drivers were changed. Both native
+targets passed the local transfer fixture, including revoked certificates,
+incorrect hostnames and mismatched SSH keys.
 
 ## 12 December 2026 candidate review
 

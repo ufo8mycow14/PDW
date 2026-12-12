@@ -262,7 +262,8 @@ try {
                         $health.textDuplicates -ne 0 -or $health.expiredFirst -ne 0 -or $health.expiredLater -ne 0 -or
                         $health.textConflicts -ne 0 -or $health.textCapacity -ne 0 -or $health.textResets -ne 0 -or
                         $health.kFourBit -ne $fourBitRepairs -or $health.kSuspect -ne 0 -or
-                        $health.signatureRepairs -ne $signedRepairs -or $health.signaturePairs -ne $pairRepairs -or $health.signatureConflicts -ne 0) {
+                        $health.signatureRepairs -ne $signedRepairs -or $health.signaturePairs -ne $pairRepairs -or
+                        $health.signatureEndings -ne [int][bool]$SignatureFrames -or $health.signatureConflicts -ne 0) {
                         throw 'Numbered-message and correction diagnostics did not match the synthetic input.'
                     }
                     $repairs = if ($AdjacentFrames) { 2 } else { $signedRepairs }

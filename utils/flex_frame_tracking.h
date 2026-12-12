@@ -20,7 +20,7 @@ struct ReceptionCounters
 	std::atomic<unsigned long> weakSync{0}, recoveredBurst{0}, recoveredBlocks{0}, correctedAdjacent{0};
 	std::atomic<unsigned long> kMatched{0}, kRepaired{0}, kFailed{0};
 	std::atomic<unsigned long> recoveredVectors{0}, kFourBit{0}, kSuspect{0};
-	std::atomic<unsigned long> signatureRepairs{0}, signaturePairs{0}, signatureConflicts{0};
+	std::atomic<unsigned long> signatureRepairs{0}, signaturePairs{0}, signatureEndings{0}, signatureConflicts{0};
 	std::atomic<unsigned long> badBlocks{0}, badVectors{0}, badAddresses{0}, badHeaders{0};
 	std::atomic<unsigned long> starts{0}, continuations{0}, completed{0}, conflicts{0}, duplicates{0};
 	std::atomic<unsigned long> changedStarts{0}, reuseCandidates{0}, reusedPairs{0};

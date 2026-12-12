@@ -179,14 +179,20 @@ the established compatibility behaviour.
 The S field is a seven-bit additive checksum over the whole message, not a
 digital signature ([TI SPRA193, §2.4, p. 28](https://www.ti.com/lit/ml/spra193/spra193.pdf#page=28)).
 For this extra recovery path PDW requires a nonzero S, printable ASCII,
-damage away from the signature and final padding, and a
-standalone message or an expected final fragment. Trailing ETX/NUL fill is
-excluded. A buffered prefix contributes only a seven-bit sum from matching,
+an intact signature word and a standalone message or an expected final
+fragment. A buffered prefix contributes only a seven-bit sum from matching,
 verified fragments, never the text of another message. A stale, truncated,
 tentative, out-of-order pending or differently keyed prefix cannot authorise
 the correction. PDW requires exactly one replacement that satisfies both
 checks. For one unreadable odd-parity word it can resolve a tie between
 three-bit corrections; for one even-parity word it checks the four-bit candidates.
+
+When only the **last word** is damaged, the same rule applies to all three
+character positions. K includes the actual fill bytes. S excludes trailing
+ETX or NUL. A candidate with text after a terminator, padding in an interior
+word or a non-printable text character cannot resolve a tie. A word containing
+the signature itself cannot use this recovery. PDW never fabricates the
+ending of a transmission that did not arrive. See the [ending tests](REPOSITORY_AUDIT.md#damaged-final-words).
 
 If **two** unreadable text words each have three-bit candidates and K cannot
 choose between pairs, PDW compares the combined seven-bit sum of the two
@@ -201,6 +207,8 @@ because a sender uses a different signature or padding convention.
 
 `signaturePairs` counts two-word repairs using both checks. Each repaired
 pair contributes **one** to `signatureRepairs` and `kRepaired`, not two.
+`signatureEndings` counts last-word repairs using both checks. Like
+`signaturePairs` it is included in `signatureRepairs`.
 `signatureRepairs` and `kFourBit` are overlapping subsets of `kRepaired`;
 do not add them to each other or to the total.
 `signatureConflicts` counts K matches withheld from assembly. Even these checks
@@ -390,12 +398,13 @@ It requires both sync recoveries, one block and one pointer recovery,
 two exact K repairs, two matched checks, two exact joined
 rows in order, one POCSAG control row and no pending or incomplete parts.
 `receiver-native-signature-recovery` uses the same expected rows but inserts
-four-bit errors in the final FLEX fragment and a separate numbered message,
+four-bit errors in the last word of the final FLEX fragment and an interior
+word of a separate numbered message,
 plus three bits of damage in each of two words of the remaining numbered
 message. All three affected fragments need
 the whole-message check. The native UI and the diagnostic reader must each
 report three signature repairs and no conflicts. The four-bit count is two;
-the two-word count is one.
+the last-word and two-word counts are one each.
 Live-network acceptance still
 requires licensed, synthetic, or redacted recordings; private pager traffic
 must not be committed.

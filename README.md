@@ -78,7 +78,10 @@ from independently checked frames. **FLEX alpha checks** shows how many
 received fragments passed, including unique repairs of one or two damaged
 words. **Message pointers** shows vectors recovered without guessing an address.
 The **Whole-message check** can select a unique repair of two damaged text
-words together. It counts a pair once. A conflicting correction stays incomplete
+words together. It counts a pair once. **Final words repaired using both checks**
+counts repairs of the last word, including endings with trailing ETX or NUL.
+It is a subset of the whole-message repairs, not an extra message count.
+A conflicting correction stays incomplete
 and does not count as a pass even if the fragment checksum matches. The percentage
 cannot measure missing transmissions or guarantee character accuracy.
 **Reused numbers** counts changed starts, candidates checked again and verified
@@ -130,7 +133,10 @@ flowchart LR
     Decode -->|Eligible FLEX alpha| Integrity
     Decode -->|Clipped FLEX body| Incomplete[Mark incomplete]
     Integrity -->|One or two tied words or isolated four-bit damage| Whole[Check complete message signature if available]
-    Whole -->|Unique correction| Join[Optional FLEX and numbered text assembly]
+    Whole -->|Damaged final word| Ending{Unique match with valid trailing fill?}
+    Ending -->|Yes| Join[Optional FLEX and numbered text assembly]
+    Ending -->|No| Incomplete
+    Whole -->|Unique interior correction| Join
     Whole -->|Conflicting evidence| Incomplete
     Integrity -->|Unambiguous| Join
     Join -->|Recently completed number| Replay{Distinct verified pair?}

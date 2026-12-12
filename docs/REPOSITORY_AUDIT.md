@@ -37,6 +37,40 @@ parity, wrong timing, excess damage, disabled mode, invalid block or reset.
 before using dynamic control handles. Neither change adds an endpoint or
 requires a new service. The release package still requires a clean checkout.
 
+### Damaged final words
+
+`0b4b630` excluded the final text word from the whole-message check. A
+four-bit error can look like a two-bit BCH correction and still pass K.
+The x64 baseline returned 450 wrong words as complete in the controlled
+sweep. Checking the full three-character word with the same padding rules as
+the undamaged text now withholds those conflicts rather than overwriting a
+word that passes K.
+
+`flex-fragment-integrity` covers every three-bit and four-bit mask on the
+last word of each of four fixed synthetic messages. Each case compares the
+result against the original 21 bits, including padding. The first two
+messages have the same last word but different contexts. These are not
+independent samples of live traffic.
+
+| Ending | Masks | Baseline exact | Exact with S | Withheld | Wrong with S |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Expected final fragment, ETX | 40,920 | 22,298 | 40,800 | 120 | 0 |
+| Numbered second part, ETX | 40,920 | 22,298 | 40,800 | 120 | 0 |
+| Numbered first part, no fill | 40,920 | 19,945 | 40,605 | 315 | 0 |
+| Expected final fragment, NUL fill | 40,920 | 23,461 | 40,830 | 90 | 0 |
+| Total | 163,680 | 88,002 | 163,035 | 645 | 0 |
+
+The 645 withheld words include all 450 competing K matches. The test also
+checks 496 two-bit patterns per case with an already correct BCH result,
+padding bounds, missing prefix, uncertain header and unverified frame.
+A direct-symbol collision must not complete a join. The ten modulated IQ
+pairs exercise noise, frequency offsets, inversion and input chunk boundaries.
+`receiver-native-signature-recovery` requires the exact two joined rows and
+control, one ending repair and no incomplete rows in its positive fixture.
+No new endpoint, receiver setting or retained traffic is required. These
+tests cannot count missed transmissions, prove unrelated payloads correct
+or measure the on-air success rate.
+
 ### Reused FLEX numbers and missing numbered starts
 
 Before the change, `flex-adjacent-frame-continuation` lost the second of two

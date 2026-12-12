@@ -1,5 +1,30 @@
 # PDW v6.0.0 2026 Release handover
 
+## FLEX endings — 13 December 2026
+
+Run `flex-fragment-integrity` and `receiver-native-signature-recovery` on both
+targets. The [ending sweep](docs/REPOSITORY_AUDIT.md#damaged-final-words)
+must restore 163,035 exact words and withhold 645 with no wrong words. The
+native fixture must show one final-word repair within three whole-message
+repairs. A clean control must not increase `signatureEndings`.
+
+Both developer Release builds passed 58/58 CTest cases, including the
+synthetic receiver, settings, blank profile and filtering checks. Both built
+the optional audio smoke targets, passed the 18 loopback transfer checks and
+passed the browser fixture at eight widths in both themes. Reanalysis of
+the changed native code and fixture passed after clarifying an existing
+conditional in the IQ generator. The staged inventory before this note
+checked 416 Git blobs, 350 text files, 136 translation units on each target
+and 62 local documentation links. Automated inventory and these samples do
+not certify every function, AAA conformance or hardware acceptance. Use clean
+CI artifacts for installation, never the developer working-tree images.
+
+For field checks compare changes in accepted and incomplete rows, pending
+sets, release causes, repairs, conflicts and dropped samples. Never use
+synthetic percentages, a passing K check or raw signal quality as the live
+success rate. An independent, authorised reference is needed to count missed
+transmissions and compare complete text. Preserve receiver settings on upgrade.
+
 ## Reused FLEX numbers — 13 December 2026
 
 Run `flex-adjacent-frame-continuation`, `flex-fragment-reassembly` and
