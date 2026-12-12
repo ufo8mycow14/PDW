@@ -240,6 +240,40 @@ if ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes($dtdOutput)) -cne
     throw 'Explicit replacement did not publish the new candidate CSV.'
 }
 
+foreach ($scenario in 'temporary','persistent','changed') {
+    $protectedOutput = Join-Path $root "$scenario.csv"
+    [IO.File]::Copy($rssOutput,$protectedOutput)
+    $original = [IO.File]::ReadAllText($protectedOutput)
+    $lock = [IO.File]::Open($protectedOutput,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    $state = [pscustomobject]@{ Waits = 0; Failed = $false }
+    & {
+        function Start-Sleep([int]$Milliseconds) {
+            if ($Milliseconds -le 0 -or ++$state.Waits -gt 4) { throw 'Unexpected candidate retry delay.' }
+            if ($scenario -ne 'persistent') { $lock.Dispose() }
+            if ($scenario -eq 'changed') { [IO.File]::WriteAllText($protectedOutput,'Not a candidate') }
+        }
+        try {
+            $null = & $generator -MessagesCsvPath $localReferenceFeed -ReferenceCsvPath $referenceFeed `
+                -OutputPath $protectedOutput -ReplaceOutput
+        } catch {
+            $cause = $_.Exception.GetBaseException()
+            if ($scenario -eq 'temporary') { throw }
+            if ($scenario -eq 'persistent' -and ($cause -isnot [IO.IOException] -or ($cause.HResult -band 65535) -notin 32,33,1175)) { throw }
+            if ($scenario -eq 'changed' -and $cause.Message -notmatch 'Not a candidate-format CSV') { throw }
+            $state.Failed = $true
+        } finally { $lock.Dispose() }
+    }
+    $expectedOutput = switch ($scenario) {
+        'temporary' { [IO.File]::ReadAllText($referenceOutput) }
+        'persistent' { $original }
+        'changed' { 'Not a candidate' }
+    }
+    if (!$state.Waits -or $state.Failed -ne ($scenario -ne 'temporary') -or
+        [IO.File]::ReadAllText($protectedOutput) -cne $expectedOutput -or [IO.Directory]::GetFiles($root,'*.tmp').Length) {
+        throw "Unsafe handling of $scenario candidate file lock."
+    }
+}
+
 $refreshLocal = Join-Path $root 'refresh-local.csv'
 Write-HistoryCsv $refreshLocal @(
     [pscustomobject]@{ Received = '2026-11-27T08:00:00Z'; Protocol = 'POCSAG'; Capcode = '0090001'; Message = 'First batch stable text' },
@@ -256,7 +290,8 @@ $refreshOutput = Join-Path $root 'refresh-candidates.csv'
 $refreshState = [pscustomobject]@{ Pass = 0; Stopped = $false }
 & {
     function Start-Sleep {
-        param([int]$Seconds)
+        param([int]$Seconds,[int]$Milliseconds)
+        if ($Milliseconds) { Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $Milliseconds; return }
         $refreshState.Pass++
         if ($refreshState.Pass -eq 1) {
             Write-HistoryCsv $refreshReference @(

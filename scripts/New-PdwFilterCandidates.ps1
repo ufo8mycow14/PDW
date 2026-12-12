@@ -248,12 +248,31 @@ foreach ($inputPath in $inputs) {
     if ($inputPath -and (Get-PdwInputPath $inputPath) -eq $destination) { throw 'Output must not be an input file.' }
 }
 $columns = 'protocol,address,display_name,agency,color,notes,enabled,filter_type,match_text,filter_label,reject,match_exact,show_label,command_enabled,monitor_only,email_enabled,separate_file_enabled,separate_file_1,separate_file_2,separate_file_3,wave_number,label_color,hit_counter,last_hit_date,last_hit_time,filter_enabled,output_routing_configured,output_routes,agency_label_position'
-if ([IO.File]::Exists($destination)) {
-    if (-not $ReplaceOutput) { throw 'Output already exists. Choose a new path or explicitly use -ReplaceOutput.' }
+function Assert-PdwCandidateFormat {
     $reader = [IO.File]::OpenText($destination)
     try {
         if ($reader.ReadLine() -cne $columns) { throw 'Not a candidate-format CSV; refusing to replace the existing file.' }
     } finally { $reader.Dispose() }
+}
+
+if ([IO.File]::Exists($destination)) {
+    if (-not $ReplaceOutput) { throw 'Output already exists. Choose a new path or explicitly use -ReplaceOutput.' }
+    Assert-PdwCandidateFormat
+}
+
+function Replace-PdwCandidates([string]$TempPath) {
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            Assert-PdwCandidateFormat
+            [IO.File]::Replace($TempPath,$destination,[NullString]::Value)
+            return
+        } catch [IO.IOException] {
+            $code = $_.Exception.GetBaseException().HResult -band 65535
+            if ($attempt -ge 4 -or $code -notin 32,33,1175 -or
+                ![IO.File]::Exists($TempPath) -or ![IO.File]::Exists($destination)) { throw }
+            Start-Sleep -Milliseconds (50 * ($attempt + 1))
+        }
+    }
 }
 
 function Join-PdwMessages {
@@ -325,7 +344,7 @@ function Update-PdwCandidates([bool]$MayReplace) {
             }
         } finally { $writer.Dispose() }
         if ($MayReplace -and [IO.File]::Exists($destination)) {
-            [IO.File]::Replace($tempPath,$destination,[NullString]::Value)
+            Replace-PdwCandidates $tempPath
         } else { [IO.File]::Move($tempPath,$destination) }
     } finally {
         if ([IO.File]::Exists($tempPath)) { [IO.File]::Delete($tempPath) }

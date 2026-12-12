@@ -4,6 +4,7 @@
 
 **13 December 2026 — source candidate, not a signed release**
 
+- `fix(filters)`: retry transient Windows candidate CSV replacement errors, revalidate the destination on each attempt and preserve the previous output on persistent contention.
 - `fix(flex)`: keep verified message starts and endings when the only competing layout points inside its own control words. Leave disputed header bits unknown.
 - `test(flex)`: cover both candidate orders, conflicting alternatives, 79,360 damaged headers and the native path from a damaged start to a paired ending.
 - `feat(reader)`: open the newest message with Ctrl+Shift+M or read a selected Find result. Navigate whole entries at 100–250% without enabling History or losing the selection when traffic arrives.

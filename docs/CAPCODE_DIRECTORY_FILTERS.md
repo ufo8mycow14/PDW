@@ -171,6 +171,11 @@ The result is a private, UTF-8 Capcode Directory CSV, **not** a change to the li
 It contains names and identifiers but not message bodies. Keep it out of public artefacts and
 spreadsheet auto-formatting. Run again with a new output path for the next window;
 `-ReplaceOutput` explicitly replaces an earlier result rather than accumulating it.
+When Windows temporarily blocks replacement, the generator waits up to four
+times (500 ms total) and checks the destination's candidate header again on
+each attempt. A persistent lock or changed header stops the update. It never
+deletes the previous CSV to force a replacement. Close the program holding
+the file or choose another output path.
 
 Review the names and use **Capcode Directory and Filters → Add missing...** in a build with
 that button. It inserts new rules only and leaves existing names, dormant rules and counters
