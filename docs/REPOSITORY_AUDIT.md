@@ -59,6 +59,31 @@ has 4,900 unique exact repairs and 60 ties; the text word has 4,821 exact
 repairs and 139 ties. All 199 ties must produce incomplete delivery with
 no active join. These are fixed test vectors, not a network error model.
 
+### Paired word and block recovery
+
+The old single-word path failed the first paired-damage trial. The new
+candidate lists are fixed size. Extended BCH codewords have distance at least
+six, so two distinct three-bit corrections cannot share a bit. At most ten
+disjoint triples fit in a 32-bit word. The two-word check therefore compares
+at most 100 pairs and returns neither replacement on a tie. In 4,096 seeded
+cases on the x64 development build, 3,694 were exact and 402 were ambiguous.
+The synthetic block-header sweep produced 4,008 exact recoveries and 952
+withheld results in 4,960 trials. Neither sweep produced a wrong repair. These
+tests deliberately inject three errors per affected word; they do not bound
+the chance of a checksum collision on arbitrary interference.
+
+Block-header recovery is independent of body repair. Tests reject a corrected
+frame information word, an unreadable address or vector, a bad extent, a
+wrong body checksum, a body requiring another repair and Group Mode. No new
+dependency, destination, record field or incoming endpoint was introduced.
+The diagnostic reader requests 2 KiB to accommodate growing counters. The
+publisher also accepts the older 1 KiB observer used by the idle-IQ test.
+
+Both incremental MSVC `/analyze` builds reported 15 C6244, five C6246 and
+11 C28159 diagnostics each, none on the changed lines. These shadowing and
+clock-API advisories remain in the surrounding legacy code. An incremental
+analysis does not establish that unrelated code has become warning-free.
+
 ### Defensive review by OWASP Top 10:2025 category
 
 The [OWASP categories](https://owasp.org/Top10/2025/) organise the review;

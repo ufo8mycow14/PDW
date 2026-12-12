@@ -11,6 +11,25 @@
 
 namespace pdw { namespace display {
 
+inline std::string MessageSummary(const std::string& message)
+{
+	std::string summary;
+	summary.reserve(message.size());
+	bool space = false;
+	for (char character : message)
+	{
+		if (character == ' ' || character == '\r' || character == '\n' || character == '\t')
+		{
+			space = !summary.empty();
+			continue;
+		}
+		if (space) summary.push_back(' ');
+		summary.push_back(character);
+		space = false;
+	}
+	return summary;
+}
+
 struct PaneSurface
 {
 	char* text;
@@ -28,6 +47,7 @@ class PaneHistory
 		std::uint64_t id = 0;
 		int firstIndent = 0, bodyStart = 0, wrapIndent = 0;
 		bool wrapWords = false;
+		bool endsMessage = false;
 	};
 	struct Row { const Line* line; int begin, end, indent; };
 	struct Anchor { std::uint64_t id; int offset; };
@@ -87,20 +107,26 @@ class PaneHistory
 	}
 
 public:
-	std::vector<std::string> RecentLines(std::size_t limit, std::size_t byteBudget) const
+	std::vector<std::string> RecentMessages(std::size_t limit, std::size_t byteBudget) const
 	{
 		std::vector<std::string> snapshot;
 		snapshot.reserve((std::min)(limit, lines_.size()));
+		std::string message;
 		for (auto line = lines_.begin(); line != lines_.end() && limit; ++line)
 		{
-			if (line->cells.empty()) continue;
-			if (line->cells.size() > byteBudget) break;
-			byteBudget -= line->cells.size();
+			const auto bytes = line->cells.size() + (line->endsMessage ? 0u : 2u);
+			if (bytes > byteBudget) break;
+			byteBudget -= bytes;
+			for (const auto& cell : line->cells) message.push_back(cell.text);
+			if (!line->endsMessage)
+			{
+				message += "\r\n";
+				continue;
+			}
+			if (message.empty()) continue;
+			snapshot.push_back(std::move(message));
+			message.clear();
 			--limit;
-			snapshot.emplace_back();
-			auto& text = snapshot.back();
-			text.reserve(line->cells.size());
-			for (const auto& cell : line->cells) text.push_back(cell.text);
 		}
 		return snapshot;
 	}
@@ -156,7 +182,12 @@ public:
 	{
 		batching_ = false;
 		if (message_.empty()) return 0;
-		if (separator_) message_.emplace_back();
+		message_.back().endsMessage = true;
+		if (separator_)
+		{
+			message_.emplace_back();
+			message_.back().endsMessage = true;
+		}
 		separator_ = false;
 		const auto previous = sequence_;
 		for (auto part = message_.rbegin(); part != message_.rend(); ++part)

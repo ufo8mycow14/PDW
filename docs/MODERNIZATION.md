@@ -13,7 +13,7 @@ publishing them. These led to three changes:
 
 | Need | Implementation | Trade-off |
 | --- | --- | --- |
-| Follow two feeds without a falling or partially painted row | Batch each routed block, prepend to a bounded circular view, copy a coherent viewport for painting. Store logical lines separately for wrapping and Find. | Oldest rows age out. A user reading older traffic stays anchored until the row is evicted. |
+| Follow two feeds without a falling or partially painted row | Batch each routed block, prepend to a bounded circular view, copy a coherent viewport for painting. Preserve message boundaries across source lines and wrap only for display. | Oldest rows age out. A reader stays anchored until the row is evicted. Find excludes blocks whose last line has aged out. |
 | Separate reception issues from software buffering | Keep FLEX headers and explicit numbering in separate bounded state machines. Carry original, joined and incomplete state through one routing path. Show queue and assembly counters without retaining message text. | Only matching parts complete immediately. A missing part remains pending until timeout, conflict, reset or shutdown. |
 | Review incidents without a service or another database | Share typed time and assembly predicates between native History, export and the opt-in loopback API. Embed the browser assets in the native executable. | Find works without storage; long-term review requires explicit retention. The browser never controls capture. |
 

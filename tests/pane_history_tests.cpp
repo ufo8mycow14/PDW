@@ -141,7 +141,7 @@ int main()
 	const auto widePixels = Render(monitor);
 	monitor.history.Resize(monitor.surface, 14, -1);
 	Check(monitor.Rows() == std::vector<std::string>{"T=0 alpha", "    bravo", "    charlie", "    delta"}, "existing monitor text rewraps between words");
-	Check(monitor.history.RecentLines(4, 100) == wide, "search snapshot spans soft wraps without duplicate indents");
+	Check(monitor.history.RecentMessages(4, 100) == wide, "search snapshot spans soft wraps without duplicate indents");
 	Check(monitor.surface.colors[Fixture::stride] == 2 && monitor.surface.colors[Fixture::stride + 4] == 7, "continuation indent and highlighted text keep their colors");
 	Render(monitor);
 	Check(filtered.history.Rows() == 1, "resizing the monitor does not change the filtered pane");
@@ -153,7 +153,7 @@ int main()
 
 	Fixture hard(16, 10);
 	hard.Append("STALE UNFINISHED");
-	Check(hard.history.RecentLines(2, 100).empty(), "snapshot excludes a pending decoder line");
+	Check(hard.history.RecentMessages(2, 100).empty(), "snapshot excludes a pending decoder line");
 	Check(hard.history.Position() > 0, "pending text recorded before ClearPending");
 	hard.history.ClearPending();
 	Check(hard.history.Position() == 0 && hard.history.Rows() == 0, "ClearPending discards unfinished pending buffer without adding a row");
@@ -165,15 +165,20 @@ int main()
 	hard.Finish(5, 16, false);
 	Check(hard.history.EndMessage(hard.surface) == 7, "publish all wrapped lines together");
 	Check(hard.Rows() == std::vector<std::string>{"ABC", "DEF", "GHI", "J", "", "KLM", "NOP"}, "long tokens, hard breaks and very narrow indents");
+	Check(hard.history.RecentMessages(1, 20) == std::vector<std::string>{"ABCDEFGHIJ\r\n\r\nKLMNOP"},
+		"search must return a complete message with its explicit line breaks");
+	Check(hard.history.RecentMessages(20, 19).empty(), "snapshot budget cannot split a message");
+	Check(MessageSummary(hard.history.RecentMessages(1, 20).front()) == "ABCDEFGHIJ KLMNOP" &&
+		MessageSummary("   One \r\n  two\tthree  ") == "One two three", "search can span line breaks and padding");
 	hard.history.Resize(hard.surface, 40, -1);
 	Check(hard.Rows() == std::vector<std::string>{"ABCDEFGHIJ", "", "     KLMNOP"}, "explicit linefeeds and indent survive widening");
 	hard.Bounds();
 
 	Fixture tail(4, 48);
 	tail.Append("first"); tail.Finish(); tail.Append("second"); tail.Finish();
-	Check(tail.history.RecentLines(1, 20) == std::vector<std::string>{"second"} &&
-		tail.history.RecentLines(2, 10) == std::vector<std::string>{"second"} &&
-		tail.history.RecentLines(2, 5).empty(), "search is newest-first and does not cut a logical line");
+	Check(tail.history.RecentMessages(1, 20) == std::vector<std::string>{"second"} &&
+		tail.history.RecentMessages(2, 10) == std::vector<std::string>{"second"} &&
+		tail.history.RecentMessages(2, 5).empty(), "search is newest-first and does not cut a logical line");
 	tail.Append("0123456789ABCDEFGHIJ"); tail.Finish();
 	tail.history.Resize(tail.surface, 3, -1);
 	Check(tail.Rows() == std::vector<std::string>{"012", "345", "678", "9AB"}, "narrow view starts with the first row of the newest message");
@@ -188,6 +193,13 @@ int main()
 	}
 	Check(tail.Row(3) == "19996", "ring preserves prior rows");
 	tail.Bounds();
+	Fixture clipped(3, 20);
+	clipped.history.BeginMessage();
+	for (const auto* text : {"start", "middle", "end"}) { clipped.Append(text); clipped.Finish(); }
+	clipped.history.EndMessage(clipped.surface);
+	clipped.Append("new"); clipped.Finish();
+	Check(clipped.history.RecentMessages(4, 200) == std::vector<std::string>{"new"},
+		"an evicted message ending must not leave a misleading search result");
 
 	Fixture bounded(4, 12);
 	bounded.Append("old"); bounded.Finish(); bounded.Append("older tail"); bounded.Finish();
@@ -212,6 +224,8 @@ int main()
 		pane->Append("label", 6); pane->Finish();
 		Check(pane->Row(0) == previous, "no intermediate fragments or blank rows appear");
 		const int added = pane->history.EndMessage(pane->surface);
+		Check(pane->history.RecentMessages(1, 17) == std::vector<std::string>{"abcdefghij\r\nlabel"},
+			"a filter label belongs to its message, not to a separator or separate result");
 		Check(added == 4 && pane->Row(0) == "abcdefgh" && pane->Row(1) == "ij" && pane->Row(2) == "label" &&
 			pane->Row(3).empty() && pane->Row(added) == previous, "both panes prepend a complete ordered block before its separator");
 		Check(pane->surface.colors[pane->Offset(1)] == 5 && pane->surface.colors[pane->Offset(2)] == 6,

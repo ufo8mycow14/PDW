@@ -51,7 +51,7 @@ new arrivals. No scroll animation is required.
 | --- | --- | --- |
 | Split, Monitor or Filtered | Ctrl+1, Ctrl+2, Ctrl+3 | Select both panes or give one the full window. F11 switches single panes. Returning to Split preserves the divider setting. |
 | Focus workspace | F6 | Navigate the action strip with Tab or arrow keys. Enter or Space activates a button. Escape returns to the monitor. |
-| Find | Ctrl+Shift+F | Search a snapshot of the current pane without recording anything to disk. Choose Filtered pane or Match case, and Refresh to include new arrivals. |
+| Find | Ctrl+Shift+F | Search complete message blocks without recording to disk. A space can span a line break. Choose Filtered pane or Match case, and Refresh for new arrivals. |
 | History | Ctrl+H | Search the optional archive. Choose **Last hour** and **Incomplete** to inspect fragments, then **Joined** to review recovered chains. |
 | Reception details | Ctrl+Shift+R | Inspect pending parts, incomplete rows, frame continuity, recovered syncs and audio drops. Refresh for a new snapshot. No archive or message text is required. |
 | Hide text / Show text | Ctrl+Shift+H | Cover the panes and title in this window. Does not lock the computer, stop reception or change logs, notifications, other windows or network outputs. |
@@ -68,9 +68,11 @@ To join FLEX headers, open **Settings > Display > View and columns** and enable
 the other recipient's copy. [Timing, limits and troubleshooting](docs/FLEX_FRAGMENTS.md).
 
 **View > Reception details** separates recovered adjacent frames from recovered
-bursts. **Alpha fragment checks** shows how many FLEX text fragments matched
-their checksum, were repaired, or failed verification. Ambiguous repairs stay
-incomplete rather than creating a plausible but incorrect join.
+bursts. **Block headers** counts damaged headers and the subset recovered
+from independently checked frames. **FLEX alpha checksum** shows how many
+received fragments passed, including unique repairs of one or two damaged
+words. A failed text repair stays incomplete rather than creating a plausible
+but incorrect join. The percentage cannot measure missing transmissions.
 Missing endings, unpaired continuations and incomplete numbered messages stay
 visible inline. Signal quality is not the percentage of text decoded correctly.
 
@@ -105,14 +107,16 @@ flowchart LR
     Audio --> Worker[Bounded audio worker]
     Worker --> Decode[Native decoders]
     Legacy[Serial and legacy inputs] --> Decode
-    Decode -->|Eligible FLEX alpha| Integrity[Fragment checksum and bounded repair]
+    Decode -->|Damaged FLEX-1600 block| Block[Unique header plus independent vector and text checks]
+    Block -->|Verified| Integrity[Fragment checksum and bounded repair]
+    Decode -->|Eligible FLEX alpha| Integrity
     Integrity -->|Unambiguous| Join[Optional FLEX and numbered text assembly]
-    Integrity -->|Ambiguous| Route[Filters and routing]
+    Integrity -->|Ambiguous or unrepaired body| Route[Filters and routing]
     Decode -->|Other messages| Join
     Join -->|Original, joined or incomplete| Route
     Route --> Batch[Complete message block per destination]
     Batch --> Display[Newest-first circular pane storage]
-    Display --> Snapshot[In-memory scrollback search]
+    Display --> Snapshot[Whole-message search and multiline preview]
     Worker --> Metrics[Content-free receiver metrics]
     Decode --> Metrics
     Integrity --> Metrics
@@ -144,8 +148,9 @@ The receiver stays in-process so existing Win32 libraries, serial timing and
 offline use do not depend on a browser, service or runtime installation. The
 browser is an optional read-only client of the same archive, not a second
 decoder. Only accepted display rows increment the activity counters. Pane
-search reads at most 2,000 committed logical lines or 512 KiB; soft wrapping
-does not split a search result.
+search reads up to 2,000 committed messages within a 512 KiB snapshot. Wrapped
+text, explicit line breaks and filter labels stay together. A message cut by
+the history or snapshot limit is not returned as if it were whole.
 
 ## Build and test
 

@@ -55,6 +55,30 @@ async function checkLayout(page, width, colorScheme) {
     }
 }
 
+async function checkCompactKeyboard(page) {
+    await page.setViewportSize({ width: 320, height: 200 });
+    await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+    await page.locator('.skip').focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'results');
+    await page.locator('.skip').focus();
+    for (const expected of ['privacy', 'pause', 'refresh', 'q', 'protocol', 'hours', 'assembly', 'filtered', 'clear', 'limit', 'older']) {
+        await page.keyboard.press('Tab');
+        const focus = await page.evaluate(() => {
+            const control = document.activeElement;
+            const rect = control.getBoundingClientRect();
+            const style = getComputedStyle(control);
+            const target = control.type === 'checkbox' ? control.closest('label') : control;
+            return { id: control.id, inView: rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth,
+                outlined: style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 2,
+                sized: target.offsetWidth >= 44 && target.offsetHeight >= 44 };
+        });
+        assert.deepEqual(focus, { id: expected, inView: true, outlined: true, sized: true });
+    }
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    await page.emulateMedia({ forcedColors: 'none' });
+}
+
 async function check(browser, origin) {
     const page = await browser.newPage({ viewport: { width: 1366, height: 820 } });
     page.setDefaultTimeout(5000);
@@ -96,6 +120,7 @@ async function check(browser, origin) {
     const search = page.getByRole('searchbox', { name: 'Search' });
     await page.locator('#pause').click();
     await first.getByText('North Station').waitFor();
+    await checkCompactKeyboard(page);
     assert.equal(await page.locator('#rows tr').count(), 50);
     await page.locator('#rows tr').nth(1).getByText('Joined', { exact: true }).waitFor();
     await page.locator('#rows tr').nth(2).getByText('Incomplete', { exact: true }).waitFor();
@@ -180,6 +205,10 @@ async function check(browser, origin) {
     await page.locator('#privacy').focus();
     await page.keyboard.press('Enter');
     assert.ok(await page.locator('#workspace').isHidden());
+    assert.equal(await page.getByRole('link', { name: 'Skip to messages' }).count(), 0);
+    assert.equal(await page.getByRole('table').count(), 0);
+    assert.equal(await page.getByRole('searchbox').count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Show screen' }).count(), 1);
     assert.equal(await page.locator('#rows tr').count(), 0);
     const hiddenCount = requests.length;
     await page.waitForTimeout(3250);
@@ -187,6 +216,8 @@ async function check(browser, origin) {
     await page.keyboard.press('Enter');
     await first.getByText('9000000').waitFor();
     await page.emulateMedia({ forcedColors: 'active' });
+    assert.equal(await page.getByRole('link', { name: 'Skip to messages' }).count(), 1);
+    assert.equal(await page.locator('#mode').getAttribute('role'), 'status');
     await page.getByRole('button', { name: 'Pause live' }).click();
     assert.equal(await page.locator('#mode').innerText(), 'Paused');
     assert.deepEqual(errors, []);

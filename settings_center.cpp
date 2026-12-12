@@ -294,12 +294,23 @@ namespace
 		return TRUE;
 	}
 
+	void DrawAction(const NMCUSTOMDRAW& item);
+
 	LRESULT CALLBACK ContentProc(HWND body, UINT message, WPARAM param, LPARAM data, UINT_PTR id, DWORD_PTR)
 	{
 		switch (message)
 		{
+			case WM_NOTIFY:
+				if (data && reinterpret_cast<NMHDR*>(data)->code == NM_CUSTOMDRAW)
+				{
+					const auto& draw = *reinterpret_cast<NMCUSTOMDRAW*>(data);
+					if (draw.dwDrawStage != CDDS_PREPAINT || draw.hdr.idFrom < IDC_SC_ACTION_FIRST ||
+						draw.hdr.idFrom >= IDC_SC_ACTION_FIRST + g_visibleActions.size()) return CDRF_DODEFAULT;
+					DrawAction(draw);
+					return CDRF_SKIPDEFAULT;
+				}
+				break;
 			case WM_COMMAND:
-			case WM_DRAWITEM:
 			case WM_CTLCOLORSTATIC:
 			case WM_CTLCOLORBTN:
 			case WM_CTLCOLOREDIT:
@@ -378,7 +389,7 @@ namespace
 			if (searching ? !ContainsText(action, query) : action.page != g_selectedPage) continue;
 			const std::string label = std::string(action.title) + "\r\n" + action.description;
 			if (!CreateControl(IDC_SC_ACTION_FIRST + static_cast<int>(g_visibleActions.size()), "BUTTON",
-				label.c_str(), WS_TABSTOP | BS_OWNERDRAW))
+				label.c_str(), WS_TABSTOP | BS_PUSHBUTTON | BS_MULTILINE))
 			{
 				complete = false;
 				break;
@@ -470,6 +481,11 @@ namespace
 			GetTextExtentPoint32A(dc, label, lstrlenA(label), &extent);
 			stripWidth += extent.cx + Scale(29);
 		}
+		const HWND searchLabel = GetDlgItem(g_window, IDC_SC_LABEL);
+		char caption[80]{};
+		const int characters = GetWindowTextA(searchLabel, caption, static_cast<int>(_countof(caption)));
+		SIZE labelSize{};
+		GetTextExtentPoint32A(dc, caption, characters, &labelSize);
 		SelectObject(dc, oldFont);
 		const int available = work.right - work.left - edgeWidth - 2 * gap;
 		const int width = (std::min)(available, (std::max)(Scale(648), stripWidth + 2 * margin));
@@ -486,8 +502,9 @@ namespace
 		MoveWindow(GetDlgItem(g_window, IDC_SC_TITLE), margin, offset, compact ? inner : inner / 2, Scale(30), TRUE);
 		if (compact) offset += Scale(30);
 		const int searchLeft = compact ? margin : margin + inner / 2;
-		MoveWindow(GetDlgItem(g_window, IDC_SC_LABEL), searchLeft, offset + Scale(6), Scale(58), Scale(23), TRUE);
-		MoveWindow(g_search, searchLeft + Scale(58), offset, width - margin - searchLeft - Scale(58), Scale(30), TRUE);
+		const int fieldLeft = searchLeft + labelSize.cx + gap;
+		MoveWindow(searchLabel, searchLeft, offset + Scale(6), labelSize.cx, Scale(23), TRUE);
+		MoveWindow(g_search, fieldLeft, offset, width - margin - fieldLeft, Scale(30), TRUE);
 		offset += Scale(34);
 		char text[256] = {};
 		GetDlgItemTextA(g_window, IDC_SC_SUBTITLE, text, sizeof(text));
@@ -533,14 +550,13 @@ namespace
 		g_layingOut = false;
 	}
 
-	void DrawItem(const DRAWITEMSTRUCT& item)
+	void DrawAction(const NMCUSTOMDRAW& item)
 	{
-		const int index = static_cast<int>(item.CtlID) - IDC_SC_ACTION_FIRST;
-		if (index < 0 || index >= static_cast<int>(g_visibleActions.size())) return;
-		RECT bounds = item.rcItem;
-		HDC dc = item.hDC;
+		const auto index = item.hdr.idFrom - IDC_SC_ACTION_FIRST;
+		RECT bounds = item.rc;
+		HDC dc = item.hdc;
 		const int saved = SaveDC(dc);
-		const bool pressed = (item.itemState & ODS_SELECTED) != 0;
+		const bool pressed = (item.uItemState & CDIS_SELECTED) != 0;
 		const bool contrast = PdwThemeIsHighContrast();
 		const COLORREF fill = pressed ? (contrast ? GetSysColor(COLOR_HIGHLIGHT) : PdwThemeAccentColor()) : PdwThemeSurfaceColor();
 		const COLORREF ink = pressed ? (contrast ? GetSysColor(COLOR_HIGHLIGHTTEXT) : PdwThemeIsDark() ? RGB(0,0,0) : RGB(255,255,255)) : PdwThemeTextColor();
@@ -565,10 +581,15 @@ namespace
 			SetTextColor(dc, ink);
 			DrawTextA(dc, action.description, -1, &text, DT_WORDBREAK | DT_NOPREFIX);
 		}
-		if (item.itemState & ODS_FOCUS)
+		if (GetFocus() == item.hdr.hwndFrom)
 		{
 			InflateRect(&bounds, -Scale(3), -Scale(3));
-			DrawFocusRect(dc, &bounds);
+			SetDCBrushColor(dc, ink);
+			for (int edge = 0; edge < Scale(2); ++edge)
+			{
+				FrameRect(dc, &bounds, brush);
+				InflateRect(&bounds, -1, -1);
+			}
 		}
 		RestoreDC(dc, saved);
 	}
@@ -585,7 +606,6 @@ namespace
 				g_content = GetDlgItem(window, IDC_SC_BODY);
 				SetWindowSubclass(g_content, ContentProc, 1, 0);
 				SendMessage(g_search, EM_SETLIMITTEXT, 159, 0);
-				SendMessageW(g_search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Find a setting (Ctrl+F)"));
 				for (int index = 0; index < PDW_SETTINGS_PAGE_COUNT; ++index)
 				{
 					TCITEMA item = {};
@@ -611,9 +631,6 @@ namespace
 					return TRUE;
 				}
 				break;
-			case WM_DRAWITEM:
-				DrawItem(*reinterpret_cast<DRAWITEMSTRUCT*>(data));
-				return TRUE;
 			case WM_COMMAND:
 			{
 				const int id = LOWORD(param);

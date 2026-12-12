@@ -507,22 +507,129 @@ void CheckEveryTriple() {
             "Invalid vector extents reached the repair routine");
     }
 }
+void CheckPairedDamage() {
+    using pdw::flex::CheckAlphaFragment;
+    using pdw::flex::CheckResult;
+    ResetFixture(5);
+    Profile.flexFragmentReassemblyEnabled=true;
+    std::mt19937 random(160032);
+    std::array<unsigned,32> bits{};
+    for (unsigned index=0;index<bits.size();++index) bits[index]=index;
+    unsigned exact=0, ambiguous=0;
+    for (unsigned trial=0;trial<4096;++trial) {
+        const auto original=MessageFrame(trial%2);
+        const int last=2+static_cast<int>(original[2]>>14);
+        const int firstBad=trial%4<2?3:4;
+        const int secondBad=trial%8<4?firstBad+1:last;
+        std::copy(original.begin(),original.end(),phase_A.frame);
+        for (int position:{firstBad,secondBad}) {
+            const auto code=Codeword(original[position]^0x1fffffu);
+            unsigned raw=0;
+            for (unsigned bit=0;bit<32;++bit) raw|=static_cast<unsigned>(code[bit])<<bit;
+            std::shuffle(bits.begin(),bits.end(),random);
+            raw^=(1u<<bits[0])|(1u<<bits[1])|(1u<<bits[2]);
+            phase_A.damagedWords[position]=raw;
+            phase_A.frame[position]=0x400000L|((~raw)&0x1fffffu);
+        }
+        const auto check=CheckAlphaFragment(phase_A.frame,phase_A.damagedWords,3,4,last,ecs);
+        if (check.result==CheckResult::Ambiguous) {
+            ++ambiguous;
+            for (int index:{firstBad,secondBad}) Require(check.Read(phase_A.frame,index)==phase_A.frame[index],
+                "Ambiguous joint repair exposed part of a candidate");
+            const unsigned before=incompleteRows;
+            phase_A.showframe(1,2);
+            Require(incompleteRows==before+1 && !g_flexFragmentReassembler.ActiveCount(),
+                "Uncertain paired correction must not enter a join queue");
+        } else {
+            Require(check.result==CheckResult::Repaired,"Two three-bit errors lost a recoverable fragment");
+            for (int index=3;index<=last;++index) Require(check.Read(phase_A.frame,index)==static_cast<long>(original[index]),
+                "A joint repair changed the original fragment");
+            ++exact;
+        }
+    }
+    std::cout<<"Paired damage: "<<exact<<" exact, "<<ambiguous<<" ambiguous, 0 incorrect repairs"<<std::endl;
+    Require(exact>=3500 && ambiguous>0,"Joint correction coverage or ambiguity control regressed");
+    for (int extra:{0,1}) {
+        ResetFixture(5);
+        Profile.flexFragmentReassemblyEnabled=true;
+        const auto original=MessageFrame(0);
+        std::copy(original.begin(),original.end(),phase_A.frame);
+        for (int index=4;index<=5+extra;++index) phase_A.frame[index]|=0x400000L;
+        phase_A.showframe(1,2);
+        Require(incompleteRows==1 && !g_flexFragmentReassembler.ActiveCount(),
+            "Unrecoverable payload damage must not be presented as a good joined row");
+    }
+}
+void CheckDamagedBlockHeader() {
+    ResetFixture(5);
+    const auto original=MessageFrame(0);
+    std::copy(original.begin(),original.end(),phase_A.frame);
+    const auto header=Codeword(original[0]^0x1fffffu);
+    unsigned raw=0, recovered=0;
+    for (unsigned bit=0;bit<32;++bit) raw|=static_cast<unsigned>(header[bit])<<bit;
+    for (unsigned low=0;low<30;++low) for (unsigned middle=low+1;middle<31;++middle)
+    for (unsigned high=middle+1;high<32;++high) {
+        phase_A.damagedWords[0]=raw^(1u<<low)^(1u<<middle)^(1u<<high);
+        phase_A.frame[0]=0x400000L|((~phase_A.damagedWords[0])&0x1fffffu);
+        const long candidate=pdw::flex::RecoverAlphaBlock(phase_A.frame,phase_A.damagedWords,ecs,MODE_ALPHA);
+        if (candidate<0) continue;
+        Require(candidate==static_cast<long>(original[0]),"Recovery selected a different block layout");
+        ++recovered;
+    }
+    std::cout<<"Block header: "<<recovered<<" exact, "<<4960-recovered<<" withheld, 0 incorrect repairs"<<std::endl;
+    Require(recovered>3000 && recovered<4960,"Block recovery lost coverage or accepted ambiguous checksums");
+    for (int variant=0;variant<9;++variant) {
+        ResetFixture(5);
+        compareFixture=false;
+        Profile.flexFragmentReassemblyEnabled=true;
+        const int damagedPart=variant==1?1:0;
+        for (int part=0;part<2;++part) {
+            if (variant>=2 && part) break;
+            auto symbols=AdjacentFrame(part,3,20+part,0);
+            const size_t sync=part?32:256;
+            if (part==damagedPart) DamageCodeword(symbols,sync,0);
+            if (variant==2) symbols[sync+111]^=3;
+            if (variant==3) DamageCodeword(symbols,sync,1);
+            if (variant==4) DamageCodeword(symbols,sync,2);
+            if (variant==5) DamageCodeword(symbols,sync,4);
+            if (variant==6) Profile.FlexGroupMode=true;
+            if (variant==7 || variant==8) {
+                auto words=MessageFrame(part);
+                const unsigned position=variant==7?2u:4u;
+                words[position]=variant==7?WithChecksum((MODE_ALPHA<<4)|(87u<<7)|(3u<<14)):words[position]^1u;
+                const auto code=Codeword(words[position]^0x1fffffu);
+                for (unsigned bit=0;bit<32;++bit) symbols[sync+152+position+8*bit]=code[bit]?0:3;
+            }
+            for (int symbol:symbols) frame_flex(static_cast<char>(symbol));
+        }
+        if (variant<2) {
+            Require(displayedMessages.size()==1 && displayedMessages.front()=="SYNTHETIC FLEX COMPLETE" &&
+                !g_flexFragmentReassembler.ActiveCount(),"A damaged block header dropped a verified FLEX fragment");
+        } else Require(displayedMessages.empty() && !g_flexFragmentReassembler.ActiveCount(),
+            "Unverified frame, address, vector, group, extent or payload admitted a block repair");
+    }
+}
 void CheckDamagedFragmentWords() {
     messageFixture=true;
     fragmentFixture=true;
     nativeSplitFixture=true;
     CheckEveryTriple();
-    for (unsigned damagedWord:{4u,3u}) for (int damagedPart:{0,1}) {
+    CheckPairedDamage();
+    CheckDamagedBlockHeader();
+    for (bool paired:{false,true}) for (unsigned damagedWord:{4u,3u}) for (int damagedPart:{0,1}) {
         ResetFixture(5);
         compareFixture=false;
         Profile.flexFragmentReassemblyEnabled=true;
         for (int part=0;part<2;++part) {
             fixtureClockMs=1000+part*30000;
             auto symbols=AdjacentFrame(part,3,20+16*part,0);
-            if (part==damagedPart) DamageCodeword(symbols,part?32:256,damagedWord);
+            if (part==damagedPart) {
+                DamageCodeword(symbols,part?32:256,damagedWord);
+                if (paired) DamageCodeword(symbols,part?32:256,damagedWord+1);
+            }
             for (int symbol:symbols) frame_flex(static_cast<char>(symbol));
         }
-        Require(errorsByCount[3]==1,"Expected one failed BCH codeword in the fragment pair");
+        Require(errorsByCount[3]==(paired?2u:1u),"Unexpected failed BCH count in the fragment pair");
         Require(displayedMessages.size()==1 && displayedMessages.front()=="SYNTHETIC FLEX COMPLETE" &&
             !g_flexFragmentReassembler.ActiveCount(),damagedWord==3?
             "A damaged FLEX header split a delayed pair":"A damaged FLEX word corrupted the joined text");
@@ -535,8 +642,9 @@ std::vector<unsigned char> AdjacentIq() {
     std::vector<int> stream;
     for (int part=0;part<4;++part) {
         auto symbols=AdjacentFrame(part,2,24u+part,part==0?3:part==1?4:0);
-        if (part==0) DamageCodeword(symbols,256,4);
-        if (part==1) DamageCodeword(symbols,32,3);
+        if (part==0) { DamageCodeword(symbols,256,4); DamageCodeword(symbols,256,5); }
+        if (part==1) { DamageCodeword(symbols,32,3); DamageCodeword(symbols,32,4); }
+        if (part==2) DamageCodeword(symbols,32,0);
         if (part==0) for (int bit=0;bit<16;++bit) symbols[320+bit]=((0x5939u>>(15-bit))&1)?0:3;
         stream.insert(stream.end(),symbols.begin(),symbols.end());
     }

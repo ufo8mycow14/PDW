@@ -17,7 +17,7 @@ inline bool ValidControlWord(long word)
 struct ReceptionCounters
 {
 	std::atomic<unsigned long> frames{0}, discontinuities{0}, recoveredSync{0}, badFrameInfo{0};
-	std::atomic<unsigned long> weakSync{0}, recoveredBurst{0};
+	std::atomic<unsigned long> weakSync{0}, recoveredBurst{0}, recoveredBlocks{0};
 	std::atomic<unsigned long> kMatched{0}, kRepaired{0}, kFailed{0};
 	std::atomic<unsigned long> badBlocks{0}, badVectors{0}, badAddresses{0}, badHeaders{0};
 	std::atomic<unsigned long> starts{0}, continuations{0}, completed{0}, conflicts{0}, duplicates{0};
@@ -38,6 +38,7 @@ public:
 		elapsed_ = recovered ? infoDelay : 0;
 		countdown_ = 0;
 		confirmed_ = false;
+		verifiedInfo_ = false;
 	}
 
 	void Advance()
@@ -46,8 +47,9 @@ public:
 		if (countdown_) --countdown_;
 	}
 
-	void Information(int cycle, int frame)
+	void Information(int cycle, int frame, bool verified = false)
 	{
+		verifiedInfo_ = false;
 		if (cycle < 0 || cycle >= 15 || frame < 0 || frame >= 128)
 		{
 			++Reception().badFrameInfo;
@@ -55,10 +57,13 @@ public:
 			return;
 		}
 		++Reception().frames;
+		verifiedInfo_ = verified;
 		const int number = 128 * cycle + frame;
 		if (expected_ >= 0 && number != expected_) ++Reception().discontinuities;
 		expected_ = (number + 1) % (15 * 128);
 	}
+
+	bool VerifiedInfo() const { return verifiedInfo_; }
 
 	void ConfirmBlock(bool valid, bool twoLevel1600)
 	{
@@ -119,7 +124,7 @@ private:
 	static constexpr int frameSymbols = 3000;
 	static constexpr int infoDelay = 48;
 	int expected_ = -1, elapsed_ = 0, countdown_ = 0, syncErrors_ = 0;
-	bool confirmed_ = false, adjacent_ = false, inverted_ = false;
+	bool confirmed_ = false, adjacent_ = false, inverted_ = false, verifiedInfo_ = false;
 };
 
 } }

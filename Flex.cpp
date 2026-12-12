@@ -467,7 +467,7 @@ void FLEX::showframe(int asa, int vsa)
 			flexFragmentResult = pdw::flex::FragmentResult();
 			fragmentHeader = 0;
 			int rawFragment = -1;
-			bool ambiguousAlpha = false;
+			bool unreliableAlpha = false;
 			iContinuationFlag = 0;
 			cc2 = frame[j] & 0x1fffffl;	// Check if this can be the low part of a long address
 
@@ -528,7 +528,12 @@ void FLEX::showframe(int asa, int vsa)
 					strchr(Current_MSG[MSG_CAPCODE], '?') == NULL)
 				{
 					check = pdw::flex::CheckAlphaFragment(frame, damagedWords, headerIndex, w1, w2, ecs);
-					ambiguousAlpha = check.result == pdw::flex::CheckResult::Ambiguous;
+					unreliableAlpha = check.result == pdw::flex::CheckResult::Ambiguous;
+					if (check.result == pdw::flex::CheckResult::Failed)
+					{
+						for (int index = w1; index <= w2; ++index)
+							if (frame[index] > 0x3fffffl) unreliableAlpha = true;
+					}
 					auto& counters = pdw::flex::Reception();
 					if (check.result == pdw::flex::CheckResult::Matched) ++counters.kMatched;
 					else if (check.result == pdw::flex::CheckResult::Repaired) ++counters.kRepaired;
@@ -537,7 +542,7 @@ void FLEX::showframe(int asa, int vsa)
 				fragmentHeader = check.Read(frame, headerIndex);
 				iFragmentNumber = static_cast<int>((fragmentHeader >> 11) & 3);
 				iContinuationFlag = static_cast<int>((fragmentHeader >> 10) & 1);
-				const bool reassemblyEligible = Profile.flexFragmentReassemblyEnabled && !ambiguousAlpha &&
+				const bool reassemblyEligible = Profile.flexFragmentReassemblyEnabled && !unreliableAlpha &&
 					!Profile.FlexGroupMode && !bFLEX_groupmessage && capcode >= 0 &&
 					(capcode < 2029568 || capcode > 2029583) &&
 					strchr(Current_MSG[MSG_CAPCODE], '?') == NULL;
@@ -899,7 +904,7 @@ void FLEX::showframe(int asa, int vsa)
 					(pdw::flex::ShouldHoldOriginalFragment(flexFragmentResult.status) ||
 					 flexFragmentResult.heldInBuffer);
 				if (suppressOriginalFlex) SuppressCurrentMessage();
-				else if (ambiguousAlpha || rawFragment >= 0 || flexFragmentResult.status == pdw::flex::FRAGMENT_CONFLICT ||
+				else if (unreliableAlpha || rawFragment >= 0 || flexFragmentResult.status == pdw::flex::FRAGMENT_CONFLICT ||
 					flexFragmentResult.status == pdw::flex::FRAGMENT_CAPACITY_REACHED) ShowIncompleteFlexMessage(rawFragment);
 				else ShowMessage();
 				if (bFlexAssembledCopyReady)
@@ -924,6 +929,7 @@ void FLEX::showframe(int asa, int vsa)
 // format a received frame
 void FLEX::showblock(int blknum)
 {
+	extern unsigned int ecs[25];
 	int j, k, err, asa, vsa;
 	long int cc = 0;
 	static int last_frame;
@@ -982,6 +988,17 @@ void FLEX::showblock(int blknum)
 		if (k >= 0 && k < 200) frame[k] = cc;
 	}
 
+	if (blknum == 10 && flex_speed == STAT_FLEX1600 && !bReflex && !Profile.FlexGroupMode &&
+		frame[0] > 0x3fffffL && flexContinuity.VerifiedInfo())
+	{
+		const long recovered = pdw::flex::RecoverAlphaBlock(frame, damagedWords, ecs, MODE_ALPHA);
+		if (recovered >= 0)
+		{
+			frame[0] = recovered;
+			++pdw::flex::Reception().recoveredBlocks;
+			flexContinuity.ConfirmBlock(true, true);
+		}
+	}
 	vsa = (int) ((frame[0] >> 10) & 0x3f);		// get word where vector  field starts (6 bits)
 	asa = (int) ((frame[0] >> 8)  & 0x03) + 1;	// get word where address field starts (2 bits)
 
@@ -1104,7 +1121,7 @@ void frame_flex(char gin)
 {
 	extern unsigned int ecs[25];
 	flexContinuity.Advance();
-	int cer, ihd, i, nh, j, hd=0, reflex_flag=0; // te
+	int cer, i, nh, j, reflex_flag=0;
 	auto& slr = flexSyncWords;
 	static int bct, hbit;
 	double aver=0.0;
@@ -1239,20 +1256,12 @@ void frame_flex(char gin)
 
 				if (cer <= 2)
 				{
-					for (ihd = 4; ihd<8; ihd++)
-					{
-						hd = hd >> 1;
-						if (ob[ihd] == 1) hd^=0x08;
-					}
-					const int cycle = (hd & 0x0f) ^ 0x0f;
-
-					for (ihd = 8; ihd<=14; ihd++)
-					{
-						hd = hd >> 1;
-						if (ob[ihd] == 1) hd^=0x40;
-					}
-					const int frameNumber = (hd & 0x7f) ^ 0x7f;
-					flexContinuity.Information(cycle, frameNumber);
+					int information = 0;
+					for (int bit = 0; bit < 21; ++bit)
+						if (!ob[bit]) information |= 1 << bit;
+					const int cycle = (information >> 4) & 15;
+					const int frameNumber = (information >> 8) & 127;
+					flexContinuity.Information(cycle, frameNumber, cer == 0 && pdw::flex::ValidControlWord(information));
 					display_cfstatus(cycle, frameNumber);
 				}
 				else

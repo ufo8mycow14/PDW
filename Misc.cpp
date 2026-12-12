@@ -383,7 +383,7 @@ void display_show_char(PaneStruct *pane, char cin)
 std::vector<std::string> WorkspaceSnapshot(bool filtered)
 {
 	PaneDataGuard guard;
-	return HistoryFor(filtered ? &Pane2 : &Pane1).RecentLines(2000, 512 * 1024);
+	return HistoryFor(filtered ? &Pane2 : &Pane1).RecentMessages(2000, 512 * 1024);
 }
 
 int PdwPaneRowOffset(const PaneStruct* pane, int row)

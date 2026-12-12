@@ -28,14 +28,14 @@ function setStatus(text) {
 
 function showMode() {
     pause.textContent = live ? 'Pause live' : 'Resume live';
+    const label = unavailable ? 'Unavailable' : live ? 'Live' : 'Paused';
+    if (mode.textContent !== label) mode.textContent = label;
     if (unavailable) {
-        mode.textContent = 'Unavailable';
         mode.dataset.state = 'error';
         notice.textContent = live ? 'Check PDW and Message History. Retrying automatically.'
             : 'Check PDW and Message History, then select Refresh.';
         return;
     }
-    mode.textContent = live ? 'Live' : 'Paused';
     mode.dataset.state = live ? 'live' : 'paused';
 }
 
@@ -203,6 +203,7 @@ pause.addEventListener('click', () => {
 });
 privacy.addEventListener('click', () => {
     workspace.hidden = !workspace.hidden;
+    byId('skip').hidden = workspace.hidden;
     byId('cover').hidden = !workspace.hidden;
     privacy.textContent = workspace.hidden ? 'Show screen' : 'Hide screen';
     if (workspace.hidden) {
@@ -210,6 +211,12 @@ privacy.addEventListener('click', () => {
         clearPage();
         setStatus('');
     } else changePage(offset);
+});
+document.addEventListener('focusin', event => {
+    const control = event.target;
+    if (!control.matches(':is(a, input, select, button):focus-visible')) return;
+    const rect = control.getBoundingClientRect();
+    if (rect.top < 6 || rect.bottom > innerHeight - 6) control.scrollIntoView({ block: 'nearest' });
 });
 document.addEventListener('visibilitychange', () => {
     if (document.hidden) cancel();

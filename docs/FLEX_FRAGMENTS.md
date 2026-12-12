@@ -66,23 +66,40 @@ copy. Long-address vectors count the header held in the second vector word
 before limiting the payload to word 87. Short numeric messages can also use
 word 87, including when it is their only word.
 
+## Recovering a damaged block header
+
+An uncorrectable first block information word normally hides every vector in
+that phase. For two-level FLEX-1600 outside Group Mode, PDW waits for all 88
+words. It requires clean, checksum-valid frame information and a single
+three-bit BCH candidate for the block header with the right control checksum.
+It rejects a tie **before** interpreting any candidate as a layout.
+
+The restored layout must contain at least one regular short address, only
+alpha vectors, valid extra control words and valid lengths. Every vector
+must pass its own checksum and every body must pass K without a K repair.
+PDW does not repair an address or vector, or use this path to set the clock.
+`recoveredBlocks` is a subset of `badBlocks`, not additional lost frames.
+
 ## Checking the text, not just the join
 
 **View > Reception details > Alpha fragment checks** counts individual FLEX
 alphanumeric vectors, before duplicate suppression and filtering. A message
 can span several fragments, and several recipients can reference the same
-words. These counts must not be divided by the number of displayed rows.
+words. The percentage is `(matched + repaired) / (matched + repaired + failed)`
+rounded down to a tenth of a percent. With no observations it shows a waiting
+message. It is not the proportion of all transmitted messages received.
 
 - **Matched** (`kMatched`): after normal error correction, the ten-bit K
   checksum matches the control word and the entire declared body, including
   signature, terminators and padding.
-- **Repaired** (`kRepaired`): exactly one header or text word failed ordinary
-  correction. Only one three-bit change to that received 32-bit word satisfied
-  extended BCH, parity and the fragment checksum. PDW uses this result only
-  for that vector. The original failed BCH observation remains in the signal
-  counters. No address, length or vector is inferred from text.
+- **Repaired** (`kRepaired`): one or two header or text words failed ordinary
+  correction. Exactly one combination of three-bit changes per damaged word
+  satisfied extended BCH, parity and the fragment checksum. The changes are
+  used together, only for that vector. This counts one fragment even for two
+  repairs. The original failed BCH observations remain in the signal counters.
+  No address, length or vector is inferred from text.
 - **Failed** (`kFailed`): the checksum disagreed or there was no unique repair.
-  When multiple corrections fit, PDW passes the observed text through as
+  When multiple corrections fit or a body word is still bad, PDW passes the observed text through as
   incomplete and does not put it in either assembly queue. A checksum mismatch
   alone does not discard readable text or rewrite otherwise decodable words.
 
@@ -168,8 +185,9 @@ different recipient or nearby timestamp. Mismatched brackets are not markers.
    Compare with **Joined** for the same interval. Earlier versions did not flag
    every expired start or numbered half. Do not compare raw percentages across
    versions or infer that a line wrapped to the next screen row is a fragment.
-3. With History off, **Ctrl+Shift+F** searches committed logical lines without
-   enabling storage. Refresh after the timeout. Do not share operator text.
+3. With History off, **Ctrl+Shift+F** searches each committed message as one
+   result. Use a space across a line break. **Message detail** retains the
+   original lines. Refresh after the timeout. Do not share operator text.
 4. Open **View > Reception details** (`Ctrl+Shift+R`) or **Settings > Health >
    Reception details**. Refresh to compare the number still waiting with
    partials already released. A change of frame sequence can also be a pause
@@ -230,13 +248,15 @@ It also runs 1,024 seeded two-frame trials at the symbol boundary and 1,024
 invalid-header controls. A valid case must yield the exact fixture once with
 no pending parts. A negative case must not produce a header or alter polarity.
 `flex-fragment-integrity` exhausts the 4,960 three-bit patterns in each of a
-synthetic header and a text word. It also checks delayed joins, the last
+synthetic block header, fragment header and text word. It also checks 4,096
+seeded paired errors, delayed joins, the last
 padded word, non-contiguous long-address vectors, invalid extents, multiple
 bad words, even parity and the handling of ambiguous results by the decoder.
 `receiver-native-frame-recovery` feeds four modulated frames through the
 application, with a three-bit error in the initial sync, a four-bit error in
-the adjacent sync, and damaged text and continuation words. It requires both
-sync recoveries, two exact K repairs, two matched checks, two exact joined
+the adjacent sync, two damaged words in each of the first two fragments and
+a damaged block header in a third frame. It requires both sync recoveries,
+one block recovery, two exact K repairs, two matched checks, two exact joined
 rows in order, one POCSAG control row and no pending or incomplete parts.
 Live-network acceptance still
 requires licensed, synthetic, or redacted recordings; private pager traffic

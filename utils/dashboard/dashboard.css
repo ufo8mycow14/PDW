@@ -83,7 +83,7 @@ button:enabled:hover { text-decoration: underline; text-underline-offset: .2em; 
 #privacy { background: #203b54; color: #fff; border-color: #89a5bf; }
 #privacy:focus-visible { outline-color: #ffdb7b; }
 a { color: var(--accent); text-underline-offset: .22em; }
-:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; scroll-margin: .5rem; }
 .skip { position: absolute; left: 1rem; top: -10rem; padding: .7rem; background: var(--panel); z-index: 3; }
 .skip:focus { top: 1rem; }
 .filters, #results, #cover {

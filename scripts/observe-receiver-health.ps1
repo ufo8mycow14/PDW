@@ -10,9 +10,10 @@ $clock = [Diagnostics.Stopwatch]::StartNew()
 $mapping = $null
 $view = $null
 try {
-    $mapping = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew("Local\PDW.ReceiverHealth.$ProcessId",1024)
-    $view = $mapping.CreateViewAccessor(0,1024,[IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
-    $bytes = [byte[]]::new(1020)
+    $capacity = 2048
+    $mapping = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew("Local\PDW.ReceiverHealth.$ProcessId",$capacity)
+    $view = $mapping.CreateViewAccessor(0,$capacity,[IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+    $bytes = [byte[]]::new($capacity - 4)
     $lastStamp = 0
     while ($clock.Elapsed.TotalSeconds -lt $Seconds) {
         if ($process.HasExited) { throw 'The observed PDW instance exited.' }

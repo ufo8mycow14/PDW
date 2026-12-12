@@ -23,6 +23,21 @@ the lower pane held just the two matching joins in newest-first order. With
 no rules, the lower pane was empty. The Find snapshot confirmed both counts.
 These are developer-build checks, not signed-package acceptance.
 
+The paired-word recovery revision was also checked with synthetic Windows
+profiles on Windows build 26100, one 1920 by 1200 display at 96 DPI. Both
+Win32 and x64 passed Light and Dark runs. `dashboard-window` now inspects
+the Windows accessibility name, role, enabled state and keyboard-focusable
+state for ten controls across the workspace, Reception, Find and Settings.
+The workspace and Settings actions are standard push buttons with custom
+painting. A separate x64 native UI Automation check confirmed the control
+types and focusability in both themes, and Invoke on the action buttons.
+The managed `FromHandle` probe had returned a generic pane for Split; that
+probe alone is not evidence of what a screen reader will announce.
+
+The dark Search placeholder was difficult to read. The shortcut is now in
+the measured label **Search (Ctrl+F)** and persists while typing. Checked
+both dark About pages for visible version, platform, label and actions.
+
 - [ ] On the installed candidate, verify Help, keyboard focus, F6, Tab and
   arrows, Enter, Escape, Ctrl+1/2/3 and F11 in both themes and High Contrast.
 - [ ] Check that a matching lower-pane filter receives the whole block at the
@@ -76,6 +91,14 @@ the main title, About version and architecture, Settings page navigation,
 light and dark setup flow, nested history window and local read API.
 `tests/dashboard_browser.cjs` checks the embedded frontend with synthetic
 results. Neither test establishes complete accessibility conformance.
+
+Chrome 159 exercised the two embedded builds at eight widths from 320 to
+1366 CSS pixels per theme. The sampled text/background ratios were at least
+8.11:1 in Light and 8.64:1 in Dark. The 320 by 200 forced-colours check
+initially left Pause partly off screen. It now traverses eleven tab stops,
+checks visible focus and 44-pixel targets, and checks the skip destination.
+The covered state excludes the skip link, table and search field. This
+viewport exercises reflow, not the browser's actual zoom control.
 
 - [ ] Confirm the painted Settings version and **About me** layout are legible.
 - [ ] At standard and high DPI, verify the dashboard setup steps and status

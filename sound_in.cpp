@@ -736,7 +736,13 @@ void PublishReceiverHealthIfRequested()
 	snprintf(name, sizeof(name), "Local\\PDW.ReceiverHealth.%lu", GetCurrentProcessId());
 	HANDLE section = OpenFileMappingA(FILE_MAP_WRITE, FALSE, name);
 	if (!section) return;
-	char* view = static_cast<char*>(MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 1024));
+	DWORD capacity = 2048;
+	char* view = static_cast<char*>(MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, capacity));
+	if (!view)
+	{
+		capacity = 1024;
+		view = static_cast<char*>(MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, capacity));
+	}
 	if (view)
 	{
 		const auto worker = g_modernDecodeWorker.Snapshot();
@@ -751,7 +757,7 @@ void PublishReceiverHealthIfRequested()
 		volatile LONG* stamp = reinterpret_cast<volatile LONG*>(view);
 		InterlockedExchange(stamp, static_cast<LONG>(sequence - 1));
 		const auto& counts = pdw::flex::Reception();
-		const int written = snprintf(view + sizeof(LONG), 1024 - sizeof(LONG),
+		const int written = snprintf(view + sizeof(LONG), capacity - sizeof(LONG),
 			"{\"pid\":%lu,\"source\":%d,\"capture\":%d,\"paused\":%d,\"iqSeen\":%d,\"iqAgeMs\":%lu,"
 			"\"worker\":%d,\"quarantined\":%d,\"samples\":%llu,\"queue\":%zu,\"drops\":%llu,"
 			"\"resetDiscard\":%llu,\"lagMs\":%llu,\"maxLagMs\":%llu,\"rows\":%lu,\"rowAgeMs\":%lu,"
@@ -759,7 +765,7 @@ void PublishReceiverHealthIfRequested()
 			"\"joinedRows\":%lu,\"incompleteRows\":%lu,\"flexPrefixes\":%lu,"
 			"\"unmatchedContinuations\":%lu,\"numberedParts\":%lu,"
 			"\"flexFrames\":%lu,\"frameGaps\":%lu,\"recoveredSync\":%lu,\"badFrameInfo\":%lu,"
-			"\"badBlocks\":%lu,\"badVectors\":%lu,\"badAddresses\":%lu,\"badHeaders\":%lu,"
+			"\"badBlocks\":%lu,\"recoveredBlocks\":%lu,\"badVectors\":%lu,\"badAddresses\":%lu,\"badHeaders\":%lu,"
 			"\"flexStarts\":%lu,\"flexTails\":%lu,\"flexCompleted\":%lu,\"flexConflicts\":%lu,"
 			"\"flexDuplicates\":%lu,\"flexPending\":%lu,\"textPending\":%lu,"
 			"\"weakSync\":%lu,\"recoveredBurst\":%lu,\"kMatched\":%lu,\"kRepaired\":%lu,\"kFailed\":%lu}",
@@ -780,12 +786,12 @@ void PublishReceiverHealthIfRequested()
 			static_cast<unsigned long>(InterlockedCompareExchange(&g_unmatchedContinuations, 0, 0)),
 			static_cast<unsigned long>(InterlockedCompareExchange(&g_numberedParts, 0, 0)),
 			counts.frames.load(), counts.discontinuities.load(), counts.recoveredSync.load(), counts.badFrameInfo.load(),
-			counts.badBlocks.load(), counts.badVectors.load(), counts.badAddresses.load(), counts.badHeaders.load(),
+			counts.badBlocks.load(), counts.recoveredBlocks.load(), counts.badVectors.load(), counts.badAddresses.load(), counts.badHeaders.load(),
 			counts.starts.load(), counts.continuations.load(), counts.completed.load(), counts.conflicts.load(),
 			counts.duplicates.load(), counts.pending.load(), counts.pendingText.load(),
 			counts.weakSync.load(), counts.recoveredBurst.load(), counts.kMatched.load(),
 			counts.kRepaired.load(), counts.kFailed.load());
-		InterlockedExchange(stamp, written > 0 && written < 1020 ? static_cast<LONG>(sequence) : 0);
+		InterlockedExchange(stamp, written > 0 && static_cast<DWORD>(written) < capacity - sizeof(LONG) ? static_cast<LONG>(sequence) : 0);
 		UnmapViewOfFile(view);
 	}
 	CloseHandle(section);

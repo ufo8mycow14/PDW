@@ -17,6 +17,13 @@ using System.Runtime.InteropServices;
 using System.Text;
 
 public static class DashboardFixture {
+    [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr handle, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out object result);
+    public static object Accessible(IntPtr handle) {
+        Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+        object result;
+        Marshal.ThrowExceptionForHR(AccessibleObjectFromWindow(handle, 0xFFFFFFFC, ref iid, out result));
+        return result;
+    }
     private delegate bool Callback(IntPtr window, IntPtr state);
     [DllImport("user32.dll")] static extern bool EnumWindows(Callback callback, IntPtr state);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
@@ -243,6 +250,17 @@ function Find-Window([int]$Control) {
     if ($window -ne [IntPtr]::Zero) { return $window }
 }
 
+function Assert-AccessibleControl([IntPtr]$Parent, [int]$Control, [string]$Role, [string]$Name) {
+    $handle = [DashboardFixture]::GetDlgItem($Parent,$Control)
+    $roles = @{ List = 33; Edit = 42; Button = 43; CheckBox = 44 }
+    $accessible = [DashboardFixture]::Accessible($handle)
+    $state = $accessible.accState(0)
+    $nameMatches = $accessible.accName(0) -like $Name
+    if ($accessible.accRole(0) -ne $roles[$Role] -or !$nameMatches -or ($state -band 1) -or !($state -band 0x100000)) {
+        throw "Control $Control must be a keyboard-accessible $Role named '$Name'. MSAA role $($accessible.accRole(0)); state $state; name matched: $nameMatches."
+    }
+}
+
 function Check-SettingsEditor([int]$Action, [int]$Control, [string]$Label) {
     [DashboardFixture]::Click($body,$Action)
     $editor = Wait-For $Label { Find-Window $Control }
@@ -344,6 +362,8 @@ foreach ($width in 1140,480,760,1040) {
         [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($bar,304),0x1B)
     }
 }
+Assert-AccessibleControl $bar 304 'Button' 'Split, selected'
+Assert-AccessibleControl $bar 307 'Button' 'Find'
 [DashboardFixture]::Press($main,0x75)
 [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($bar,304),0x27)
 [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($bar,305),0x0D)
@@ -358,6 +378,7 @@ $null = Wait-For 'back to split' { [DashboardFixture]::Layout($main,304) }
 [DashboardFixture]::Click($bar,308)
 $null = Wait-For 'covered panes' { [DashboardFixture]::Layout($main,308) -and [DashboardFixture]::Text($main,0).Contains('hidden') }
 if ([DashboardFixture]::Enabled($bar,307) -or [DashboardFixture]::Enabled($bar,299)) { throw 'Review remained accessible under the cover' }
+Assert-AccessibleControl $bar 308 'Button' 'Show text'
 Save-SyntheticWindow $main 'covered'
 [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($bar,308),0x24)
 $null = Wait-For 'covered workspace keyboard focus' { [DashboardFixture]::HasFocus($bar,304) }
@@ -378,7 +399,11 @@ $null = Wait-For 'readable receiver summary' { [DashboardFixture]::HasFocus($rec
 [DashboardFixture]::Click($reception,2233)
 $null = Wait-For 'refresh returns to summary' { [DashboardFixture]::HasFocus($reception,2232) }
 $summary = [DashboardFixture]::Text($reception,2232)
+Assert-AccessibleControl $reception 2232 'Edit' 'Session snapshot*'
 if ($summary -match 'SYNTHETIC|123456' -or ($SplitMessages -and !$summary.Contains('2 joined   /   0 incomplete'))) { throw 'Reception details exposed data or miscounted joins' }
+if ($SplitMessages -and (!$summary.Contains('FLEX alpha checksum: 4 of 4 passed (100.0%)') -or !$summary.Contains('not missed transmissions'))) {
+    throw 'Reception details must distinguish verified fragments from all transmissions.'
+}
 Save-SyntheticWindow $reception 'reception'
 [DashboardFixture]::Click($reception,2)
 $null = Wait-For 'return to privacy action' { -not (Find-Window 2232) -and [DashboardFixture]::HasFocus($bar,308) }
@@ -390,25 +415,28 @@ $null = Wait-For 'restored panes' { [DashboardFixture]::Layout($main,304) -and [
 [DashboardFixture]::Click($bar,307)
 $find = Wait-For 'scrollback search' { Find-Window 2220 }
 [DashboardFixture]::Resize($find,920,580)
+Assert-AccessibleControl $find 2220 'Edit' 'Find in recent messages'
+Assert-AccessibleControl $find 2224 'List' 'Results, newest first'
+Assert-AccessibleControl $find 2225 'Edit' 'Message detail'
 [DashboardFixture]::Query($find,'test string that is not in this fixture')
 $null = Wait-For 'no search results' { [DashboardFixture]::Text($find,2226).StartsWith('0 of ') }
 if ($ReviewOnly) {
     if ($SplitMessages) {
         [DashboardFixture]::Query($find,'synthetic')
         $null = Wait-For 'monitor starts with the newest control, then both joined messages' {
-            [DashboardFixture]::Text($find,2226).StartsWith('3 of 3 lines') -and [DashboardFixture]::Text($find,2225).Contains('PDW SYNTHETIC TEST')
+            [DashboardFixture]::Text($find,2226).StartsWith('3 of 3 messages') -and [DashboardFixture]::Text($find,2225).Contains('PDW SYNTHETIC TEST')
         }
         [DashboardFixture]::Click($find,2221)
         if ($WithFilters) {
             $null = Wait-For 'lower pane starts with the newer join and excludes the control' {
-                [DashboardFixture]::Text($find,2226).StartsWith('2 of 2 lines') -and [DashboardFixture]::Text($find,2225).Contains('SYNTHETIC TEXT COMPLETE')
+                [DashboardFixture]::Text($find,2226).StartsWith('2 of 2 messages') -and [DashboardFixture]::Text($find,2225).Contains('SYNTHETIC TEXT COMPLETE')
             }
             [DashboardFixture]::Query($find,'synthetic flex')
             $null = Wait-For 'lower pane retains the older join exactly once' {
-                [DashboardFixture]::Text($find,2226).StartsWith('1 of 2 lines') -and [DashboardFixture]::Text($find,2225).Contains('SYNTHETIC FLEX COMPLETE')
+                [DashboardFixture]::Text($find,2226).StartsWith('1 of 2 messages') -and [DashboardFixture]::Text($find,2225).Contains('SYNTHETIC FLEX COMPLETE')
             }
         } else {
-            $null = Wait-For 'lower pane stays empty without filters' { [DashboardFixture]::Text($find,2226).StartsWith('0 of 0 lines') }
+            $null = Wait-For 'lower pane stays empty without filters' { [DashboardFixture]::Text($find,2226).StartsWith('0 of 0 messages') }
         }
         [DashboardFixture]::Click($find,2221)
     }
@@ -437,6 +465,9 @@ $null = Wait-For 'owned Settings dialog with initial controls and keyboard focus
 }
 $tabs = [DashboardFixture]::GetDlgItem($settings,2100)
 $body = [DashboardFixture]::GetDlgItem($settings,2111)
+Assert-AccessibleControl $settings 2103 'Edit' 'Search (Ctrl+F)'
+Assert-AccessibleControl $body 2106 'CheckBox' 'Start PDW with Windows'
+Assert-AccessibleControl $body 2200 'Button' 'General behaviour*'
 $pages = 'General','Appearance','Display','Decoder','Signal & radio','Filters','Data outputs','Health & diagnostics','About me'
 $counts = 3,2,4,1,5,1,7,4,3
 $heights = @()

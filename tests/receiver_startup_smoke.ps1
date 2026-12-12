@@ -233,8 +233,9 @@ try {
                         throw 'FLEX and numbered-text diagnostics do not match the generated radio frames.'
                     }
                     if ($AdjacentFrames -and ($health.flexFrames -ne 4 -or $health.recoveredSync -ne 1 -or $health.frameGaps -ne 0 -or
-                        $health.recoveredBurst -ne 1 -or $health.weakSync -ne 2)) {
-                        throw 'FLEX 1600 did not recover both the isolated and adjacent damaged syncs.'
+                        $health.recoveredBurst -ne 1 -or $health.weakSync -ne 2 -or
+                        $health.badBlocks -ne 1 -or $health.recoveredBlocks -ne 1)) {
+                        throw 'FLEX 1600 did not recover both damaged syncs and the independently checked block header.'
                     }
                     $repairs = if ($AdjacentFrames) { 2 } else { 0 }
                     if ($health.kRepaired -ne $repairs -or $health.kMatched -ne (4 - $repairs) -or $health.kFailed -ne 0) {

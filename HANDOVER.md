@@ -1,5 +1,18 @@
 # PDW v6.0.0 2026 Release handover
 
+## Block recovery and whole-message review — 12 December 2026
+
+Run `flex-fragment-integrity` before `receiver-native-frame-recovery`.
+The receiver must recover a damaged block and both paired-word fragments,
+without accepting an ambiguous layout or joining unrepaired text. Compare
+`badBlocks` and its subset `recoveredBlocks` separately from `kRepaired`.
+The [test limits](docs/REPOSITORY_AUDIT.md#paired-word-and-block-recovery)
+are important when interpreting the new checksum percentage.
+
+In Find, search across an explicit line break using a space. Verify the
+preview preserves the break and a filter label stays with its message. Check
+both panes and retry after resizing. Use a synthetic profile for UI checks.
+
 ## FLEX text integrity — 12 December 2026
 
 The previous native decoder could return one joined row with altered text.

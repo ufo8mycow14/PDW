@@ -9,7 +9,7 @@
   <script src="/dashboard.js" defer></script>
 </head>
 <body>
-  <a class="skip" href="#results">Skip to messages</a>
+  <a id="skip" class="skip" href="#results">Skip to messages</a>
   <header>
     <div class="wrap masthead">
       <div class="brand">
@@ -34,7 +34,7 @@
       <div class="heading">
         <div>
           <h1>Message history</h1>
-          <div class="line"><span id="mode">Connecting</span><span id="updated"></span></div>
+          <div class="line"><span id="mode" role="status" aria-atomic="true">Connecting</span><span id="updated"></span></div>
         </div>
         <div class="actions">
           <button id="pause" aria-describedby="interval">Pause live</button>

@@ -8,6 +8,7 @@
 #include "utils/flex_frame_tracking.h"
 #include "utils/review_layout.h"
 
+#include <commctrl.h>
 #include <cstdio>
 #include <numeric>
 
@@ -35,11 +36,22 @@ namespace
 		PdwLiveSignalSnapshot signal{};
 		SignalDiagnosticsGetLiveSnapshot(&signal);
 		const auto& counts = pdw::flex::Reception();
+		const auto matched = counts.kMatched.load(), repaired = counts.kRepaired.load(), failed = counts.kFailed.load();
+		const auto passed = static_cast<unsigned long long>(matched) + repaired;
+		const auto checked = passed + failed;
+		char checks[140] = "No FLEX alpha fragments checked yet.";
+		if (checked)
+		{
+			const auto tenths = passed * 1000 / checked;
+			snprintf(checks, sizeof(checks), "FLEX alpha checksum: %llu of %llu passed (%llu.%llu%%)",
+				passed, checked, tenths / 10, tenths % 10);
+		}
 		char summary[1600]{};
 		snprintf(summary, sizeof(summary),
 			"Message feed\r\n"
 			"%lu rows   /   %lu joined   /   %lu incomplete\r\n"
-			"Waiting: %lu FLEX chains, %lu numbered messages\r\n\r\n"
+			"Waiting: %lu FLEX chains, %lu numbered messages\r\n"
+			"%s\r\nChecks cover received fragments only, not missed transmissions.\r\n\r\n"
 			"Incomplete rows\r\n"
 			"Start without an ending: %lu\r\nContinuation without a matching start: %lu\r\n"
 			"Missing numbered parts: %lu\r\n\r\n"
@@ -47,17 +59,19 @@ namespace
 			"%lu frame numbers read   /   %lu sequence changes\r\n"
 			"%lu weak syncs   /   recovered: %lu adjacent, %lu separate bursts\r\n"
 			"Alpha fragment checks: %lu matched, %lu repaired, %lu failed\r\n"
-			"Unreadable: %lu frame info, %lu blocks, %lu vectors, %lu addresses, %lu headers\r\n"
+			"Block headers: %lu initially unreadable, %lu recovered\r\n"
+			"Unreadable: %lu frame info, %lu vectors, %lu addresses, %lu headers\r\n"
 			"%lu starts   /   %lu continuations   /   %lu chains completed\r\n"
 			"%lu repeats ignored   /   %lu conflicts or full buffers\r\n\r\n"
 			"Audio queue\r\n%llu blocks dropped   /   %llu discarded on reset   /   %llu ms lag\r\n\r\n"
 			"A sequence change can also mean a break in transmission. It is not a count of lost messages.",
 			signal.acceptedDecodeRows, signal.joinedRows, signal.incompleteRows,
-			counts.pending.load(), counts.pendingText.load(), signal.flexPrefixes, signal.unmatchedContinuations,
+			counts.pending.load(), counts.pendingText.load(), checks, signal.flexPrefixes, signal.unmatchedContinuations,
 			signal.numberedParts, counts.frames.load(), counts.discontinuities.load(), counts.weakSync.load(),
 			counts.recoveredSync.load(), counts.recoveredBurst.load(),
-			counts.kMatched.load(), counts.kRepaired.load(), counts.kFailed.load(),
-			counts.badFrameInfo.load(), counts.badBlocks.load(), counts.badVectors.load(), counts.badAddresses.load(),
+			matched, repaired, failed,
+			counts.badBlocks.load(), counts.recoveredBlocks.load(),
+			counts.badFrameInfo.load(), counts.badVectors.load(), counts.badAddresses.load(),
 			counts.badHeaders.load(), counts.starts.load(), counts.continuations.load(), counts.completed.load(),
 			counts.duplicates.load(), counts.conflicts.load(), signal.decodeQueueDrops,
 			signal.decodeResetDiscardedBlocks, signal.decoderLagMs);
@@ -117,19 +131,19 @@ namespace
 		DrawTextA(context, text, -1, &bounds, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS | align);
 	}
 
-	void DrawButton(const DRAWITEMSTRUCT& item)
+	void DrawButton(const NMCUSTOMDRAW& item)
 	{
-		const bool currentView = static_cast<int>(item.CtlID) == Selected() ||
-			(covered && item.CtlID == IDM_HIDE_MESSAGES);
-		const bool active = currentView || (item.itemState & ODS_SELECTED) != 0;
+		const int command = static_cast<int>(item.hdr.idFrom);
+		const bool currentView = command == Selected() || (covered && command == IDM_HIDE_MESSAGES);
+		const bool active = currentView || (item.uItemState & CDIS_SELECTED) != 0;
 		const bool high = PdwThemeIsHighContrast();
 		const COLORREF accent = high ? GetSysColor(COLOR_HIGHLIGHT) : PdwThemeAccentColor();
 		const COLORREF surface = active ? accent : PdwThemeSurfaceColor();
 		const COLORREF foreground = !active ? PdwThemeTextColor() : high ? GetSysColor(COLOR_HIGHLIGHTTEXT) :
 			PdwThemeIsDark() ? RGB(6, 24, 33) : RGB(255, 255, 255);
-		HDC context = item.hDC;
+		HDC context = item.hdc;
 		const int saved = SaveDC(context);
-		RECT bounds = item.rcItem;
+		RECT bounds = item.rc;
 		Fill(context, bounds, PdwThemeHeaderColor());
 		InflateRect(&bounds, -Unit(2), -Unit(4));
 		SelectObject(context, GetStockObject(DC_BRUSH));
@@ -140,23 +154,25 @@ namespace
 		SelectObject(context, PdwThemeUiFontForWindow(bar));
 		SetBkMode(context, TRANSPARENT);
 		char label[64]{};
-		GetWindowTextA(item.hwndItem, label, static_cast<int>(_countof(label)));
-		if (currentView && item.CtlID != IDM_HIDE_MESSAGES)
+		GetWindowTextA(item.hdr.hwndFrom, label, static_cast<int>(_countof(label)));
+		if (currentView && command != IDM_HIDE_MESSAGES)
 		{
 			for (const auto& action : actions)
-				if (action.command == static_cast<int>(item.CtlID)) strcpy_s(label, action.label);
+				if (action.command == command) strcpy_s(label, action.label);
 			const int middle = (bounds.left + bounds.right) / 2;
 			Fill(context, {middle - Unit(12), bounds.bottom - Unit(6), middle + Unit(12),
 				bounds.bottom - Unit(4)}, foreground);
 		}
-		Label(context, bounds, label, item.itemState & ODS_DISABLED ? PdwThemeMutedTextColor() : foreground, DT_CENTER);
-		if (item.itemState & ODS_FOCUS)
+		Label(context, bounds, label, IsWindowEnabled(item.hdr.hwndFrom) ? foreground : PdwThemeMutedTextColor(), DT_CENTER);
+		if (GetFocus() == item.hdr.hwndFrom)
 		{
 			InflateRect(&bounds, -Unit(3), -Unit(3));
 			SetDCBrushColor(context, foreground);
-			FrameRect(context, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-			InflateRect(&bounds, -1, -1);
-			FrameRect(context, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+			for (int edge = 0; edge < Unit(2); ++edge)
+			{
+				FrameRect(context, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+				InflateRect(&bounds, -1, -1);
+			}
 		}
 		RestoreDC(context, saved);
 	}
@@ -219,9 +235,15 @@ namespace
 					if (IsChild(window, origin) && IsWindowEnabled(origin)) SetFocus(origin);
 				}
 				return 0;
-			case WM_DRAWITEM:
-				if (data) DrawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(data));
-				return TRUE;
+			case WM_NOTIFY:
+				if (data && reinterpret_cast<NMHDR*>(data)->code == NM_CUSTOMDRAW)
+				{
+					const auto& draw = *reinterpret_cast<NMCUSTOMDRAW*>(data);
+					if (draw.dwDrawStage != CDDS_PREPAINT) return CDRF_DODEFAULT;
+					DrawButton(draw);
+					return CDRF_SKIPDEFAULT;
+				}
+				break;
 			case WM_ERASEBKGND: return TRUE;
 			case WM_PAINT:
 			{
@@ -295,7 +317,7 @@ bool WorkspaceCreate(HWND parent)
 	if (!bar || !cover) return false;
 	for (const auto& action : actions)
 	{
-		if (!CreateWindowA("BUTTON", action.label, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+		if (!CreateWindowA("BUTTON", action.label, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
 			0, 0, 0, 0, bar, reinterpret_cast<HMENU>(static_cast<INT_PTR>(action.command)), ghInstance, nullptr)) return false;
 	}
 	SyncControls(parent);
