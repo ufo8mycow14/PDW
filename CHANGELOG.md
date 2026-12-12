@@ -4,6 +4,9 @@
 
 **13 December 2026 — source candidate, not a signed release**
 
+- `fix(feed)`: show a repeated join in an eligible pane that lacks a complete copy. Keep ordinary repeats and explicit duplicate rules intact without repeating alerts, logs or History.
+- `feat(reception)`: distinguish joins already shown from repeats that filled a missing pane in Reception details and content-free receiver health.
+- `test(feed)`: check 46,656 pane sequences and replay three matching FLEX pairs, reversed numbered text and a POCSAG control through the native receiver, filters, scrollback, log and History.
 - `fix(flex)`: check damaged final words against both fragment and whole-message checksums. Keep conflicting endings incomplete rather than joining the wrong text. Report final-word repairs in Reception details.
 - `test(receiver)`: cover 163,680 last-word damage cases, a false completion, ten impaired IQ pairs and exact native delivery with a damaged ending.
 - `fix(flex)`: recover a distinct two-frame message under a recently completed number only when both fragment checks and the full message signature verify. Keep replays and ambiguous combinations suppressed.

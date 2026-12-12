@@ -770,6 +770,14 @@ if(BUILD_TESTING)
 		-RoutingFixture $<TARGET_FILE:PDWMessageArchiveTests>
 		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/receiver-native-filtered")
 	set_tests_properties(receiver-native-filtered-feed PROPERTIES TIMEOUT 60)
+	add_test(NAME receiver-native-filtered-repeat
+		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -File
+		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1" -SplitMessages -FilteredRepeat
+		-Executable $<TARGET_FILE:PDW> -MockReceiver $<TARGET_FILE:PDWMockRtlSdr>
+		-FlexFixture $<TARGET_FILE:PDWFlexIqFixtureTests> -PocsagFixture $<TARGET_FILE:PDWPocsagFixtureTests>
+		-RoutingFixture $<TARGET_FILE:PDWMessageArchiveTests>
+		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/receiver-filtered-repeat")
+	set_tests_properties(receiver-native-filtered-repeat PROPERTIES TIMEOUT 75)
 	add_test(NAME receiver-restart-and-crash-decoding
 		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
 		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1" -RecoveryCycle

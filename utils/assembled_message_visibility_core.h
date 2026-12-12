@@ -11,17 +11,29 @@ namespace pdw
 namespace assembled
 {
 
+enum class Copy { Ordinary, Joined, Incomplete };
+
+struct Panes
+{
+	bool monitor;
+	bool filtered;
+	bool Any() const { return monitor || filtered; }
+};
+
+struct Visibility
+{
+	Panes show;
+	bool repeat;
+};
+
 class VisibilityGuard
 {
 public:
 	explicit VisibilityGuard(std::size_t maximumEntries = 64,
 		std::uint64_t timeoutMs = 120000);
 
-	// Ordinary messages are remembered but never suppressed. An assembled
-	// message is suppressed only when its exact payload and type were already
-	// accepted recently, even if the repeat arrived on another capcode.
-	bool ShouldSuppress(bool assembled, const std::string& text,
-		const std::string& messageType, std::uint64_t observedAtMs);
+	Visibility Route(Copy copy, const std::string& text,
+		const std::string& messageType, std::uint64_t observedAtMs, Panes requested);
 	void Reset();
 
 private:
@@ -30,6 +42,7 @@ private:
 		std::string text;
 		std::string messageType;
 		std::uint64_t observedAtMs;
+		Panes visible;
 	};
 
 	void Expire(std::uint64_t nowMs);

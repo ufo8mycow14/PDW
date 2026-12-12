@@ -5,6 +5,7 @@ param(
     [switch]$ReviewOnly,
     [int]$SignatureRepairs = 0,
     [int]$ReusedPairs = 0,
+    [switch]$FilteredRepeat,
     [switch]$WithFilters,
     [switch]$SplitMessages
 )
@@ -418,8 +419,11 @@ $null = Wait-For 'readable receiver summary' { [DashboardFixture]::HasFocus($rec
 $null = Wait-For 'refresh returns to summary' { [DashboardFixture]::HasFocus($reception,2232) }
 $summary = [DashboardFixture]::Text($reception,2232)
 Assert-AccessibleControl $reception 2232 'Edit' 'Session snapshot*'
-if ($summary -match 'SYNTHETIC|123456' -or ($SplitMessages -and !$summary.Contains('2 joined   /   0 incomplete'))) { throw 'Reception details exposed data or miscounted joins' }
-$expectedAlpha = 4 + 3 * $ReusedPairs
+$expectedJoins = 2 + [int][bool]$FilteredRepeat
+$newPane = [int][bool]$FilteredRepeat
+if ($SplitMessages -and !$summary.Contains("Repeated joins: $newPane already shown, $newPane first complete copy in a pane")) { throw 'Repeated join counts are missing or incorrect.' }
+if ($summary -match 'SYNTHETIC|123456' -or ($SplitMessages -and !$summary.Contains("$expectedJoins joined   /   0 incomplete"))) { throw 'Reception details exposed data or miscounted joins' }
+$expectedAlpha = 4 + 3 * $ReusedPairs + 4 * [int][bool]$FilteredRepeat
 if ($SplitMessages -and (!$summary.Contains("FLEX alpha checks: $expectedAlpha of $expectedAlpha passed (100.0%)") -or !$summary.Contains('not missed transmissions'))) {
     throw 'Reception details must distinguish verified fragments from all transmissions.'
 }
@@ -455,6 +459,13 @@ if ($ReviewOnly) {
         $null = Wait-For 'monitor starts with the newest control, then both joined messages' {
             [DashboardFixture]::Text($find,2226).StartsWith('3 of 3 messages') -and [DashboardFixture]::Text($find,2225).Contains('PDW SYNTHETIC TEST')
         }
+        if ($FilteredRepeat) {
+            [DashboardFixture]::Query($find,'synthetic flex')
+            $null = Wait-For 'monitor retains the first unfiltered join only' {
+                [DashboardFixture]::Text($find,2226).StartsWith('1 of 3 messages') -and [DashboardFixture]::Text($find,2225).Contains('0123458')
+            }
+            [DashboardFixture]::Query($find,'synthetic')
+        }
         [DashboardFixture]::Click($find,2221)
         if ($WithFilters) {
             $null = Wait-For 'lower pane starts with the newer join and excludes the control' {
@@ -464,6 +475,7 @@ if ($ReviewOnly) {
             $null = Wait-For 'lower pane retains the older join exactly once' {
                 [DashboardFixture]::Text($find,2226).StartsWith('1 of 2 messages') -and [DashboardFixture]::Text($find,2225).Contains('SYNTHETIC FLEX COMPLETE')
             }
+            if ($FilteredRepeat -and ![DashboardFixture]::Text($find,2225).Contains('0123456')) { throw 'Filtered pane must retain the first eligible recipient, not the unfiltered or repeated copy.' }
         } else {
             $null = Wait-For 'lower pane stays empty without filters' { [DashboardFixture]::Text($find,2226).StartsWith('0 of 0 messages') }
         }

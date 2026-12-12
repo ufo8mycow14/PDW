@@ -52,6 +52,7 @@ namespace
 		snprintf(summary, sizeof(summary),
 			"Message feed\r\n"
 			"%lu rows   /   %lu joined   /   %lu incomplete\r\n"
+			"Repeated joins: %lu already shown, %lu first complete copy in a pane\r\n"
 			"Waiting: %lu FLEX chains, %lu numbered messages\r\n"
 			"%s\r\nChecks cover received fragments only, not missed transmissions.\r\n\r\n"
 			"Incomplete rows\r\n"
@@ -82,6 +83,7 @@ namespace
 			"Audio queue\r\n%llu blocks dropped   /   %llu discarded on reset   /   %llu ms lag\r\n\r\n"
 			"A sequence change can also mean a break in transmission. It is not a count of lost messages.",
 			signal.acceptedDecodeRows, signal.joinedRows, signal.incompleteRows,
+			counts.joinedSuppressed.load(), counts.joinedNewPane.load(),
 			counts.pending.load(), counts.pendingText.load(), checks, signal.flexPrefixes, signal.unmatchedContinuations,
 			signal.numberedParts, other, counts.textStarts.load(), counts.textTails.load(), counts.textCompleted.load(),
 			counts.expiredFirst.load(), counts.expiredLater.load(), counts.textDuplicates.load(), counts.textConflicts.load(),

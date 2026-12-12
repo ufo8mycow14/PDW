@@ -29,8 +29,10 @@ flowchart TD
     Text -->|No| Normal[Ordinary or joined text]
     Parts -->|Complete| Normal
     Parts -->|Missing on flush| Incomplete
-    Incomplete --> Route[Existing filters and enabled outputs]
+    Incomplete --> Route[Existing filters and duplicate rules]
     Normal --> Route
+    Route -->|First delivery or ordinary copy| Output[Eligible panes and enabled outputs]
+    Route -->|Same joined text and type| Repeat[Display only where a complete copy is missing]
 ```
 
 Fragments are paired by capcode, the protocol's six-bit message number, and
@@ -271,11 +273,8 @@ different protocol does not. The first part supplies display metadata. A raw
 numbered part that times out retains its marker. The complete body has no
 synthetic prefix. A partial is identified separately in the display and by
 `fragmented=true` in structured events.
-If an identical message and type was already accepted during the preceding two
-minutes, a reconstructed repeat is discarded even when it arrived on another
-capcode. Ordinary repeated traffic is unaffected. This applies to paging
-messages independently of the FLEX header option because the sender has
-explicitly advertised the part sequence.
+Numbered text is recognised independently of the FLEX header option because
+the sender has explicitly advertised the part sequence.
 
 The text marker does not contain a unique message identifier. PDW therefore
 allows only one active chain for the same visible identity. Identical repeats
@@ -290,6 +289,24 @@ check protects a newer active chain from a late replay of an older first or
 last part. An identical reused part during that period is ambiguous and will
 not be guessed into the new chain. PDW does not infer missing text from a
 different recipient or nearby timestamp. Mismatched brackets are not markers.
+
+## When the same join reaches another pane
+
+After the configured rejection and duplicate rules, PDW remembers up to 64
+recent deliveries for two minutes. For reconstructed repeats it compares the
+exact text and message type, even across recipients. It skips only panes that
+already received a complete copy. An incomplete row is not a complete copy.
+Ordinary repeats retain the existing behaviour. A repeat does not renew the
+original time limit. These comparisons never combine different recipients'
+fragments.
+
+For example, a complete message appears in Monitor. Another recipient matches
+a filter and gets the same joined text. Only Filtered gets a new row, using
+that recipient's metadata. A third identical join eligible for both panes
+adds no rows. The repeat keeps the existing blocked-duplicate Gateway event;
+filling a pane does not trigger another alert, command, log entry, History
+record or normal outbound delivery. Find can therefore show a pane copy that
+does not have a separate History entry.
 
 ## Investigating a split
 
@@ -318,6 +335,11 @@ different recipient or nearby timestamp. Mismatched brackets are not markers.
    `unmatchedContinuations` and `numberedParts`. The last three are subsets
    of incomplete rows, not additional rows. **Other incomplete rows** is the
    remainder, including truncation, direct fallback or legacy delivery.
+   `joinedSuppressed` counts repeated joins already shown in the requested
+   panes. `joinedNewPane` counts repeats that supplied a first complete copy
+   to at least one pane. The latter is included in `joinedRows`. One display
+   event can populate two panes. Neither counter measures missing messages
+   or the number of distinct transmissions.
    Look at lag, sample progress,
    uncorrectable words and resets alongside these counters.
    `weakSync` counts candidates. `recoveredSync` and `recoveredBurst` count

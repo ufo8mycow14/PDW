@@ -1,5 +1,20 @@
 # PDW v6.0.0 2026 Release handover
 
+## Repeated joins in Filtered — 13 December 2026
+
+Win32 and x64 developer Release builds each passed 59/59 CTest cases, the
+18 loopback transfer checks and the dashboard fixture in two themes at eight
+widths. The [repeat replay](docs/REPOSITORY_AUDIT.md#repeated-joins-after-filtering)
+reproduced a missing filtered copy on an isolated copy of the old Win32
+binary. Both revised targets showed the first eligible copy in each pane
+without a second log or History entry. Compare `joinedNewPane` (included in
+the display count) with `joinedSuppressed` (not displayed). The existing
+duplicate rules and blocked Gateway event still apply.
+
+Use clean CI inputs for installation and compare the installed image with
+the correct architecture manifest. Neither this display fix nor a passing
+checksum measures the share of transmitted messages decoded correctly.
+
 ## FLEX endings — 13 December 2026
 
 Run `flex-fragment-integrity` and `receiver-native-signature-recovery` on both

@@ -44,6 +44,23 @@ static void CheckHistory(pdw::archive::MessageArchive& archive, const char* data
 
 int main(int argc, char** argv)
 {
+	if (argc == 3 && std::string(argv[1]) == "--verify-repeat-history")
+	{
+		sqlite3* database = nullptr;
+		Expect(sqlite3_open_v2(argv[2], &database, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK,
+			"the isolated repeat history must exist");
+		sqlite3_stmt* statement = nullptr;
+		Expect(sqlite3_prepare_v2(database,
+			"SELECT COUNT(*),SUM(assembled),SUM(filtered),SUM(fragmented),SUM(length(message)) FROM message_history",
+			-1, &statement, nullptr) == SQLITE_OK, "read synthetic event totals");
+		Expect(sqlite3_step(statement) == SQLITE_ROW && sqlite3_column_int(statement, 0) == 3 &&
+			sqlite3_column_int(statement, 1) == 2 && sqlite3_column_int(statement, 2) == 1 &&
+			sqlite3_column_int(statement, 3) == 0 && sqlite3_column_int(statement, 4) == 0,
+			"a display-only repeat must not create another history event or retain text");
+		sqlite3_finalize(statement);
+		sqlite3_close(database);
+		return 0;
+	}
 	if (argc == 3 && std::string(argv[1]) == "--create-filter-fixture")
 	{
 		const HANDLE created = CreateFileA(argv[2], GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);

@@ -1107,17 +1107,26 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 				}
 			}
 		}
-		if (g_assembledMessageVisibility.ShouldSuppress(
-			assembled, Current_MSG[MSG_MESSAGE], Current_MSG[MSG_TYPE], GetTickCount64()))
+		using pdw::assembled::Copy;
+		const auto copy = bFragment ? Copy::Incomplete : assembled ? Copy::Joined : Copy::Ordinary;
+		const auto visibility = g_assembledMessageVisibility.Route(copy, Current_MSG[MSG_MESSAGE],
+			Current_MSG[MSG_TYPE], GetTickCount64(), {bMONITOR, bFILTERED});
+		if (visibility.repeat)
 		{
 			DecodedMessageNotificationContext suppressedCopy = BuildGatewayNotification(
 				bMATCH, bMONITOR_ONLY, bFILTERED, false, true,
 				iConvertingGroupcall != 0 || bGroupcode, bGroupcode,
 				bFragment, true, bMATCH ? iMatch : -1, "", NULL);
 			GatewayOutboxPublishDecodedMessage(suppressedCopy);
-			return;
+			if (!visibility.show.Any())
+			{
+				++pdw::flex::Reception().joinedSuppressed;
+				return;
+			}
+			bMONITOR = visibility.show.monitor;
+			bFILTERED = visibility.show.filtered;
 		}
-		if (bTrayed && Profile.SystemTrayRestore)
+		if (!visibility.repeat && bTrayed && Profile.SystemTrayRestore)
 		{
 			const bool shouldRestore =
 				(Profile.SystemTrayRestore == 1) ||
@@ -1455,6 +1464,13 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 		if (bFILTERED) PublishPaneRows(&Pane2, HistoryFor(&Pane2).EndMessage(SurfaceFor(&Pane2)));
 		}
 
+		if (acceptedRowDisplayed) SignalDiagnosticsRecordAcceptedDecodeRow(state);
+		if (visibility.repeat)
+		{
+			if (acceptedRowDisplayed) ++pdw::flex::Reception().joinedNewPane;
+			return;
+		}
+
 		if (bMATCH && Profile.filter_cmd_file_enabled) // Activate command file for every matching rule when globally enabled.
 		{
 			if (Profile.filter_cmd[0])
@@ -1559,7 +1575,6 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 				if (PlayWaveFile(bMONITOR_ONLY, bFILTERED, false)) bPlayWaveFile=true;
 			}
 		}
-		if (acceptedRowDisplayed) SignalDiagnosticsRecordAcceptedDecodeRow(state);
 	} // if (bShowMessage)
 
 	const bool eventFragmented = bFragment;

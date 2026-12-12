@@ -136,6 +136,12 @@ rather than silently expanding the result. Internal archive errors are not sent
 to the browser. Review [assembly rules](FLEX_FRAGMENTS.md) before interpreting
 missing or joined rows.
 
+The API counts stored events, not physical transmissions or pane displays.
+When a repeated join fills a missing pane, PDW does not insert a second
+History record or change the original `filtered` value. Use Find in the
+appropriate pane for that copy. `joinedNewPane` and `joinedSuppressed` are
+local receiver diagnostics, not additions to the API v1 event schema.
+
 For compatibility, an archive failure may return HTTP 200 with an `error`
 field and an empty array. Check for `error` before reading counts or events.
 Malformed requests return 400, non-local hosts 403, unknown paths 404 and

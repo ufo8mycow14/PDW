@@ -12,6 +12,13 @@ screenshots or issue reports.
 
 ## v6 monitor and first run
 
+Run `receiver-native-filtered-repeat` with the mock receiver. Expect three
+messages in Monitor and two in Filtered, newest first. Find must show the
+original recipient in Monitor and the first matching recipient in Filtered.
+The third identical join must not replace either. In Reception details expect
+one already shown and one first complete copy in a pane. Check the two panes
+individually as well as together; the counters alone cannot prove placement.
+
 `receiver-native-signature-recovery` requires three whole-message repairs,
 zero conflicts and two complete joins. The two four-bit repairs are a subset
 of those three in this fixture. One is a repaired final word. Check that

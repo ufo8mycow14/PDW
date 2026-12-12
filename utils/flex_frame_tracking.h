@@ -26,6 +26,7 @@ struct ReceptionCounters
 	std::atomic<unsigned long> changedStarts{0}, reuseCandidates{0}, reusedPairs{0};
 	std::atomic<unsigned long> expiredPrefixes{0}, expiredTails{0}, expiredGaps{0}, resetParts{0};
 	std::atomic<unsigned long> pending{0}, pendingText{0};
+	std::atomic<unsigned long> joinedSuppressed{0}, joinedNewPane{0};
 	std::atomic<unsigned long> textStarts{0}, textTails{0}, textCompleted{0}, textDuplicates{0};
 	std::atomic<unsigned long> expiredFirst{0}, expiredLater{0}, textConflicts{0}, textResets{0}, textCapacity{0};
 };

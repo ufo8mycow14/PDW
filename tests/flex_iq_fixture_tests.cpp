@@ -1178,12 +1178,16 @@ void CheckDamagedFragmentWords() {
     fragmentFixture=false;
     messageFixture=false;
 }
-std::vector<unsigned char> ReusedNumberIq() {
+std::vector<unsigned char> RepeatedMessageIq(bool filteredRepeat) {
     std::vector<int> stream;
-    const int parts[]={0,1,2,0,1,0,1};
-    for (unsigned index=0;index<7;++index) {
+    const std::vector<int> parts=filteredRepeat?std::vector<int>{0,1,0,1,0,1,2,3}:std::vector<int>{0,1,2,0,1,0,1};
+    for (unsigned index=0;index<parts.size();++index) {
         auto symbols=AdjacentFrame(index?1:0,2,24+index,0);
-        const auto words=MessageFrame(parts[index],index>=2 && index<=4);
+        auto words=MessageFrame(parts[index],!filteredRepeat && index>=2 && index<=4);
+        if (filteredRepeat && index<6) {
+            const unsigned recipients[]={123458,123456,123457};
+            words[1]=32768+recipients[index/2];
+        }
         const size_t sync=index?32:256;
         for (unsigned word=0;word<words.size();++word) {
             const auto encoded=Codeword(words[word]^0x1fffffu);
@@ -1753,12 +1757,13 @@ void CheckStreamBoundaries() {
 int main(int argc,char** argv) {
     try {
         const bool reused=argc==3 && std::string(argv[1])=="--write-reused-iq";
-        signatureFixture=reused || (argc==3 && std::string(argv[1])=="--write-signature-iq");
+        const bool filteredRepeat=argc==3 && std::string(argv[1])=="--write-filtered-repeat-iq";
+        signatureFixture=reused || filteredRepeat || (argc==3 && std::string(argv[1])=="--write-signature-iq");
         const bool adjacent=signatureFixture || (argc==3 && std::string(argv[1])=="--write-continuity-iq");
         nativeSplitFixture=adjacent || (argc==3 && std::string(argv[1])=="--write-split-iq");
         if (nativeSplitFixture || (argc==3 && std::string(argv[1])=="--write-native-iq")) {
             messageFixture=true;
-            const auto iq=reused?ReusedNumberIq():adjacent?AdjacentIq():Iq(true,true,0);
+            const auto iq=(reused || filteredRepeat)?RepeatedMessageIq(filteredRepeat):adjacent?AdjacentIq():Iq(true,true,0);
             std::ofstream output(argv[2],std::ios::binary);
             output.write(reinterpret_cast<const char*>(iq.data()),static_cast<std::streamsize>(iq.size()));
             output.close();

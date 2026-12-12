@@ -12,6 +12,7 @@ param(
     [switch]$AdjacentFrames,
     [switch]$SignatureFrames,
     [switch]$ReusedFrames,
+    [switch]$FilteredRepeat,
     [switch]$RecoveryCycle
 )
 
@@ -151,7 +152,8 @@ try {
             $fixture = Join-Path $directory 'generated-synthetic.iq'
             if ($SignatureFrames -and (!$SplitMessages -or $AdjacentFrames)) { throw 'Select only the signed split fixture.' }
             if ($ReusedFrames -and (!$SplitMessages -or $AdjacentFrames -or $SignatureFrames)) { throw 'Select only the reused-number fixture.' }
-            $flexMode = if ($ReusedFrames) { '--write-reused-iq' } elseif ($SignatureFrames) { '--write-signature-iq' } elseif ($AdjacentFrames) { '--write-continuity-iq' } elseif ($SplitMessages) { '--write-split-iq' } else { '--write-native-iq' }
+            if ($FilteredRepeat -and (!$RoutingFixture -or $ReusedFrames -or $SignatureFrames -or $AdjacentFrames)) { throw 'The repeat fixture requires isolated filtering only.' }
+            $flexMode = if ($FilteredRepeat) { '--write-filtered-repeat-iq' } elseif ($ReusedFrames) { '--write-reused-iq' } elseif ($SignatureFrames) { '--write-signature-iq' } elseif ($AdjacentFrames) { '--write-continuity-iq' } elseif ($SplitMessages) { '--write-split-iq' } else { '--write-native-iq' }
             & $FlexFixture $flexMode $fixture
             if ($SplitMessages) { $settings += "FlexFragmentReassembly=1`r`n" }
             if ($LASTEXITCODE -ne 0) { throw 'Failed to generate synthetic FLEX' }
@@ -166,6 +168,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'Failed to append synthetic POCSAG' }
             [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_SYNTHETIC_IQ', $fixture, 'Process')
             $settings += "RtlSignalConditioner=1`r`nInvertData=1`r`nColLogfile=7`r`nLogFileEnabled=1`r`nLogFileUseDate=0`r`nLogFile=fixture-rows.log`r`nLogfilePath=$directory`r`n"
+            if ($FilteredRepeat) { $settings += "[MessageArchive]`r`nEnableHistory=1`r`nIncludeMessage=0`r`n" }
             if ($RecoveryCycle) {
                 $closePath = Join-Path $directory 'request-close'
                 $crashPath = Join-Path $directory 'request-crash'
@@ -220,7 +223,7 @@ try {
                 $expected = @(' SYNTHETIC PAGER A: 12345',' SYNTHETIC PAGER B: 12345',' SYNTHETIC PAGER C: 12345',' SYNTHETIC PAGER D: 12345',' PDW SYNTHETIC TEST')
                 if ($SplitMessages) { $expected = @(' SYNTHETIC FLEX COMPLETE',' SYNTHETIC TEXT COMPLETE',' PDW SYNTHETIC TEST') }
                 $log = Join-Path $directory 'fixture-rows.log'
-                $callbackTimeout = if ($ReusedFrames) { 45 } else { 25 }
+                $callbackTimeout = if ($ReusedFrames -or $FilteredRepeat) { 45 } else { 25 }
                 $deadline = [DateTime]::UtcNow.AddSeconds($callbackTimeout)
                 do {
                     Start-Sleep -Milliseconds 200
@@ -237,15 +240,15 @@ try {
                 }
                 if ($SplitMessages) {
                     $health = & (Join-Path $sourceRoot 'scripts\observe-receiver-health.ps1') -ProcessId $process.Id -Seconds 4 | Select-Object -Last 1
-                    if ($health.joinedRows -ne 2 -or $health.incompleteRows -ne 0 -or $health.rows -ne 3) { throw 'Joined and incomplete counters do not match the synthetic log.' }
-                    $transmitted = if ($ReusedFrames) { 3 } else { 1 }
+                    $extraPane = [int][bool]$FilteredRepeat
+                    $transmitted = if ($ReusedFrames -or $FilteredRepeat) { 3 } else { 1 }
                     $reused = [int][bool]$ReusedFrames
                     if ($health.changedStarts -ne $reused -or $health.reuseCandidates -ne $reused -or $health.reusedPairs -ne $reused -or
                         $health.expiredPrefixes -or $health.expiredTails -or $health.expiredGaps -or $health.resetParts -or
                         ($ReusedFrames -and ($health.flexDuplicates -ne 2 -or $health.frameGaps -or $health.flexFrames -ne 7))) {
                         throw 'FLEX number reuse, replays or incomplete release counters do not match the fixture.'
                     }
-                    if ($health.flexStarts -ne $transmitted -or $health.flexTails -ne $transmitted -or $health.flexCompleted -ne (1 + $reused) -or
+                    if ($health.flexStarts -ne $transmitted -or $health.flexTails -ne $transmitted -or $health.flexCompleted -ne (1 + $reused + 2 * $extraPane) -or
                         $health.flexPending -ne 0 -or $health.textPending -ne 0 -or $health.flexConflicts -ne 0) {
                         throw 'FLEX and numbered-text diagnostics do not match the generated radio frames.'
                     }
@@ -267,11 +270,21 @@ try {
                         throw 'Numbered-message and correction diagnostics did not match the synthetic input.'
                     }
                     $repairs = if ($AdjacentFrames) { 2 } else { $signedRepairs }
-                    if ($health.kRepaired -ne $repairs -or $health.kMatched -ne (4 + 3 * $reused - $repairs) -or $health.kFailed -ne 0) {
+                    if ($health.kRepaired -ne $repairs -or $health.kMatched -ne (4 + 3 * $reused + 4 * $extraPane - $repairs) -or $health.kFailed -ne 0) {
                         throw 'FLEX fragment integrity and repair counts did not match the synthetic input.'
                     }
-                    & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -ReviewOnly -SplitMessages -WithFilters:([bool]$RoutingFixture) -SignatureRepairs $signedRepairs -ReusedPairs $reused
-                    Write-Output 'Native FLEX and reversed numbered halves joined exactly once in log, health counters and scrollback.'
+                    if ($health.joinedRows -ne (2 + $extraPane) -or $health.incompleteRows -ne 0 -or $health.rows -ne (3 + $extraPane)) {
+                        throw "Native routing: $($health.flexCompleted) completed FLEX chains, $($health.textCompleted) numbered sets, $($health.joinedRows) joins displayed, $($health.rows) rows, $($health.incompleteRows) incomplete; expected $(2 + $extraPane) visible joins."
+                    }
+                    if ($health.joinedSuppressed -ne $extraPane -or $health.joinedNewPane -ne $extraPane) { throw 'Incorrect repeated join counters.' }
+                    & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -ReviewOnly -SplitMessages -WithFilters:([bool]$RoutingFixture) -SignatureRepairs $signedRepairs -ReusedPairs $reused -FilteredRepeat:$FilteredRepeat
+                    if ($FilteredRepeat) {
+                        & $RoutingFixture --verify-repeat-history (Join-Path $directory 'pdw-history.sqlite3')
+                        if ($LASTEXITCODE -ne 0) { throw 'Display-only repeat changed synthetic History' }
+                        Write-Output 'The completed repeat filled only the missing pane without duplicating the log or History.'
+                    } else {
+                        Write-Output 'Native FLEX and reversed numbered halves joined exactly once in log, health counters and scrollback.'
+                    }
                     continue
                 }
                 Write-Output "Native $scenario callbacks: four FLEX phase rows and the two-bit-repaired POCSAG row matched exactly at 12500 Hz."

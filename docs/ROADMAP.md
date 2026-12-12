@@ -19,7 +19,8 @@ retention and shows join and queue health. Native History, CSV and the optional
 read-only browser share assembly and received-time predicates. Keep API v1
 compatible and preserve original text when a chain cannot be completed.
 New arrivals are committed at the top of each routed pane without an animated
-scroll. A new installation has no preset, selected receiver or frequency;
+scroll. A repeated join can fill a pane still missing a complete copy without
+repeating alerts or History. A new installation has no preset, selected receiver or frequency;
 **Apply** acts on the chosen source. Upgrades retain saved configuration.
 Verified FLEX-1600 text can now use the whole-message checksum to resolve
 two damaged interior words together or a single damaged ending, including

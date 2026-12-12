@@ -37,6 +37,24 @@ parity, wrong timing, excess damage, disabled mode, invalid block or reset.
 before using dynamic control handles. Neither change adds an endpoint or
 requires a new service. The release package still requires a clean checkout.
 
+### Repeated joins after filtering
+
+An isolated replay against the previous Win32 binary (`8703532`) completed
+three FLEX chains and one reversed numbered set but showed only two joins.
+The shared text/type cache suppressed a later filtered copy because Monitor
+already had it. The same replay on the revised route requires three display
+joins, four accepted display events including the POCSAG control, no partials,
+one repeat filling a missing pane and one fully suppressed repeat. This is a
+display correction, not another recovered radio transmission.
+
+`receiver-native-filtered-repeat` verifies the first eligible recipient in
+each pane, three monitor log entries and three metadata-only History events
+in a disposable profile. The SQLite check opens the fixture read-only and
+checks aggregate counts, including zero retained message characters. The
+unit test compares 46,656 six-arrival sequences with an independent pane mask
+and separately covers incomplete copies, expiry, reset and bounded eviction.
+The replay does not identify the cause of any specific live omission.
+
 ### Damaged final words
 
 `0b4b630` excluded the final text word from the whole-message check. A

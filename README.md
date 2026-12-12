@@ -66,6 +66,12 @@ one minute of activity. These are session counters, not a count of radio frames
 that never arrived. The strip folds into two rows at compact widths; the summary
 steps aside when there is too little room for messages.
 
+If Monitor already has a message and a matching recipient later gets the same
+joined text, the first eligible copy appears at the top of Filtered. It does
+not add another Monitor line, History record or alert. **Reception details**
+(`Ctrl+Shift+R`) separates these deliveries from joins already shown in every
+requested pane. User-defined rejection and duplicate rules still apply.
+
 To join FLEX headers, open **Settings > Display > View and columns** and enable
 **Join FLEX alpha/secure parts** with Group Mode off. Numbered text such as
 `Part 1 of 2` or `Part: [1/2]` is handled independently. A missing part cannot be recreated from
@@ -147,7 +153,11 @@ flowchart LR
     Incomplete --> Route[Filters and routing]
     Decode -->|Other messages| Join
     Join -->|Original, joined or incomplete| Route
-    Route --> Batch[Complete message block per destination]
+    Route -->|Ordinary or first delivery| Batch[Complete message block per destination]
+    Route -->|Repeated join| Seen{Complete copy already in all eligible panes?}
+    Seen -->|No| Missing[Display only in missing panes]
+    Missing --> Batch
+    Seen -->|Yes| Suppress
     Batch --> Display[Newest-first circular pane storage]
     Display --> Snapshot[Whole-message search and multiline preview]
     Worker --> Metrics[Content-free receiver metrics]
@@ -167,7 +177,7 @@ flowchart LR
     Setup -->|Failure| Restore[Restore original files or request recovery]
     Settings --> Details
     Display --> Workspace
-    Route --> Outputs[Optional output workers]
+    Route -->|Ordinary or first delivery| Outputs[Optional output workers]
     Settings -->|Selected files only| Transfer[File transfer scheduler]
     Transfer --> Copy[Exclusive fixed-length snapshot]
     Copy --> Upload[FTP, verified FTPS or pinned SFTP]

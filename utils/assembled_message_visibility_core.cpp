@@ -1,5 +1,7 @@
 #include "assembled_message_visibility_core.h"
 
+#include <algorithm>
+
 namespace pdw
 {
 namespace assembled
@@ -11,27 +13,35 @@ VisibilityGuard::VisibilityGuard(std::size_t maximumEntries,
 {
 }
 
-bool VisibilityGuard::ShouldSuppress(bool assembled, const std::string& text,
-	const std::string& messageType, std::uint64_t observedAtMs)
+Visibility VisibilityGuard::Route(Copy copy, const std::string& text,
+	const std::string& messageType, std::uint64_t observedAtMs, Panes requested)
 {
 	Expire(observedAtMs);
-	if (assembled)
+	Entry* latest = nullptr;
+	if (copy == Copy::Joined)
 	{
-		for (std::size_t index = 0; index < entries_.size(); ++index)
+		for (auto& entry : entries_)
 		{
-			const Entry& entry = entries_[index];
-			if (entry.text == text && entry.messageType == messageType) return true;
+			if (entry.text != text || entry.messageType != messageType) continue;
+			latest = &entry;
+			if (entry.visible.monitor) requested.monitor = false;
+			if (entry.visible.filtered) requested.filtered = false;
+			if (!requested.Any()) return {requested, true};
 		}
 	}
-
-	if (maximumEntries_ == 0) return false;
-	if (entries_.size() >= maximumEntries_) entries_.erase(entries_.begin());
-	Entry entry;
-	entry.text = text;
-	entry.messageType = messageType;
-	entry.observedAtMs = observedAtMs;
-	entries_.push_back(entry);
-	return false;
+	if (latest)
+	{
+		if (requested.monitor) latest->visible.monitor = true;
+		if (requested.filtered) latest->visible.filtered = true;
+		return {requested, true};
+	}
+	if (maximumEntries_ && requested.Any())
+	{
+		if (entries_.size() >= maximumEntries_) entries_.erase(entries_.begin());
+		const Panes complete = copy == Copy::Incomplete ? Panes{} : requested;
+		entries_.push_back({text, messageType, observedAtMs, complete});
+	}
+	return {requested, false};
 }
 
 void VisibilityGuard::Reset()
@@ -41,14 +51,9 @@ void VisibilityGuard::Reset()
 
 void VisibilityGuard::Expire(std::uint64_t nowMs)
 {
-	std::vector<Entry>::iterator entry = entries_.begin();
-	while (entry != entries_.end())
-	{
-		if (nowMs >= entry->observedAtMs &&
-			nowMs - entry->observedAtMs >= timeoutMs_)
-			entry = entries_.erase(entry);
-		else ++entry;
-	}
+	entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [this, nowMs](const Entry& entry) {
+		return nowMs >= entry.observedAtMs && nowMs - entry.observedAtMs >= timeoutMs_;
+	}), entries_.end());
 }
 
 } // namespace assembled

@@ -8,6 +8,12 @@ the complete Win32 and x64 gates and preserves legacy support.
 
 ## 13 December 2026 decoder follow-up
 
+The pane-routing follow-up adds two numeric health counters and a read-only
+test of the existing Windows SQLite History database in a synthetic profile.
+No new service, external integration, stored field or runtime was introduced.
+Rechecked the cached curl, OpenSSL and libssh2 source archive digests against
+the build pins. The existing blocked-duplicate Gateway policy is unchanged.
+
 The final-word check and its counters use the existing decoder, C++ standard
 library and Windows controls. No new dependency, distribution host, service,
 permission or stored message field was introduced. Rechecked the official
