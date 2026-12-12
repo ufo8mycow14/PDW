@@ -307,6 +307,13 @@ void StopAllChannels(std::string& status)
 		"All worker channels stopped; forced termination was required.";
 }
 
+bool ChannelsRunning()
+{
+	CloseFinishedHandles();
+	for (const auto process : g_processes) if (process) return true;
+	return false;
+}
+
 std::string ChannelStatus(unsigned int index)
 {
 	if (index >= MAX_CHANNELS) return "Invalid";

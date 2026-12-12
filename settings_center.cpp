@@ -20,6 +20,7 @@
 #include "headers\live_signal_meter.h"
 #include "headers\settings_center.h"
 #include "headers\startup.h"
+#include "headers\updates.h"
 #include "headers\ui_theme.h"
 #include "headers\version.h"
 
@@ -87,7 +88,7 @@ namespace
 		{ PDW_SETTINGS_HEALTH, IDM_DEBUG, "Diagnostics", "Open PDW's diagnostic information and troubleshooting view." },
 		{ PDW_SETTINGS_ABOUT, IDM_KEYBOARD_SHORTCUTS, "Keyboard shortcuts", "View keyboard shortcuts for monitoring, filters, recording and Settings." },
 		{ PDW_SETTINGS_ABOUT, IDM_ABOUT, "About PDW", "View the PDW version, architecture, capabilities, credits and project links." },
-		{ PDW_SETTINGS_ABOUT, IDM_UPDATES, "Updates and versions", "Upgrade this installation, reinstall or choose another published version while retaining your settings." }
+		{ PDW_SETTINGS_ABOUT, IDM_UPDATES, "Updates and versions", "Check GitHub, turn on daily automatic updates or choose a published release." }
 	};
 
 	constexpr const char* tabLabels[] = {
@@ -724,11 +725,26 @@ namespace
 				if (slash) *slash = 0;
 				SetDlgItemTextW(window, IDC_UPDATE_FOLDER, path.data());
 			}
+			pdw::updates::RefreshDialog(window);
+			SetTimer(window, 1, 1000, nullptr);
 			return TRUE;
 		}
+		if (message == WM_TIMER && wParam == 1)
+		{
+			pdw::updates::RefreshDialog(window);
+			return TRUE;
+		}
+		if (message == WM_DESTROY) KillTimer(window, 1);
 		if (message != WM_COMMAND) return FALSE;
 		switch (LOWORD(wParam))
 		{
+			case IDC_UPDATE_DAILY:
+				if (HIWORD(wParam) == BN_CLICKED) pdw::updates::SetDaily(window);
+				return TRUE;
+			case IDC_UPDATE_NOW:
+				pdw::updates::CheckNow();
+				pdw::updates::RefreshDialog(window);
+				return TRUE;
 			case IDC_UPDATE_LATEST:
 			case IDC_UPDATE_VERSIONS:
 			{

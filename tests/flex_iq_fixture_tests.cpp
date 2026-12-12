@@ -114,7 +114,10 @@ void ShowMessage() {
     }
     iMessageIndex=0;
 }
-void ShowIncompleteFlexMessage() { ShowMessage(); }
+void ShowIncompleteFlexMessage(int) {
+    if (Current_MSG[MSG_BITRATE][3]!='0') throw std::runtime_error("FLEX position corrupted the radio bitrate");
+    ShowMessage();
+}
 void SuppressCurrentMessage() {
     if (!fragmentFixture) throw std::runtime_error("Unexpected suppression in standalone fixture");
     std::memset(message_buffer,0,sizeof(message_buffer));
@@ -127,7 +130,7 @@ void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& res) {
         displayedModes.push_back(res.displayMode);
     }
 }
-void ConvertGroupcall(long,const char*,long) { throw std::runtime_error("Unexpected group call"); }
+void ConvertGroupcall(long,const char*,long,int) { throw std::runtime_error("Unexpected group call"); }
 void AddAssignment(int,int,long) { throw std::runtime_error("Unexpected assignment"); }
 void Check4_MissedGroupcalls() {}
 struct FLEX {
@@ -434,11 +437,96 @@ std::vector<int> AdjacentFrame(int part, unsigned cycle, unsigned frame, int dam
 std::vector<unsigned char> AdjacentIq() {
     std::vector<int> stream;
     for (int part=0;part<4;++part) {
-        const auto symbols=AdjacentFrame(part,2,24u+part,part==1?4:0);
+        auto symbols=AdjacentFrame(part,2,24u+part,part==0?3:part==1?4:0);
+        if (part==0) for (int bit=0;bit<16;++bit) symbols[320+bit]=((0x5939u>>(15-bit))&1)?0:3;
         stream.insert(stream.end(),symbols.begin(),symbols.end());
     }
     for (int index=0;index<128;++index) stream.push_back((index % 2) ? 0 : 3);
     return Modulate(stream,false,false,1);
+}
+void CheckIsolatedSplitFrames() {
+    messageFixture=true;
+    fragmentFixture=true;
+    nativeSplitFixture=true;
+    for (bool inverted:{false,true}) for (int variant=0;variant<13;++variant) {
+        ResetFixture(5);
+        compareFixture=false;
+        Profile.flexFragmentReassemblyEnabled=true;
+        for (int part=0;part<2;++part) {
+            auto symbols=AdjacentFrame(part,4,21+part*5,variant==4?7:3+variant%4);
+            const size_t sync=part?32:256;
+            for (int bit=0;bit<16;++bit) symbols[sync+64+bit]=((0x5939u>>(15-bit))&1)?0:3;
+            if (variant==5) for (int bit=0;bit<3;++bit) symbols[sync+64+bit]^=3;
+            if (variant==6) symbols[sync+111]^=3;
+            if (variant==7 || variant==8) {
+                unsigned info=WithChecksum(((variant==8?15u:4u)<<4)|(21u<<8));
+                if (variant==7) info^=1u;
+                const auto damaged=Codeword(info^0x1fffffu);
+                for (size_t bit=0;bit<32;++bit) symbols[sync+80+bit]=damaged[bit]?0:3;
+            }
+            if (variant==9) Profile.flex_1600=false;
+            if (variant==10) symbols[sync+70]^=3;
+            if (variant==11) for (int bit=0;bit<16;++bit) symbols[sync+bit]^=3;
+            for (size_t index=0;index<symbols.size();++index) {
+                if (variant==12 && index==sync+75) flex_reset();
+                const bool flip=inverted && (variant==6 || (part==0 && index<sync+112));
+                frame_flex(static_cast<char>(symbols[index]^(flip?3:0)));
+            }
+            for (int idle=0;idle<12500;++idle) frame_flex(3);
+        }
+        if (variant<4 || variant==10) {
+            Require(headers==2 && Profile.invert!=inverted && !errorsByCount[1] && !errorsByCount[2] && !errorsByCount[3] &&
+                displayedMessages.size()==1 && displayedMessages.front()=="SYNTHETIC FLEX COMPLETE",
+                "Protected acquisition must recover exact separated FLEX parts without earlier frame timing");
+        } else {
+            Require(headers==0 && Profile.invert && displayedMessages.empty() && !bFlexActive && g_flexFragmentReassembler.ActiveCount()==0,
+                "Bad extended sync, FIW checksum, cycle, parity, disabled mode or reset must not produce a fragment");
+        }
+    }
+    nativeSplitFixture=false;
+    fragmentFixture=false;
+    messageFixture=false;
+}
+void CheckSplitAccuracy() {
+    messageFixture=true;
+    fragmentFixture=true;
+    nativeSplitFixture=true;
+    std::mt19937 random(6002601);
+    const auto start=AdjacentFrame(0,0,0,0);
+    const auto end=AdjacentFrame(1,0,0,0);
+    std::array<unsigned,64> positions{};
+    for (unsigned index=0;index<positions.size();++index) positions[index]=index;
+    for (unsigned trial=0;trial<1024;++trial) {
+        const auto send=[&](bool first,bool invalid) {
+            auto symbols=first?start:end;
+            const size_t offset=first?256:32;
+            const unsigned ordinal=(trial*37u+(first?0:1))%1920;
+            const unsigned control=WithChecksum(((ordinal/128)<<4)|((ordinal%128)<<8));
+            auto information=Codeword((control^0x1fffffu)^(invalid && trial%2?1u:0u));
+            if (invalid && trial%2==0) information[random()%32]^=1;
+            for (size_t bit=0;bit<32;++bit) symbols[offset+80+bit]=information[bit]?0:3;
+            for (int bit=0;bit<16;++bit) symbols[offset+64+bit]=((0x5939u>>(15-bit))&1)?0:3;
+            std::shuffle(positions.begin(),positions.end(),random);
+            for (unsigned index=0;index<3+trial%4;++index) symbols[offset+positions[index]]^=3;
+            for (int symbol:symbols) {
+                const bool inverted=((trial/4)%2==1)==Profile.invert;
+                frame_flex(static_cast<char>(inverted?symbol^3:symbol));
+            }
+        };
+        ResetFixture(5); compareFixture=false; Profile.flexFragmentReassemblyEnabled=true;
+        send(true,true);
+        Require(!headers && displayedMessages.empty() && !g_flexFragmentReassembler.ActiveCount() && Profile.invert,
+            "Invalid frame information produced a false header or changed polarity");
+        send(true,false);
+        if (trial%16>=8) for (int idle=0;idle<3750;++idle) frame_flex(3);
+        send(false,false);
+        Require(headers==2 && displayedMessages.size()==1 && displayedMessages.front()=="SYNTHETIC FLEX COMPLETE" &&
+            !g_flexFragmentReassembler.ActiveCount(),"Damaged-header stress case did not deliver a single exact message");
+    }
+    std::cout<<"1024/1024 exact synthetic FLEX joins; 0/1024 invalid headers accepted"<<std::endl;
+    nativeSplitFixture=false;
+    fragmentFixture=false;
+    messageFixture=false;
 }
 void CheckConsecutiveSplitFrames() {
     messageFixture=true;
@@ -630,6 +718,26 @@ void CheckStreamBoundaries() {
         expect(displayedMessages.size()==1 && displayedMessages[0]==FixtureText(1),
             "Uncorrectable short address must not masquerade as long address and swallow neighbour");
 
+        ResetFixture(5); compareFixture=false; messageFixture=true;
+        phase_A.frame[0]=WithChecksum(3u<<10);
+        phase_A.frame[1]=123;
+        phase_A.frame[2]=0x1ffffe;
+        phase_A.frame[3]=WithChecksum((MODE_ALPHA<<4)|(86u<<7)|(3u<<14));
+        phase_A.frame[4]=3u<<11;
+        phase_A.frame[86]=('F'<<7)|('R'<<14);
+        phase_A.frame[87]='A'|('M'<<7)|('E'<<14);
+        phase_A.showframe(1,3);
+        expect(displayedMessages.size()==1 && displayedMessages.front()=="FRAME",
+            "A long address with a header in the vector must retain the final three characters at word 87");
+        ResetFixture(5); compareFixture=false; messageFixture=true; Profile.shownumeric=true;
+        phase_A.frame[0]=WithChecksum(2u<<10);
+        phase_A.frame[1]=32768+123456;
+        phase_A.frame[2]=WithChecksum((MODE_STNUM<<4)|(87u<<7));
+        phase_A.frame[87]=0x4321u<<2;
+        phase_A.showframe(1,2);
+        expect(displayedMessages.size()==1 && displayedMessages.front()=="1234",
+            "A short numeric message in the last frame word must be decoded");
+
         // Case 4: Multi-fragment FLEX page with reassembly enabled holds Fragment 1
         // and emits ONLY the single assembled message (zero split fragments).
         ResetFixture(5); compareFixture=false; messageFixture=true; fragmentFixture=true;
@@ -755,7 +863,9 @@ int main(int argc,char** argv) {
             return output?0:1;
         }
         if (argc==2 && std::string(argv[1])=="--stream-boundaries") { CheckStreamBoundaries(); return 0; }
-        if (argc==2 && std::string(argv[1])=="--consecutive-frames") { CheckConsecutiveSplitFrames(); return 0; }
+        if (argc==2 && std::string(argv[1])=="--consecutive-frames") {
+            CheckConsecutiveSplitFrames(); CheckIsolatedSplitFrames(); CheckSplitAccuracy(); return 0;
+        }
         messageFixture=true;
         std::cout<<"FLEX 1600 two-level payload with bounded edge jitter"<<std::endl;
         Replay(Iq(false,false,9),5,997);

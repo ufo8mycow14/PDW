@@ -34,6 +34,18 @@ These are developer-build checks, not signed-package acceptance.
 
 ## Settings and configuration
 
+The Directory tab strip now fits the available client width after the
+dialog is limited to the monitor work area. The 1024 by 768 synthetic desktop
+reproduced the overflow; both native targets now pass keyboard page changes
+and the focused Close button check there.
+
+**About me > Updates and versions** is a themed native editor. The isolated
+Win32 and x64 Light and Dark runs check that portable copies cannot opt in
+and that the trust notice, check control and local status fit. In a registered
+test installation check disabled versus enabled **Check now**, keyboard focus,
+waiting during a recording or pending chain, cancellation, and persistence
+across a restart. Use only a controlled candidate for an installation test.
+
 The 12 December 2026 synthetic developer check exercised x64 and Win32 in
 Light and Dark. Each run checked an owned, monitor-bounded Settings dialog,
 nine native tabs, page-dependent height, keyboard navigation, startup and

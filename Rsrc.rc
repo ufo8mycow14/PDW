@@ -153,21 +153,24 @@ BEGIN
     END
 END
 
-UPDATES_DLGBOX DIALOGEX 0, 0, 420, 252
+UPDATES_DLGBOX DIALOGEX 0, 0, 420, 262
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Updates and versions"
 FONT 9, "Segoe UI"
 BEGIN
     LTEXT "",IDC_UPDATE_VERSION,14,12,392,24
-    LTEXT "Current installation folder:",IDC_STATIC,14,42,392,12
-    EDITTEXT IDC_UPDATE_FOLDER,14,57,392,28,ES_MULTILINE | ES_READONLY | ES_AUTOHSCROLL | WS_TABSTOP
-    LTEXT "1. Back up your settings before changing versions.\n2. Choose the latest release or another published version and download its Setup.\n3. Close PDW and run Setup. Keep the folder above to replace this installation.",IDC_STATIC,14,96,392,50
-    LTEXT "Setup preserves your existing settings, filters and data. You do not need to uninstall first. Retain the same architecture unless you intend to change receiver compatibility.",IDC_STATIC,14,153,392,29
-    LTEXT "For an older version, check its release notes for settings and database compatibility. Releases open in your browser; nothing is downloaded or installed automatically.",IDC_STATIC,14,188,392,28
-    PUSHBUTTON "&Back up settings...",IDC_UPDATE_BACKUP,14,224,98,18
-    PUSHBUTTON "&Latest release",IDC_UPDATE_LATEST,120,224,88,18
-    PUSHBUTTON "&Choose version...",IDC_UPDATE_VERSIONS,216,224,100,18
-    DEFPUSHBUTTON "Close",IDOK,338,224,68,18
+    LTEXT "Installation folder",IDC_STATIC,14,40,392,11
+    EDITTEXT IDC_UPDATE_FOLDER,14,53,392,26,ES_MULTILINE | ES_READONLY | ES_AUTOHSCROLL | WS_TABSTOP
+    GROUPBOX "GitHub builds",IDC_STATIC,10,87,400,115
+    CONTROL "Check &daily and automatically install new builds",IDC_UPDATE_DAILY,"Button",BS_AUTOCHECKBOX | WS_TABSTOP | WS_DISABLED,20,103,285,14
+    PUSHBUTTON "Check &now",IDC_UPDATE_NOW,314,101,86,18,WS_DISABLED
+    LTEXT "Trust unsigned builds from the repository owner's master branch. PDW verifies the GitHub download via nightly.link, backs up this installation and restarts when idle. Reception pauses during installation.",IDC_STATIC,20,124,380,37
+    LTEXT "",IDC_UPDATE_STATUS,20,162,380,36,SS_NOPREFIX
+    LTEXT "For a manual install, back up first, close PDW and run Setup in the same folder.",IDC_STATIC,14,211,392,16
+    PUSHBUTTON "&Back up settings...",IDC_UPDATE_BACKUP,14,233,98,18
+    PUSHBUTTON "&Latest release",IDC_UPDATE_LATEST,120,233,88,18
+    PUSHBUTTON "&Choose version...",IDC_UPDATE_VERSIONS,216,233,100,18
+    DEFPUSHBUTTON "Close",IDOK,338,233,68,18
 END
 
 GATEWAY_OUTBOX_DLGBOX DIALOGEX 0, 0, 560, 300

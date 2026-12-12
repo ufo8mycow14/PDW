@@ -10,5 +10,6 @@ bool RunReceiverWatchMode(const char* command, int& exitCode);
 unsigned ReceiverRecoveryAttempt(const char* command);
 void ArmReceiverRecovery(unsigned attempt);
 void DisarmReceiverRecovery();
+bool LaunchRestrictedChild(const wchar_t* image, const wchar_t* options, HANDLE* handles, size_t count, HANDLE* process);
 
 #endif

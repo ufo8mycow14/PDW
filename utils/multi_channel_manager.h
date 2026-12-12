@@ -21,6 +21,7 @@ std::vector<ChannelConfig> LoadChannels();
 bool SaveChannels(const std::vector<ChannelConfig>& channels, std::string& error);
 bool LaunchEnabledChannels(const std::vector<ChannelConfig>& channels, std::string& error);
 void StopAllChannels(std::string& status);
+bool ChannelsRunning();
 std::string ChannelStatus(unsigned int index);
 
 bool ConfigureWorkerFromCommandLine(const char* commandLine);

@@ -374,6 +374,7 @@ int main()
 			Expect(observed.status == FRAGMENT_CONFLICT && observed.heldInBuffer &&
 				observed.evicted.size() == 2 && observed.evicted[0].text == "start end" &&
 				observed.evicted[1].text == "unexpected" && observed.evicted[1].unmatchedContinuation &&
+				observed.evicted[1].fragmentNumber == 2 && observed.evicted[1].displayBitrate == "1600" &&
 				incomplete.DrainAll().empty(),
 				"conflict flush includes the triggering input once, never again as a raw fragment");
 		}

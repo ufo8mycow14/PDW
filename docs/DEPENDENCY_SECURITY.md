@@ -8,6 +8,28 @@ the complete Win32 and x64 gates and preserves legacy support.
 
 ## 12 December 2026 candidate review
 
+The optional updater uses the Windows WinHTTP, BCrypt and Windows.Data.Json
+APIs, with a statically linked worker built separately for Win32 and x64. It
+does not deploy the Windows App SDK, a scripting engine or a third-party ZIP
+library. Reviewed the [WinHTTP controls](https://learn.microsoft.com/en-us/windows/win32/winhttp/option-flags),
+GitHub [comparisons](https://docs.github.com/en/rest/commits/commits),
+[runs](https://docs.github.com/en/rest/actions/workflow-runs) and
+[artifact metadata](https://docs.github.com/en/rest/actions/artifacts).
+WinHTTP uses certificate validation with automatic redirects, cookies and
+credentials disabled. Repository and run IDs, actor, exact commit, branch,
+workflow content, archive size and SHA-256 are checked independently of the
+delivery relay. Only the four expected stored ZIP entries are read in memory.
+
+The optional [nightly.link](https://github.com/oprypin/nightly.link) relay
+is an external availability and privacy dependency, not a signing authority.
+Reviewed its [release](https://github.com/oprypin/nightly.link/releases) and
+[security](https://github.com/oprypin/nightly.link/security) pages. No project
+security policy was listed at review time. The service receives the public
+artifact path and client connection metadata. No relay code is bundled.
+Reject non-HTTPS, non-Actions storage and invalid downloads. An expired
+artifact or a change to the host format can prevent updates. Recheck these
+services before release. The test channel is not a stable distribution path.
+
 This is a source and supplier review, not a penetration test, blanket finding
 of safety or release approval. The dashboard uses bundled project assets and
 browser APIs, not a new web server, CDN, telemetry client or script runtime.

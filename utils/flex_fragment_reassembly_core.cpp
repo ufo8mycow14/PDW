@@ -482,10 +482,7 @@ FragmentResult FragmentReassembler::MakePartFlushResult(const Slot::Part& part)
 	item.displayMode = part.displayMode;
 	item.displayMessageType = part.displayMessageType;
 	item.displayBitrate = part.displayBitrate;
-	if (item.displayBitrate.size() >= 4 && part.fragmentNumber < 3)
-	{
-		item.displayBitrate[3] = static_cast<char>('1' + part.fragmentNumber);
-	}
+	item.fragmentNumber = part.fragmentNumber;
 	item.text = part.text;
 	item.colors = part.colors;
 	return item;

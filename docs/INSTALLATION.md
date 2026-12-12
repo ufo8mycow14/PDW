@@ -62,6 +62,49 @@ the executable with `dirty`; only a successful link-time recheck may promote it
 to `clean`. A link or validator failure therefore cannot leave a stale clean
 marker beside a replaced executable.
 
+## Daily GitHub checks
+
+The registered per-user test installation has **Settings > About me >
+Updates and versions**. Public release users should leave the daily switch
+off. **Check now** with the switch off reads metadata only. With the switch
+on it can also install an update. Enabling starts a check immediately. PDW
+checks at startup and once per minute for a due check, not a network call
+every minute. The last attempt is persisted in UTC. When PDW is closed it
+does not run a service; an overdue check runs at next start. Automatic checks
+are spaced 24 hours apart. Offline or unfinished builds wait until the next
+check. The switch, attempt and result live in `HKCU\Software\PDW\Updates`;
+portable programs and secondary channels don't schedule checks.
+
+This option trusts **unsigned** owner pushes to the configured repository,
+not arbitrary forks, pull requests, version strings or links. Keep PDW in a
+standard Windows session: Setup inherits the running account's privileges.
+The worker checks the current clean commit, forward ancestry, version, exact
+successful build and CodeQL runs and pinned workflow. It checks the public
+artifact's digest and length supplied by GitHub independently of its download
+via nightly.link. A missing artifact, changed workflow, mismatch or redirect
+outside the allowed download path prevents installation. No account token,
+radio contents or local profile is submitted. See [security](../SECURITY.md).
+
+Close dialogs and finish recording, playback and secondary channels. PDW
+waits for an idle desktop, no pending parts, a quiet feed and a successful
+settings save. Turning off the switch or exiting normally cancels a waiting
+update. The worker rechecks the branch before shutdown and waits for a clean
+exit. **Reception stops during backup and Setup.** The worker verifies a
+private copy of the installation before running Setup with the existing
+architecture and directory. The volume must have space for the copy plus a
+reserve. It rejects reparse points and linked files. Operator files are
+checked separately from the new executable, runtime and packaged files.
+
+If Setup or the file checks fail, PDW attempts to restore the original files
+and turns automatic updates off. A failed restart also retains the backup.
+If recovery is required, keep the `rollback` folder under
+`%LOCALAPPDATA%\PDW-Updates\Automatic\{attempt}` private. It can contain
+history, configurations and recordings. Do not upload it. Close PDW, preserve
+the failed install separately and use the known-good Setup to repair shortcuts
+or uninstall registration before restoring verified operator data. File
+rollback cannot undo every Windows installer side effect. Check **Updates and
+versions** before re-enabling automatic updates.
+
 ## Guided Setup
 
 Setup displays the licence and the worldwide monitoring/publication reminder,

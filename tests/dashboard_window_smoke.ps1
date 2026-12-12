@@ -486,7 +486,10 @@ foreach ($page in 0..8) {
     if ($page -eq 5) {
         [DashboardFixture]::Click($body,2200)
         $directory = Wait-For 'directory editor' { Find-Window 1520 }
-        $null = Wait-For 'directory within work area' { [DashboardFixture]::Modal($settings,$directory) }
+        $null = Wait-For 'directory within work area with its dynamic tabs ready' {
+            [DashboardFixture]::Modal($settings,$directory) -and [DashboardFixture]::Within($directory,2114) -and
+                [DashboardFixture]::DirectoryPage($directory,0)
+        }
         $directoryTabs = [DashboardFixture]::GetDlgItem($directory,2114)
         [DashboardFixture]::Focus($directory,$directoryTabs)
         foreach ($section in 0..2) {
@@ -545,6 +548,23 @@ $null = Wait-For 'backup modal' { [DashboardFixture]::Modal($settings,$backup) }
 Save-SyntheticWindow $backup 'settings-backup'
 [DashboardFixture]::Command($backup,2)
 $null = Wait-For 'backup dismissed' { -not (Find-Window 1512) }
+[DashboardFixture]::SettingsQuery($settings,'GitHub')
+$null = Wait-For 'updates result' { [DashboardFixture]::Text($body,2200).Contains('Updates and versions') }
+[DashboardFixture]::Click($body,2200)
+$updates = Wait-For 'updates module' { Find-Window 1801 }
+$null = Wait-For 'updates module initialization' {
+    [DashboardFixture]::Modal($settings,$updates) -and [DashboardFixture]::Text($updates,1807).Length -gt 0
+}
+if ([DashboardFixture]::Enabled($updates,1805) -or [DashboardFixture]::Enabled($updates,1806) -or
+    ![DashboardFixture]::Text($updates,1807).Contains('Portable') -or ![DashboardFixture]::Text($updates,1800).Contains($version)) {
+    throw 'A portable test copy must not check GitHub or update the registered installation.'
+}
+foreach ($control in 1800,1801,1802,1803,1804,1805,1806,1807,1) {
+    if (![DashboardFixture]::Within($updates,$control)) { throw "Updates control $control is clipped" }
+}
+Save-SyntheticWindow $updates 'settings-updates'
+[DashboardFixture]::Command($updates,2)
+$null = Wait-For 'updates dismissed' { -not (Find-Window 1801) }
 [DashboardFixture]::SettingsQuery($settings,'')
 $null = Wait-For 'search restores tab' { [DashboardFixture]::Text($settings,2101) -ceq 'About me' }
 [DashboardFixture]::Press($tabs,27)

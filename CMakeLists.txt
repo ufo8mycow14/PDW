@@ -206,9 +206,38 @@ list(APPEND PDW_SRCS
   sigind.cpp
   sound_in.cpp
   startup.cpp
+  updates.cpp
+  utils/update_policy.h
 )
 
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/.github/workflows/build.yml" PDW_UPDATE_WORKFLOW)
+string(REPLACE "\r" "" PDW_UPDATE_WORKFLOW "${PDW_UPDATE_WORKFLOW}")
+string(REGEX REPLACE "PDW-v[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+-Release" "PDW-PACKAGE"
+  PDW_UPDATE_WORKFLOW "${PDW_UPDATE_WORKFLOW}")
+string(SHA256 PDW_WORKFLOW_HASH "${PDW_UPDATE_WORKFLOW}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ".github/workflows/build.yml")
+
+add_library(PDWUpdateCore STATIC utils/update_feed.cpp utils/update_transport.cpp utils/update_install.cpp)
+target_include_directories(PDWUpdateCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(PDWUpdateCore PRIVATE PDW_WORKFLOW_HASH="${PDW_WORKFLOW_HASH}")
+target_compile_definitions(PDWUpdateCore PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+target_link_libraries(PDWUpdateCore PUBLIC WindowsApp.lib Winhttp.lib Bcrypt.lib Advapi32.lib)
+target_compile_features(PDWUpdateCore PUBLIC cxx_std_17)
+target_compile_options(PDWUpdateCore PUBLIC /W4 /WX /permissive-)
+set_property(TARGET PDWUpdateCore PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+add_executable(PDWUpdateWorker WIN32 utils/update_worker.cpp)
+target_link_libraries(PDWUpdateWorker PRIVATE PDWUpdateCore Ole32.lib Shell32.lib User32.lib)
+target_compile_definitions(PDWUpdateWorker PRIVATE PDW_BASE_COMMIT="${PDW_BUILD_COMMIT}")
+set_property(TARGET PDWUpdateWorker PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+set(PDW_WORKER_RESOURCE "${CMAKE_CURRENT_BINARY_DIR}/update-$<CONFIG>.rc")
+file(GENERATE OUTPUT "${PDW_WORKER_RESOURCE}.in" CONTENT "30001 RCDATA \"$<TARGET_FILE:PDWUpdateWorker>\"\n")
+add_custom_command(OUTPUT "${PDW_WORKER_RESOURCE}"
+  COMMAND ${CMAKE_COMMAND} -E copy "${PDW_WORKER_RESOURCE}.in" "${PDW_WORKER_RESOURCE}"
+  DEPENDS PDWUpdateWorker "${PDW_WORKER_RESOURCE}.in" VERBATIM)
+
 add_executable(PDW WIN32
+  "${PDW_WORKER_RESOURCE}"
   ${PDW_GFXS}
   ${PDW_INCLUDES}
   ${PDW_SRCS}
@@ -339,6 +368,7 @@ set_source_files_properties(
   utils/radio_processing.cpp
   utils/usb_sdr_catalog.cpp
   utils/usb_sdr_dialog.cpp
+  updates.cpp
   PROPERTIES COMPILE_OPTIONS "/W4;/WX"
 )
 
@@ -412,6 +442,12 @@ endif()
 include(CTest)
 
 if(BUILD_TESTING)
+	add_executable(PDWUpdateTests tests/update_tests.cpp)
+	target_link_libraries(PDWUpdateTests PRIVATE PDWUpdateCore)
+	set_property(TARGET PDWUpdateTests PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+	add_test(NAME github-updates COMMAND PDWUpdateTests "${CMAKE_CURRENT_SOURCE_DIR}/.github/workflows/build.yml"
+		"$<TARGET_FILE:PDW>" "$<TARGET_FILE:PDWUpdateWorker>")
+
 	add_executable(PDWConfigBackupCoreTests
 		tests/config_backup_core_tests.cpp
 		utils/config_backup_core.cpp

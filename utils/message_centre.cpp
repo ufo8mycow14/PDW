@@ -1356,6 +1356,15 @@ BOOL FAR PASCAL CapcodeDirectoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPA
 				return TRUE;
 			}
 			CenterWindow(hDlg);
+			const HWND tabs = GetDlgItem(hDlg, IDC_DIRECTORY_TABS);
+			RECT client{}, strip{};
+			GetClientRect(hDlg, &client);
+			GetWindowRect(tabs, &strip);
+			MapWindowPoints(nullptr, hDlg, reinterpret_cast<POINT*>(&strip), 2);
+			const int available = client.right - 2 * strip.left;
+			if (available > 0 && available < strip.right - strip.left)
+				SetWindowPos(tabs, nullptr, 0, 0, available, strip.bottom - strip.top,
+					SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
 			HWND list = GetDlgItem(hDlg, IDC_CAPCODE_LIST);
 			ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
 			AddListColumn(list, 0, "Protocol", 80);

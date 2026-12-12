@@ -6,7 +6,7 @@ The scope is the maintained source index, not build outputs, unrelated local
 analysis scripts, recordings, installed profiles or historical release trees.
 The first review below predates the native monitor and receiver changes.
 
-The revised index contains 400 blobs, including 128 C++ translation units and
+The pre-updater index contained 400 blobs, including 128 C++ translation units and
 97 headers. Recomputed Git object hashes, matched all 128 translation units
 to both generated project sets and the root and utility CMake lists, scanned
 the text lines for key material and inventoried SQL, I/O and
@@ -24,6 +24,29 @@ parity, wrong timing, excess damage, disabled mode, invalid block or reset.
 `dashboard-window` checks ownership and waits for the nested page to be ready
 before using dynamic control handles. Neither change adds an endpoint or
 requires a new service. The release package still requires a clean checkout.
+
+### Receiver and updater follow-up
+
+The 410-blob staged index includes 134 C++ translation units and 101 headers.
+Verified object IDs, both generated project sets, all 24 PowerShell parses,
+JSON, Python and manifest parses, 230 archive member paths and CRCs, local
+Markdown links and text key patterns. This automated inventory is not a
+manual line-by-line certification. The new outbound paths are the pinned
+GitHub repository REST API, the numeric artifact relay and the restricted
+HTTPS Actions blob path. There is no additional incoming endpoint. `github-updates`
+checks scheduling, actor and repository substitution, workflow changes,
+downgrade and redirect rejection, digest and archive failures, operator data
+preservation, rollback and restart failure. A successful HTTP response is not
+permission to install. [Update trust and limitations](INSTALLATION.md#daily-github-checks).
+
+The separate-burst test and both word-87 tests failed on the prior code.
+The corrected direct-symbol stress matrix delivered exactly 1,024/1,024
+synthetic message pairs and accepted 0/1,024 deliberately invalid headers
+on each architecture. Positions of three to six sync errors, polarity, cycle,
+frame and inter-frame spacing vary; the text is known, not real traffic.
+The native modulated-IQ test separately verifies the original and inverted
+acquisition path through a mock device, decoder, event log and pane search.
+These measurements do not establish an on-air character error rate.
 
 ### Defensive review by OWASP Top 10:2025 category
 

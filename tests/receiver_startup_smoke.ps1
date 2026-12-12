@@ -232,8 +232,9 @@ try {
                         $health.flexPending -ne 0 -or $health.textPending -ne 0 -or $health.flexConflicts -ne 0) {
                         throw 'FLEX and numbered-text diagnostics do not match the generated radio frames.'
                     }
-                    if ($AdjacentFrames -and ($health.flexFrames -ne 4 -or $health.recoveredSync -ne 1 -or $health.frameGaps -ne 0)) {
-                        throw 'Adjacent 1600 frames did not recover exactly one damaged sync.'
+                    if ($AdjacentFrames -and ($health.flexFrames -ne 4 -or $health.recoveredSync -ne 1 -or $health.frameGaps -ne 0 -or
+                        $health.recoveredBurst -ne 1 -or $health.weakSync -ne 2)) {
+                        throw 'FLEX 1600 did not recover both the isolated and adjacent damaged syncs.'
                     }
                     & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -ReviewOnly -SplitMessages -WithFilters:([bool]$RoutingFixture)
                     Write-Output 'Native FLEX and reversed numbered halves joined exactly once in log, health counters and scrollback.'

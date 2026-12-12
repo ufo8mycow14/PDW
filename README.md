@@ -67,6 +67,19 @@ To join FLEX headers, open **Settings > Display > View and columns** and enable
 `Part 1 of 2` is handled independently. A missing part cannot be recreated from
 the other recipient's copy. [Timing, limits and troubleshooting](docs/FLEX_FRAGMENTS.md).
 
+Reception details separates recovered adjacent frames from recovered bursts.
+Missing endings, unpaired continuations and incomplete numbered messages stay
+visible inline. Signal quality is not the percentage of text decoded correctly.
+
+## Daily updates for the test installation
+
+In **Settings > About me > Updates and versions**, use **Check now** to check
+the repository. The optional daily setting installs verified **unsigned CI
+builds** from the owner's `master` pushes, including newer commits with the
+same version. It is off by default. This is not a signed release channel.
+Only the registered Setup copy can opt in. Reception pauses during the
+backup, installation and restart. [Trust, timing and recovery](docs/INSTALLATION.md#daily-github-checks).
+
 ## Review messages locally
 
 1. In **View > Message History**, choose the retention period and enable history.
@@ -102,6 +115,12 @@ flowchart LR
     Metrics --> Details[Reception details]
     Workspace --> Settings[Owned Settings dialog]
     Settings --> Editors[Native configuration editors]
+    Settings -->|Opt in| Schedule[Per-user 24-hour check]
+    Schedule --> Verify[Isolated GitHub verification worker]
+    Verify -->|Verified and idle| Backup[Normal exit and file backup]
+    Backup --> Setup[Same-architecture Setup and hash checks]
+    Setup -->|Success| Restart[Restart PDW]
+    Setup -->|Failure| Restore[Restore original files or request recovery]
     Settings --> Details
     Display --> Workspace
     Route --> Outputs[Optional output workers]

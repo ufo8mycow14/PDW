@@ -44,7 +44,8 @@ namespace
 			"Start without an ending: %lu\r\nContinuation without a matching start: %lu\r\n"
 			"Missing numbered parts: %lu\r\n\r\n"
 			"FLEX reception\r\n"
-			"%lu frame numbers read   /   %lu sequence changes   /   %lu syncs recovered\r\n"
+			"%lu frame numbers read   /   %lu sequence changes\r\n"
+			"%lu weak syncs   /   recovered: %lu adjacent, %lu separate bursts\r\n"
 			"Unreadable: %lu frame info, %lu blocks, %lu vectors, %lu addresses, %lu headers\r\n"
 			"%lu starts   /   %lu continuations   /   %lu chains completed\r\n"
 			"%lu repeats ignored   /   %lu conflicts or full buffers\r\n\r\n"
@@ -52,7 +53,8 @@ namespace
 			"A sequence change can also mean a break in transmission. It is not a count of lost messages.",
 			signal.acceptedDecodeRows, signal.joinedRows, signal.incompleteRows,
 			counts.pending.load(), counts.pendingText.load(), signal.flexPrefixes, signal.unmatchedContinuations,
-			signal.numberedParts, counts.frames.load(), counts.discontinuities.load(), counts.recoveredSync.load(),
+			signal.numberedParts, counts.frames.load(), counts.discontinuities.load(), counts.weakSync.load(),
+			counts.recoveredSync.load(), counts.recoveredBurst.load(),
 			counts.badFrameInfo.load(), counts.badBlocks.load(), counts.badVectors.load(), counts.badAddresses.load(),
 			counts.badHeaders.load(), counts.starts.load(), counts.continuations.load(), counts.completed.load(),
 			counts.duplicates.load(), counts.conflicts.load(), signal.decodeQueueDrops,

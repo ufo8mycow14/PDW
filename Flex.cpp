@@ -464,6 +464,7 @@ void FLEX::showframe(int asa, int vsa)
 			bFlexAssembledCopyReady = false;
 			flexFragmentResult = pdw::flex::FragmentResult();
 			fragmentHeader = 0;
+			int rawFragment = -1;
 			iContinuationFlag = 0;
 			cc2 = frame[j] & 0x1fffffl;	// Check if this can be the low part of a long address
 
@@ -507,7 +508,7 @@ void FLEX::showframe(int asa, int vsa)
 				w1 = frame[vb] >> 7;
 				w2 = w1 >> 7;
 				w1 = w1 & 0x7f;
-				w2 = (w2 & 0x7f) + w1 - 1;
+				w2 = (w2 & 0x7f) + w1 - (bLongAddress ? 2 : 1);
 				if (w1 <= 0 || w1 >= 88) { if (bLongAddress) j++; continue; }
 				if (w2 > 87) w2 = 87;
 				if (w1 > w2) { if (bLongAddress) j++; continue; }
@@ -529,7 +530,6 @@ void FLEX::showframe(int asa, int vsa)
 					fragmentHeader = frame[vb+1];
 					iFragmentNumber = (int) (fragmentHeader >> 11) & 0x03;
 					iContinuationFlag = (int) (fragmentHeader >> 10) & 0x01;
-					w2--;
 				}
 				const bool reassemblyEligible = Profile.flexFragmentReassemblyEnabled &&
 					!Profile.FlexGroupMode && !bFLEX_groupmessage && capcode >= 0 &&
@@ -670,10 +670,7 @@ void FLEX::showframe(int asa, int vsa)
 					counts.pending.store(static_cast<unsigned long>(g_flexFragmentReassembler.ActiveCount()));
 				}
 
-				if (iFragmentNumber < 3)	// Change last 0 of bitrate into fragmentnumber
-				{
-					Current_MSG[MSG_BITRATE][3] = '1' + iFragmentNumber;
-				}
+				if (iFragmentNumber < 3 || iContinuationFlag) rawFragment = iFragmentNumber;
 
 				hourly_stat[flex_speed][STAT_ALPHA]++;
 				daily_stat [flex_speed][STAT_ALPHA]++;
@@ -741,7 +738,7 @@ void FLEX::showframe(int asa, int vsa)
 				{
 					cc = frame[vb+1];	// long address - first message word in second vector field
 				}
-				if (w2 > 87) w2 = 87;
+				if (w2 > 88) w2 = 88;
 
 				// skip over first 10 bits for numbered numeric, otherwise skip first 2
 
@@ -770,7 +767,7 @@ void FLEX::showframe(int asa, int vsa)
 							m = 4;
 						}
 					}
-					cc = (long) frame[k];
+					if (k < w2) cc = (long) frame[k];
 				}
 				hourly_stat[flex_speed][STAT_NUMERIC]++;
 				daily_stat [flex_speed][STAT_NUMERIC]++;
@@ -828,7 +825,7 @@ void FLEX::showframe(int asa, int vsa)
 				w1 = frame[vb] >> 7;
 				w2 = w1 >> 7;
 				w1 = w1 & 0x7f;
-				w2 = (w2 & 0x7f) + w1 - 1;
+				w2 = (w2 & 0x7f) + w1 - (bLongAddress ? 2 : 1);
 				if (w1 <= 0 || w1 >= 88) { if (bLongAddress) j++; continue; }
 				if (w2 > 87) w2 = 87;
 				if (w1 > w2) { if (bLongAddress) j++; continue; }
@@ -848,7 +845,6 @@ void FLEX::showframe(int asa, int vsa)
 					iFragmentNumber = (int) (frame[vb+1] >> 13) & 0x03;
 
 					if (iFragmentNumber == 3) w1++;
-					w2--;
 				}
 
 				display_color(&Pane1, COLOR_MISC);
@@ -882,7 +878,7 @@ void FLEX::showframe(int asa, int vsa)
 			{
 				if (bFLEX_groupmessage)
 				{
-					ConvertGroupcall(capcode-2029568, vtype[vt], capcode);
+					ConvertGroupcall(capcode-2029568, vtype[vt], capcode, rawFragment);
 				}
 				else AddAssignment(iAssignedFrame, FlexTempAddress, capcode);
 			}
@@ -896,8 +892,8 @@ void FLEX::showframe(int asa, int vsa)
 					(pdw::flex::ShouldHoldOriginalFragment(flexFragmentResult.status) ||
 					 flexFragmentResult.heldInBuffer);
 				if (suppressOriginalFlex) SuppressCurrentMessage();
-				else if (flexFragmentResult.status == pdw::flex::FRAGMENT_CONFLICT ||
-					flexFragmentResult.status == pdw::flex::FRAGMENT_CAPACITY_REACHED) ShowIncompleteFlexMessage();
+				else if (rawFragment >= 0 || flexFragmentResult.status == pdw::flex::FRAGMENT_CONFLICT ||
+					flexFragmentResult.status == pdw::flex::FRAGMENT_CAPACITY_REACHED) ShowIncompleteFlexMessage(rawFragment);
 				else ShowMessage();
 				if (bFlexAssembledCopyReady)
 				{
@@ -1133,16 +1129,17 @@ void frame_flex(char gin)
 		// center portion always the same
 		nh = nOnes(slr[1] ^ SYNC1) + nOnes(slr[2] ^ SYNC2);
 
-		const bool invertedCandidate = nh >= 30;
+		const bool invertedCandidate = nh > 16;
 		const int centreErrors = invertedCandidate ? 32 - nh : nh;
 		const bool track = !flex_bc && Profile.flex_1600 && !bFlexActive;
-		const bool recovered = track && flexContinuity.VerifyNext(slr, ecs, ob);
-		if (track && !recovered && flexContinuity.Due() &&
-			flexContinuity.Consider(nh + nOnes(slr[0] ^ syncs[0]) + nOnes(slr[3] ^ ~syncs[0]))) return;
+		bool invertRecovered = false;
+		const bool recovered = track && flexContinuity.VerifyNext(slr, ecs, ob, invertRecovered);
+		const int firstWord = slr[0] ^ (invertedCandidate ? 0xFFFF : 0);
+		const int lastWord = slr[3] ^ (invertedCandidate ? 0xFFFF : 0);
+		if (track && !recovered && centreErrors <= 6 && flexContinuity.Consider(centreErrors +
+			nOnes(firstWord ^ syncs[0]) + nOnes(lastWord ^ ~syncs[0]), invertedCandidate)) return;
 		if (!flex_bc && (recovered || centreErrors <= 2))
 		{
-			const int firstWord = slr[0] ^ (invertedCandidate ? 0xFFFF : 0);
-			const int lastWord = slr[3] ^ (invertedCandidate ? 0xFFFF : 0);
 			int speed = recovered ? 0 : -1;
 			for (int candidate = 0; !recovered && candidate < 8; ++candidate)
 			{
@@ -1168,7 +1165,7 @@ void frame_flex(char gin)
 			const int mode = speed & 3;
 			if (!(mode == 0 ? Profile.flex_1600 : mode == 3 ? Profile.flex_6400 : Profile.flex_3200)) return;
 			flex_speed = mode == 0 ? STAT_FLEX1600 : mode == 3 ? STAT_FLEX6400 : STAT_FLEX3200;
-			if (!recovered && invertedCandidate) InvertData();
+			if (recovered ? invertRecovered : invertedCandidate) InvertData();
 			bFlexActive = true;
 			flex_timer = 20;
 			g_sps = (speed & 1) ? 3200 : 1600;
@@ -1205,7 +1202,7 @@ void frame_flex(char gin)
 			flex_bc--;
 
 			// pick off cycle info word (bit numbers 71 to 40 in sync holdoff)
-			if ((flex_bc < 72) && (flex_bc > 39))
+			if (!recovered && (flex_bc < 72) && (flex_bc > 39))
 			{
 				if (gin < 2) ob[71-flex_bc] = 1;
 				else ob[71-flex_bc] = 0;

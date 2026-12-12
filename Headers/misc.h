@@ -44,13 +44,13 @@ void PdwResetPaneHistory(PaneStruct *pane);
 int PdwPaneRowOffset(const PaneStruct* pane, int row);
 void PdwResizeMessagePane(PaneStruct *pane, int width, int height);
 void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& result);
-void ShowIncompleteFlexMessage();
+void ShowIncompleteFlexMessage(int fragmentNumber);
 void SuppressCurrentMessage(void);
 void multipart_message_reassembly_reset(void);
 void multipart_message_reassembly_service(bool flushAll);
 
 void AddAssignment(int assignedframe, int groupbit, int capcode);
-void ConvertGroupcall(int groupbit, char *vtype, int capcode);
+void ConvertGroupcall(int groupbit, char *vtype, int capcode, int fragmentNumber);
 void SortGroupCall(int groupbit);
 void Check4_MissedGroupcalls(void);
 void Remove_MissedGroupcall(int groupbit);

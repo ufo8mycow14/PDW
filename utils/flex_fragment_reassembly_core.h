@@ -58,6 +58,7 @@ struct FragmentResult
 	bool heldInBuffer;
 	bool isPartialFlush;
 	bool unmatchedContinuation;
+	unsigned int fragmentNumber = 3;
 	std::string displayAddress;
 	std::string displayTime;
 	std::string displayDate;

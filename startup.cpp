@@ -27,8 +27,15 @@ namespace
 
 	bool LaunchRecoveryProcess(const wchar_t* options, HANDLE* handles, size_t count)
 	{
-		wchar_t image[MAX_PATH]{}, command[MAX_PATH + 160]{};
-		if (!GetOwnImage(image, _countof(image)) || swprintf_s(command, L"\"%ls\" %ls", image, options) < 0) return false;
+		wchar_t image[MAX_PATH]{};
+		return GetOwnImage(image, _countof(image)) && LaunchRestrictedChild(image, options, handles, count, nullptr);
+	}
+}
+
+bool LaunchRestrictedChild(const wchar_t* image, const wchar_t* options, HANDLE* handles, size_t count, HANDLE* process)
+{
+		wchar_t command[MAX_PATH + 160]{};
+		if (swprintf_s(command, L"\"%ls\" %ls", image, options) < 0) return false;
 		STARTUPINFOEXW startup = {};
 		startup.StartupInfo.cb = count ? sizeof(startup) : sizeof(STARTUPINFOW);
 		SIZE_T bytes = 0;
@@ -53,10 +60,13 @@ namespace
 		if (startup.lpAttributeList) DeleteProcThreadAttributeList(startup.lpAttributeList);
 		if (!started) return false;
 		CloseHandle(child.hThread);
-		CloseHandle(child.hProcess);
+		if (process) *process = child.hProcess;
+		else CloseHandle(child.hProcess);
 		return true;
-	}
+}
 
+namespace
+{
 	bool IsCrashExit(DWORD code)
 	{
 		if (code == CONTROL_C_EXIT || code == 0xc000026bUL) return false;

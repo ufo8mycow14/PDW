@@ -46,16 +46,25 @@ rendering colors, and changed-content replays for that identity cannot create a
 second or mixed assembled copy; the identity becomes reusable after the window
 expires.
 
-## Following an adjacent frame
+## Recovering a damaged frame header
 
-Cold acquisition still requires a unique enabled sync with no more than two
-bit errors. After valid frame information and a checked two-level FLEX-1600
-block, PDW can also test a damaged next sync **3,000 ± 2 symbols** later.
-For three to six sync errors it waits 48 symbols, then requires the raw
-frame information to pass BCH and parity and name exactly the next cycle
-and frame, including rollover. A timing match alone cannot start decoding.
-End of transmission and reset clear the prediction. This does not fill in
-missing payloads, widen initial acquisition or change the recipient key.
+The fast path needs a unique enabled sync with at most two bit errors. For
+two-level FLEX-1600 only, three to six errors in the 64-bit sync start a
+48-symbol verification window. The uncorrected frame information must pass
+BCH, parity, the four-bit checksum and the cycle range check. Either polarity
+is supported. A failed check does not switch polarity or start a frame.
+
+- **Adjacent:** after a checked block, a candidate **3,000 ± 2 symbols** later
+  must identify the exact next cycle and frame, including rollover.
+- **Separate burst:** without that prediction, PDW also checks the remaining
+  16 sync bits. At most two can differ, and the total across all 80 bits must
+  still be six or less. This can recover a start as well as a continuation.
+
+End of transmission and reset clear the prediction. Neither recovery path
+invents missing data, changes the recipient key or uses a different address's
+copy. Long-address vectors count the header held in the second vector word
+before limiting the payload to word 87. Short numeric messages can also use
+word 87, including when it is their only word.
 
 ## Sequence and limits
 
@@ -139,13 +148,20 @@ different recipient or nearby timestamp. Mismatched brackets are not markers.
    partials already released. A change of frame sequence can also be a pause
    in transmission; it is not a count of lost messages. A recovered sync is
    one accepted frame header, not necessarily a completed chain.
+   **Missing end** means a prefix expired; **Continuation F0/F1/F2** is an
+   unpaired continuation, not an absolute sequence number. **Missing parts**
+   denotes incomplete numbered text. These annotations share the message
+   line without changing its content or radio bitrate. Old records with a
+   fragment digit in the bitrate are not rewritten.
 5. For content-free troubleshooting, `scripts/observe-receiver-health.ps1`
    reports `joinedRows`, `incompleteRows`, `flexPrefixes`,
    `unmatchedContinuations` and `numberedParts`. The last three are subsets
    of incomplete rows, not additional rows. Truncation, direct fallback or
    legacy delivery can account for a remainder. Look at lag, sample progress,
    uncorrectable words and resets alongside these counters.
-   `flexFrames`, `frameGaps`, `recoveredSync`, `badFrameInfo`, `badBlocks`,
+   `weakSync` counts candidates. `recoveredSync` and `recoveredBurst` count
+   accepted adjacent and independently verified candidates respectively.
+   `flexFrames`, `frameGaps`, `badFrameInfo`, `badBlocks`,
    `badVectors`, `badAddresses` and `badHeaders` describe decoder observations.
    `flexStarts`, `flexTails`, `flexCompleted`, `flexConflicts` (including
    capacity rejections) and `flexDuplicates` describe assembly. `flexPending`
@@ -180,11 +196,16 @@ directory rules. The monitor must start with the control row and the lower
 pane with the newer join; the older join must occur only once. Without rules
 the lower pane must be empty.
 `paging-stream-boundaries` also checks neighbouring address corruption and
-two-bit sync recovery with three-bit rejection on cold acquisition.
-`flex-adjacent-frame-continuation` covers the narrower tracked exception and
-its rejection cases. `receiver-native-frame-recovery` feeds four modulated
-frames through the application, including a four-bit sync error. It requires
-one recovered sync, two joined rows and no pending or incomplete parts.
+last-word numeric and long-address payloads. `flex-adjacent-frame-continuation`
+includes positive and negative tests with and without prediction, inverted
+polarity, invalid frame information, disabled decoding and reset.
+It also runs 1,024 seeded two-frame trials at the symbol boundary and 1,024
+invalid-header controls. A valid case must yield the exact fixture once with
+no pending parts. A negative case must not produce a header or alter polarity.
+`receiver-native-frame-recovery` feeds four modulated frames through the
+application, with a three-bit error in the initial sync and a four-bit error
+in the adjacent sync. It requires both recoveries, two exact joined rows in
+order, one POCSAG control row and no pending or incomplete parts.
 Live-network acceptance still
 requires licensed, synthetic, or redacted recordings; private pager traffic
 must not be committed.

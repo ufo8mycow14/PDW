@@ -4,6 +4,9 @@
 
 **12 December 2026 — source candidate, not a signed release**
 
+- `fix(flex)`: recover damaged isolated and inverted FLEX-1600 headers with extended validation. Preserve the last word of long-address and numeric messages. Track continuation position separately from bitrate, and keep missing-part notices inline.
+- `feat(updates)`: add opt-in daily checks for verified owner pushes, protected same-architecture installation, file backup, restart and failure recovery. The CI channel is unsigned and off by default.
+
 - `feat(settings)`: replace the separate sidebar with an owned, searchable nine-tab dialog. Fit each page to the work area, reveal focused controls on small screens and keep the selected rule visible across the three directory tabs.
 - `fix(ui)`: use shared fonts, tabs, list headers, field borders and focus treatment. Correct unreadable radio labels in dark mode, the duplicate timer overlap, logfile path navigation and excess Data Outputs height.
 - `fix(flex)`: recover predicted adjacent FLEX-1600 sync damage only with a verified next frame. Match the numbered-text wait to the four-minute FLEX window without delaying completed rows or changing other protocols.

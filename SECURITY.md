@@ -23,6 +23,12 @@ and a synthetic or redacted test case.
 ## Security requirements
 
 - Optional network outputs are disabled by default.
+- The separate internal CI update option is off by default. It trusts the
+  repository owner, GitHub's API over HTTPS and the pinned build workflow.
+  It does **not** provide Authenticode, protect against a compromised owner
+  or CI account, or authorize public distribution. Leave it off for stable
+  deployments. Use a non-elevated account and protect the install and
+  private backup directories. See [update boundaries](docs/INSTALLATION.md#daily-github-checks).
 - Credentials belong in Windows Credential Manager and are excluded from INI
   defaults, logs, diagnostics, backups, and release packages.
 - TLS certificate/hostname verification and SFTP SHA-256 host-key verification

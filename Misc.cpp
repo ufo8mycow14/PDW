@@ -511,8 +511,12 @@ void AddAssignment(int assignedframe, int groupbit, int capcode)
 	}
 }
 
-void ConvertGroupcall(int groupbit, char *vtype, int capcode)
+void ConvertGroupcall(int groupbit, char *vtype, int capcode, int fragmentNumber)
 {
+	const auto showGroup = [fragmentNumber]() {
+		if (fragmentNumber >= 0) ShowIncompleteFlexMessage(fragmentNumber);
+		else ShowMessage();
+	};
 	char szFile[MAX_PATH];
 
 	extern int nCount_Blocked;	// PH: To keep track of the number of blocked messages
@@ -580,12 +584,12 @@ void ConvertGroupcall(int groupbit, char *vtype, int capcode)
 				if (aGroupCodes[groupbit][nCapcode] == 9999999) strcpy(Current_MSG[MSG_CAPCODE], "???????");
 				else sprintf(Current_MSG[MSG_CAPCODE], "%07i", aGroupCodes[groupbit][nCapcode]);
 
-				ShowMessage();	// PH: Display current short instruction
+				showGroup();
 			}
 			sprintf(Current_MSG[MSG_CAPCODE], "%07i", capcode);
 			strcpy(Current_MSG[MSG_TYPE], vtype);
 
-			ShowMessage();		// PH: Display current groupcode & original vector type
+			showGroup();
 
 			memset(aGroupCodes[groupbit], 0, sizeof(int) * MAXIMUM_GROUPSIZE);
 
@@ -596,9 +600,9 @@ void ConvertGroupcall(int groupbit, char *vtype, int capcode)
 		else
 		{
 			if (GroupFrame[groupbit] != -1) Remove_MissedGroupcall(groupbit);
-			if (Current_MSG[MSG_BITRATE][3] == '0') nCount_Missed[1]++;
+			if (fragmentNumber < 0 || fragmentNumber == 3) nCount_Missed[1]++;
 			CountBiterrors(5);
-			ShowMessage();		// PH: Display only groupcode
+			showGroup();
 			iConvertingGroupcall = 0;
 			SuppressCurrentMessage();
 			return;
@@ -742,7 +746,7 @@ static DecodedMessageNotificationContext BuildGatewayNotification(
 	return notification;
 }
 
-static void RouteCurrentMessage(PdwRowState state)
+static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 {
 	int pos, i, j, k, iSepfile, pane;
 	int iMOBITEX=0;							// PH: Set if converting a Mobitex message
@@ -820,10 +824,6 @@ static void RouteCurrentMessage(PdwRowState state)
 		strcmp(Current_MSG[MSG_CAPCODE], "2029568") >= 0 &&
 		strcmp(Current_MSG[MSG_CAPCODE], "2029583") <= 0;
 
-	const bool rawContinuation = state == PdwRowState::Original &&
-		strncmp(Current_MSG[MSG_MODE], "FLEX", 4) == 0 &&
-		Current_MSG[MSG_BITRATE][3] >= '1' && Current_MSG[MSG_BITRATE][3] <= '3';
-	if (rawContinuation) { bFragment = true; state = PdwRowState::Incomplete; }
 	if (!bFragment && !iConvertingGroupcall &&
 		!isFlexTempGroupAddress && message_buffer[0] != 0)
 	{
@@ -894,7 +894,11 @@ static void RouteCurrentMessage(PdwRowState state)
 		}
 	}
 	const bool assembled = state == PdwRowState::Joined;
-	if (bFragment) strcpy_s(szFragment, "[Incomplete message]");
+	if (state == PdwRowState::FlexContinuation && fragmentNumber >= 0 && fragmentNumber < 3)
+		sprintf_s(szFragment, "[Continuation F%d]", fragmentNumber);
+	else if (state == PdwRowState::FlexPrefix) strcpy_s(szFragment, "[Missing end]");
+	else if (state == PdwRowState::NumberedPart) strcpy_s(szFragment, "[Missing parts]");
+	else if (bFragment) strcpy_s(szFragment, "[Incomplete]");
 	
 	if (Profile.lang_mi_index)
 	{
@@ -1196,17 +1200,6 @@ static void RouteCurrentMessage(PdwRowState state)
 				continue;
 			}
 
-			if (rawContinuation || state == PdwRowState::FlexContinuation)
-			{
-				if (Profile.FlexGroupMode)
-				{
-					 sprintf(szFragment, "  [Fragment #%c]", char(Current_MSG[MSG_BITRATE][3])+1);
-				}
-				else sprintf(szFragment, "[Continued message - Fragment #%c]", char(Current_MSG[MSG_BITRATE][3])+1);
-
-				bFragment=true;
-			}
-
 			if (PaneCurrentPosition(pPane) > 0)
 			{
 				display_line(pPane);
@@ -1234,11 +1227,7 @@ static void RouteCurrentMessage(PdwRowState state)
 					{
 						display_color(pPane, COLOR_INSTRUCTIONS);
 						display_show_strV2(pPane, szFragment);
-						display_line(pPane);
-						for (j=PaneCurrentPosition(pPane); j<iItemPositions[MSG_MESSAGE]; j++)
-						{
-							display_show_strV2(pPane, " ");
-						}
+						display_show_strV2(pPane, " ");
 					}
 
 					for (pos=0; message_buffer[pos] != 0; pos++, bSkip_character=false)
@@ -1595,7 +1584,11 @@ static void RouteCurrentMessage(PdwRowState state)
 }
 
 void ShowMessage() { RouteCurrentMessage(PdwRowState::Original); }
-void ShowIncompleteFlexMessage() { RouteCurrentMessage(PdwRowState::Incomplete); }
+void ShowIncompleteFlexMessage(int fragmentNumber)
+{
+	RouteCurrentMessage(fragmentNumber == 3 ? PdwRowState::FlexPrefix :
+		fragmentNumber >= 0 ? PdwRowState::FlexContinuation : PdwRowState::Incomplete, fragmentNumber);
+}
 
 
 namespace
@@ -1634,7 +1627,7 @@ namespace
 	void DisplayBufferedMessage(const std::string& text, const std::vector<std::uint8_t>& colors,
 		const std::string& address, const std::string& time, const std::string& date,
 		const std::string& mode, const std::string& type, const std::string& bitrate,
-		PdwRowState state)
+		PdwRowState state, int fragmentNumber = -1)
 	{
 		if (text.empty()) return;
 		const auto saved = std::make_unique<SavedMessageDisplayState>();
@@ -1652,7 +1645,7 @@ namespace
 		CopyCurrentMessageField(MSG_MODE, mode);
 		CopyCurrentMessageField(MSG_TYPE, type);
 		CopyCurrentMessageField(MSG_BITRATE, bitrate);
-		RouteCurrentMessage(length < text.size() ? PdwRowState::Incomplete : state);
+		RouteCurrentMessage(length < text.size() ? PdwRowState::Incomplete : state, fragmentNumber);
 	}
 }
 
@@ -1670,7 +1663,7 @@ void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& result)
 		state = result.unmatchedContinuation ? PdwRowState::FlexContinuation : PdwRowState::FlexPrefix;
 	else if (result.assembled) state = PdwRowState::Joined;
 	DisplayBufferedMessage(result.text, result.colors, result.displayAddress, result.displayTime,
-		result.displayDate, result.displayMode, result.displayMessageType, result.displayBitrate, state);
+		result.displayDate, result.displayMode, result.displayMessageType, result.displayBitrate, state, result.fragmentNumber);
 }
 
 

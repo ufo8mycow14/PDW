@@ -315,6 +315,8 @@
 #include "headers\decode.h"
 #include "headers\sound_in.h"
 #include "headers\startup.h"
+#include "headers\updates.h"
+#include "utils\flex_frame_tracking.h"
 #include "headers\printer.h"
 #include "headers\misc.h"
 #include "headers\menu.h"
@@ -659,6 +661,7 @@ int PASCAL WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, _
 {
 	int watchExit = 0;
 	if (RunReceiverWatchMode(lpszCmdLine, watchExit)) return watchExit;
+	if (pdw::updates::Applying()) return ERROR_BUSY;
 	const unsigned recoveryAttempt = ReceiverRecoveryAttempt(lpszCmdLine);
 	// Delay only automatic sign-in launches. Starting PDW manually remains immediate.
 	if (lpszCmdLine != NULL && strstr(lpszCmdLine, "/startup") != NULL)
@@ -1011,6 +1014,7 @@ int PASCAL WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, _
 	}
 	SetTimer(ghWnd, MINUTE_TIMER, 1000*60, (TIMERPROC) NULL); // start minute timer
 	SetTimer(ghWnd, SECOND_TIMER, 1000,    (TIMERPROC) NULL); // start second timer
+	if (!channelWorker) pdw::updates::Initialize();
 
 	if (Max_X_Client < 800)	// PH: Check if the screen width is less than 800
 	{
@@ -1101,8 +1105,25 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 			return 0;
 
 		case WM_TIMER: // Decode POCSAG/FLEX with comport or sound card.
+		if (wParam == MINUTE_TIMER) pdw::updates::Schedule();
 		if (wParam == SECOND_TIMER)
 		{
+			if (pdw::updates::Staged() && IsWindowEnabled(hWnd) && !SettingsCenterWindow() && !bEditFilter &&
+				!bPauseFlag && !bPlayback && !bRecording && !WorkspaceCovered() && !pdw::multichannel::ChannelsRunning() &&
+				!ConfigurationRestoreCompleted() && !ConfigurationRestoreNeedsRecovery())
+			{
+				PdwLiveSignalSnapshot snapshot{};
+				SignalDiagnosticsGetLiveSnapshot(&snapshot);
+				const auto& reception = pdw::flex::Reception();
+				if (!snapshot.diagnosticRecording && !snapshot.diagnosticReplay && !snapshot.decoderQuarantined &&
+					(!snapshot.lastAcceptedDecodeTick || snapshot.lastAcceptedDecodeAgeMs >= 5000) &&
+					!reception.pending.load() && !reception.pendingText.load() && pdw::updates::Ready() &&
+					pdw::updates::Approve(TryWriteSettings()))
+				{
+					DestroyWindow(hWnd);
+					return 0;
+				}
+			}
 			PublishReceiverHealthIfRequested();
 			FtpSchedulerTick();
 		}
@@ -2377,6 +2398,7 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 
 		case WM_DESTROY:
 		{
+			pdw::updates::Stop();
 			DisarmReceiverRecovery();
 			KillTimer(ghWnd, PDW_TIMER);
 			KillTimer(ghWnd, MINUTE_TIMER);

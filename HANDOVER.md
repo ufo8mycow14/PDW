@@ -1,5 +1,23 @@
 # PDW v6.0.0 2026 Release handover
 
+## Independent bursts and daily test builds — 12 December 2026
+
+The direct-symbol test reproduced two clipping faults at word 87. A new
+separated-burst test initially lost both damaged headers. The native callback
+fixture also exposed a polarity-dependent first-frame loss: a later replay
+could produce the right number of rows in the wrong order. Never weaken that
+check to a row count. Require exact synthetic text and order, two distinct
+sync recoveries and no pending chain. Check live session aggregates separately;
+neither the signal meter nor a low partial count proves character accuracy.
+See [FLEX diagnostics](docs/FLEX_FRAGMENTS.md).
+
+For the opt-in [daily check](docs/INSTALLATION.md#daily-github-checks), changes
+to `.github/workflows/build.yml` beyond the versioned package name require
+manual review and a verified bootstrap installation. A healthy deployment
+needs a clean build marker, the same architecture in Setup and the running
+process, a new attempt recorded after enabling, and a functioning receiver
+after restart. Never attach a real rollback directory to test evidence.
+
 ## Configuration and adjacent-frame recovery — 12 December 2026
 
 The previous installed candidate `af96eda` did not contain the owned Settings
