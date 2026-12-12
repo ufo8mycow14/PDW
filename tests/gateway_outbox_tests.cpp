@@ -13,6 +13,9 @@
 #include <vector>
 #include <thread>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 
 #include "Headers/gateway_outbox.h"
 #include "Headers/pdw.h"
@@ -429,25 +432,47 @@ namespace
 		Profile.rtlFrequencyHz = 148337500;
 	}
 
-	void WaitForDrain(unsigned long timeoutMs)
+	std::mutex writerMutex;
+	std::condition_variable writerChanged;
+	bool holdWriter = false;
+	bool writerPaused = false;
+	std::atomic<bool> writerTimedOut(false);
+
+	void HoldWriter(bool hold)
 	{
-		const ULONGLONG deadline = GetTickCount64() + timeoutMs;
+		std::lock_guard<std::mutex> lock(writerMutex);
+		holdWriter = hold;
+		writerChanged.notify_all();
+	}
+
+	bool WaitForPausedWriter()
+	{
+		std::unique_lock<std::mutex> lock(writerMutex);
+		return writerChanged.wait_for(lock, std::chrono::seconds(5), [] { return writerPaused; });
+	}
+
+	bool WaitForCommit(long long sequence)
+	{
+		const ULONGLONG deadline = GetTickCount64() + 5000;
 		while (GetTickCount64() < deadline)
 		{
-			if (GatewayOutboxGetHealth().queueDepth == 0) return;
+			const auto health = GatewayOutboxGetHealth();
+			if (!health.workerRunning || health.writeFailures) return false;
+			if (!health.queueDepth && health.lastCommittedSequence == sequence) return true;
 			Sleep(10);
 		}
+		return false;
 	}
 
 	void TestBoundedStop()
 	{
 		const std::string path = TempPath("bounded-stop"), other = TempPath("must-not-open");
 		ConfigureManager(path, true);
-		GatewayOutboxSetWorkerDelayForTest(3500);
+		HoldWriter(true);
 		GatewayOutboxInitialize();
 		std::string error;
 		Expect(GatewayOutboxGenerateSynthetic("FLEX", error), "delayed writer receives event");
-		WaitForDrain(1000);
+		Expect(WaitForPausedWriter(), "writer has dequeued the event and is paused before writing");
 		const ULONGLONG started = GetTickCount64();
 		GatewayOutboxShutdown();
 		Expect(GetTickCount64() - started < 1600 && !GatewayOutboxGetHealth().workerRunning,
@@ -456,8 +481,8 @@ namespace
 		GatewayOutboxSettingsChanged();
 		Expect(GatewayOutboxGetHealth().path == path && GetFileAttributesA(other.c_str()) == INVALID_FILE_ATTRIBUTES,
 			"reconfiguration cannot replace state beneath a live worker");
-		Sleep(1800);
-		GatewayOutboxSetWorkerDelayForTest(0);
+		HoldWriter(false);
+		Expect(GatewayOutboxWaitForExitForTest(10000), "retained writer exits after being released");
 		GatewayOutboxSettingsChanged();
 		Expect(GatewayOutboxGetHealth().path == other && GatewayOutboxGetHealth().workerRunning,
 			"completed worker can be reaped and configuration restarted");
@@ -484,21 +509,22 @@ namespace
 		const std::string path = TempPath("manager");
 		RemoveDatabase(path);
 		ConfigureManager(path, true);
-		GatewayOutboxSetWorkerDelayForTest(40);
+		HoldWriter(true);
 		GatewayOutboxInitialize();
 		std::string error;
 		Expect(GatewayOutboxGenerateSynthetic("POCSAG", error),
 			"explicit POCSAG synthetic control queues directly to outbox");
+		Expect(WaitForPausedWriter(), "first event is in flight before saturating the queue");
 		Expect(GatewayOutboxGenerateSynthetic("FLEX", error),
 			"explicit FLEX synthetic control queues directly to outbox");
 		for (int index = 0; index < 100; ++index)
 			GatewayOutboxPublishDecodedMessage(context);
 		const GatewayOutboxHealth saturated = GatewayOutboxGetHealth();
-		Expect(saturated.queueHighWaterMark <= 16, "worker queue remains bounded");
-		Expect(saturated.droppedEvents > 0, "worker saturation exposes dropped sequence gaps");
-		WaitForDrain(5000);
+		Expect(saturated.queueDepth == 16 && saturated.queueHighWaterMark == 16, "worker queue fills to its bound");
+		Expect(saturated.droppedEvents == 85, "only overflow events are dropped while the writer is paused");
+		HoldWriter(false);
+		Expect(WaitForCommit(17), "all accepted events commit before shutdown");
 		GatewayOutboxShutdown();
-		GatewayOutboxSetWorkerDelayForTest(0);
 		Expect(QueryInteger(path,
 			"SELECT COUNT(*) FROM gateway_events WHERE synthetic=1 AND protocol IN ('POCSAG','FLEX');") == 2,
 			"synthetic control writes fixed POCSAG and FLEX events only to local outbox");
@@ -516,13 +542,24 @@ namespace
 		ConfigureManager(path, true);
 		GatewayOutboxInitialize();
 		Expect(GatewayOutboxGenerateSynthetic("POCSAG", error), "manager queues after restart recovery");
-		WaitForDrain(3000);
+		Expect(WaitForCommit(firstHighest + 1), "restarted writer commits its new event before shutdown");
 		GatewayOutboxShutdown();
 		Expect(QueryInteger(path,
 			"SELECT MAX(receiver_sequence) FROM gateway_events;") > firstHighest,
 			"receiver sequence continues above the persisted high-water after restart");
 		RemoveDatabase(path);
 	}
+}
+
+void GatewayOutboxBeforeWriteForTest()
+{
+	std::unique_lock<std::mutex> lock(writerMutex);
+	if (!holdWriter) return;
+	writerPaused = true;
+	writerChanged.notify_all();
+	if (!writerChanged.wait_for(lock, std::chrono::seconds(15), [] { return !holdWriter; }))
+		writerTimedOut = true;
+	writerPaused = false;
 }
 
 int main(int argc, char** argv)
@@ -536,6 +573,7 @@ int main(int argc, char** argv)
 	TestRetentionAndWriteFailures();
 	TestDisabledManagerSyntheticAndSaturation();
 	TestBoundedStop();
+	Expect(!writerTimedOut, "test released the writer before the safety timeout");
 	if (g_failures)
 	{
 		std::cerr << g_failures << " gateway outbox test(s) failed.\n";

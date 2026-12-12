@@ -71,10 +71,6 @@ namespace
     // reference the queue, lock and events when normal shutdown returns.
     OutboxState& g_state = *new OutboxState;
 
-#ifdef PDW_GATEWAY_OUTBOX_TEST_HOOKS
-	volatile LONG g_workerDelayMs = 0;
-#endif
-
 	std::string ResolvePath(const std::string& configured)
 	{
 		if (configured.empty()) return configured;
@@ -284,8 +280,7 @@ namespace
 			while (PopEvent(event))
 			{
 #ifdef PDW_GATEWAY_OUTBOX_TEST_HOOKS
-				const LONG delay = InterlockedCompareExchange(&g_workerDelayMs, 0, 0);
-				if (delay > 0) Sleep(static_cast<DWORD>(delay));
+				GatewayOutboxBeforeWriteForTest();
 #endif
 				long long committedSequence = 0;
 				if (!store.AppendSequenced(event, committedSequence, error))
@@ -591,8 +586,8 @@ BOOL FAR PASCAL GatewayOutboxDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 }
 
 #ifdef PDW_GATEWAY_OUTBOX_TEST_HOOKS
-void GatewayOutboxSetWorkerDelayForTest(unsigned long milliseconds)
+bool GatewayOutboxWaitForExitForTest(DWORD timeoutMs)
 {
-	InterlockedExchange(&g_workerDelayMs, static_cast<LONG>(milliseconds));
+	return g_state.thread && WaitForSingleObject(g_state.thread, timeoutMs) == WAIT_OBJECT_0;
 }
 #endif

@@ -1,5 +1,12 @@
 # PDW v6.0.0 2026 Release handover
 
+## Outbox regression — 13 December 2026
+
+The first GitHub run for `0fa4a88` failed `gateway-outbox` on x64. Do not
+install from that run. The follow-up replaces timing assumptions with a
+[controlled worker pause and exit check](docs/REPOSITORY_AUDIT.md#outbox-restart-under-load).
+Require both builds, Setup and CodeQL on the new commit before upgrading.
+
 ## Standalone address conflicts — 13 December 2026
 
 The preceding `7a291c3` Win32 build completed an automatic upgrade with a

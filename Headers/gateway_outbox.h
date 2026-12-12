@@ -41,7 +41,8 @@ std::string GatewayOutboxBuildDiagnosticText(void);
 BOOL FAR PASCAL GatewayOutboxDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam);
 
 #ifdef PDW_GATEWAY_OUTBOX_TEST_HOOKS
-void GatewayOutboxSetWorkerDelayForTest(unsigned long milliseconds);
+void GatewayOutboxBeforeWriteForTest();
+bool GatewayOutboxWaitForExitForTest(DWORD timeoutMs);
 #endif
 
 #endif

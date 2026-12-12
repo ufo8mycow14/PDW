@@ -4,6 +4,7 @@
 
 **13 December 2026 — source candidate, not a signed release**
 
+- `test(outbox)`: synchronise the stalled writer and wait for its actual exit before restart. Verify committed sequences, 16 queued events and 85 overflows rather than relying on delays. Production timeouts are unchanged.
 - `fix(flex)`: recover standalone text when a rival address layout requires a failed control checksum. Require an undamaged remainder, valid vector and matching K and S. Never infer a missing fragment.
 - `test(flex)`: add a second 79,360-case layout matrix, including controls where the competing address remains plausible.
 - `test(settings)`: verify focus after Revert and both directions of tab order. Use explicit direction for screenshot runs and preserve Tab key checks in the normal suite.

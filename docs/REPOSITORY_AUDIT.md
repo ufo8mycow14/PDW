@@ -46,6 +46,22 @@ parity, wrong timing, excess damage, disabled mode, invalid block or reset.
 before using dynamic control handles. Neither change adds an endpoint or
 requires a new service. The release package still requires a clean checkout.
 
+### Outbox restart under load
+
+GitHub's x64 test for `0fa4a88` failed at the assertion that a completed
+gateway writer could be reaped and restarted. Five local reruns passed
+unchanged. The test assumed that sleeping for 1.8 seconds meant a delayed
+worker had finished. An empty queue also did not prove its last write had
+committed. The runner log does not establish how long the worker took.
+
+The test now pauses the writer after dequeue, checks that shutdown stays
+bounded and reconfiguration cannot take over, releases the writer and waits
+for the thread handle to signal before restarting. The saturation test holds
+one event in flight, verifies exactly 16 queued and 85 rejected, then checks
+all 17 accepted writes and the next commit after restart. The pause and
+exit observation compile only into the test. Both targets passed this
+focused regression without changing production timeouts or SQLite handling.
+
 ### Competing address positions
 
 Before the change, `flex-shared-block-layout` reproduced a missing standalone
@@ -83,6 +99,18 @@ offsets and clock error). Count full byte-for-byte messages in order per build:
 Win32 and x64 agreed. All 270 earlier correct messages remained exact. Eleven
 of 300 were still missing. Counting them as misses gives 289/300, not a live
 accuracy estimate. The receiver cannot measure transmissions it never saw.
+
+Of the eleven omissions, four headers also allowed a zero vector, two an
+empty layout, and one a pointer outside the declared text. Two addresses
+also passed the control check, one body word passed the rival vector check,
+and one header allowed multiple rivals. None was counted as a recovery.
+
+A separate 120-frame mock input interleaved 12 messages of seven to nine
+parts, 16 duplicate fragments and eight standalone controls with conflicting
+address positions. It included out-of-order starts, repeated fragment numbers
+and a repeated body in the next cycle. Both developer builds preserved all
+12 original joins and delivered the eight new controls in order. These are
+separate fixture results, not another 120 independent messages.
 
 ### Competing vectors
 
