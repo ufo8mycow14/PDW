@@ -815,6 +815,46 @@ void CheckSignedTriples() {
     Require(resolved==519,"Unexpected count of three-bit ties resolved");
     signatureFixture=false;
 }
+void CheckPairMatrix(unsigned leftWord,unsigned rightWord,int part) {
+    using namespace pdw::flex;
+    const auto candidates=[](unsigned body) {
+        const unsigned code=RawCodeword(body);
+        std::vector<TripleCandidates> results;
+        results.reserve(4960);
+        for (unsigned low=0;low<30;++low) for (unsigned middle=low+1;middle<31;++middle)
+        for (unsigned high=middle+1;high<32;++high) {
+            const unsigned received=code^(1u<<low)^(1u<<middle)^(1u<<high);
+            results.push_back(FindTripleCandidates(received,ecs));
+        }
+        return results;
+    };
+    const auto left=candidates(leftWord),right=candidates(rightWord);
+    const auto octets=[](unsigned word){return (word&255u)+((word>>8)&255u)+(word>>16);};
+    const auto characters=[](unsigned word){return (word&127u)+((word>>7)&127u)+(word>>14);};
+    const unsigned sum=(1023u-octets(leftWord)-octets(rightWord))&1023u;
+    const int target=static_cast<int>((characters(leftWord)+characters(rightWord))&127u);
+    unsigned exact=0,withheld=0,fragmentOnly=0;
+    for (const auto& primary:left) for (const auto& secondary:right) {
+        auto match=MatchTriples(primary,secondary,sum,false,5,6);
+        if (match.result==CheckResult::Ambiguous) match=MatchTriples(primary,secondary,sum,false,5,6,target);
+        else ++fragmentOnly;
+        if (match.result==CheckResult::Ambiguous) {
+            Require(match.position<0 && match.secondPosition<0,"Pair tie leaked a candidate");
+            ++withheld;
+            continue;
+        }
+        Require(match.result==CheckResult::Repaired && match.position==5 && match.secondPosition==6 &&
+            match.replacement==static_cast<long>(leftWord) && match.secondReplacement==static_cast<long>(rightWord),
+            "Paired matrix accepted a wrong word or lost the true pair");
+        ++exact;
+    }
+    const unsigned expectedK[]={21511207,21649995,21457190};
+    const unsigned expectedTies[]={19171,36885,45878};
+    std::cout<<"Cartesian pair "<<part<<": "<<fragmentOnly<<" K only, "<<exact<<" exact, "<<withheld
+        <<" withheld, 0 wrong"<<std::endl;
+    Require(exact+withheld==24601600 && fragmentOnly==expectedK[part-1] && withheld==expectedTies[part-1],
+        "Cartesian pair counts differ from the independent checksum model");
+}
 void CheckSignedPairs() {
     using pdw::flex::CheckResult;
     signatureFixture=true;
@@ -825,6 +865,7 @@ void CheckSignedPairs() {
         const auto original=MessageFrame(part);
         const int last=2+static_cast<int>(original[2]>>14);
         const int left=part==1?4:5, right=left+1;
+        CheckPairMatrix(original[left],original[right],part);
         const unsigned leftCode=RawCodeword(original[left]),rightCode=RawCodeword(original[right]);
         long words[200]{};
         std::copy(original.begin(),original.end(),words);

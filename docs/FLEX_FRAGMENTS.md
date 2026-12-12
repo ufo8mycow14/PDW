@@ -180,6 +180,13 @@ do not add them to each other or to the total.
 can collide. See the [synthetic matrix](REPOSITORY_AUDIT.md#four-bit-errors-and-message-pointers)
 for the meanings and limits of the measured counts.
 
+`flex-fragment-integrity` checks every pair of three-bit error masks at two
+fixed word positions in each of three synthetic messages. The matcher restored
+73,702,866 of 73,804,800 pairs exactly on each target, withholding the remaining
+101,934 without a wrong replacement. This is a checksum test, **not a live
+reception percentage**. The separate IQ tests cover acquisition, decoding and
+delivery. [Detailed results](REPOSITORY_AUDIT.md#two-damaged-text-words).
+
 ## Sequence and limits
 
 The implementation uses the standard FLEX K/F/C header fields:
