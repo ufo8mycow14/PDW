@@ -167,6 +167,19 @@ inline FragmentCheck CheckSignedBody(const long (&frame)[200], const unsigned (&
 	unsigned sum = CheckContribution(static_cast<unsigned>(frame[header]), true);
 	for (int index = first; index <= last; ++index)
 		if (index != position) sum += CheckContribution(static_cast<unsigned>(frame[index]), false);
+	if (frame[position] > 0x3fffffL && ReceivedPattern(damaged[position], parityMasks).oddParity)
+	{
+		const auto candidates = FindTripleCandidates(damaged[position], parityMasks);
+		FragmentCheck match{CheckResult::Failed};
+		for (unsigned index = 0; index < candidates.count; ++index)
+		{
+			const unsigned body = candidates.words[index];
+			if (((sum + CheckContribution(body, false)) & 1023u) != 1023u || PrintableSum(body) != target) continue;
+			if (match.position >= 0) return {CheckResult::Ambiguous};
+			match = {CheckResult::Repaired, position, static_cast<long>(body)};
+		}
+		return match;
+	}
 	return CheckFourBitBody(damaged[position], parityMasks, position, sum, target);
 }
 

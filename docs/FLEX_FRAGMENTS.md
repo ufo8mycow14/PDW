@@ -114,8 +114,8 @@ message. It is not the proportion of all transmitted messages received.
   checksum matches the control word and the entire declared body, including
   signature, terminators and padding.
 - **Repaired** (`kRepaired`): usually one or two header or text words failed ordinary
-  correction. Exactly one combination of three-bit changes per damaged word
-  satisfied extended BCH, parity and the fragment checksum. The changes are
+  correction. PDW requires a unique combination of three-bit changes satisfying
+  extended BCH, parity, K and, for eligible ties, S. The changes are
   used together, only for that vector. This counts one fragment even for two
   repairs. This count also includes the four-bit cases below. The original
   BCH observations remain in the signal counters.
@@ -132,7 +132,7 @@ K is not cryptographic. Errors in multiple words, unsupported senders and
 checksum collisions can defeat it. A successful check cannot reveal a totally
 missed frame, validate a recipient or guarantee every character in a join.
 
-### Four-bit damage and the whole-message check
+### Three- and four-bit damage and the whole-message check
 
 For verified two-level FLEX-1600 frames, an isolated uncorrectable **body**
 word with even parity can have a unique four-bit correction. PDW uses the
@@ -155,12 +155,16 @@ standalone message or an expected final fragment. Trailing ETX/NUL fill is
 excluded. A buffered prefix contributes only a seven-bit sum from matching,
 verified fragments, never the text of another message. A stale, truncated,
 tentative, out-of-order pending or differently keyed prefix cannot authorise
-the correction. PDW requires exactly one four-bit replacement that satisfies
-both checks. An already K-matched word with a competing K and S alternative
+the correction. PDW requires exactly one replacement that satisfies both
+checks. For an unreadable odd-parity word it can resolve a tie between
+three-bit corrections; for even parity it checks the four-bit candidates.
+If two candidates still agree with both checks, the text stays incomplete.
+An already K-matched word with a competing K and S alternative
 is marked incomplete, not replaced. A clean K match is not rejected merely
 because a sender uses a different signature or padding convention.
 
-`signatureRepairs` is a subset of `kFourBit`, itself a subset of `kRepaired`.
+`signatureRepairs` and `kFourBit` are overlapping subsets of `kRepaired`;
+do not add them to each other or to the total.
 `signatureConflicts` counts K matches withheld from assembly. Even these checks
 can collide. See the [synthetic matrix](REPOSITORY_AUDIT.md#four-bit-errors-and-message-pointers)
 for the meanings and limits of the measured counts.
@@ -331,9 +335,10 @@ It requires both sync recoveries, one block and one pointer recovery,
 two exact K repairs, two matched checks, two exact joined
 rows in order, one POCSAG control row and no pending or incomplete parts.
 `receiver-native-signature-recovery` uses the same expected rows but inserts
-four-bit errors in the final FLEX fragment and a separate numbered message.
-Both must need the whole-message check. The native UI and the diagnostic
-reader must each report the two repairs and no conflicts.
+four-bit errors in the final FLEX fragment and a separate numbered message,
+plus three bits of damage in the remaining numbered message. All three need
+the whole-message check. The native UI and the diagnostic reader must each
+report three signature repairs and no conflicts. The four-bit count is two.
 Live-network acceptance still
 requires licensed, synthetic, or redacted recordings; private pager traffic
 must not be committed.

@@ -6,6 +6,18 @@ The scope is the maintained source index, not build outputs, unrelated local
 analysis scripts, recordings, installed profiles or historical release trees.
 The first review below predates the native monitor and receiver changes.
 
+The transfer and signed-text candidate has 416 indexed blobs. The automated
+pass recomputed all object IDs, matched all 136 C++ translation unit names
+to CMake and both generated project sets, and scanned 350 text files for key
+patterns. The 104 headers and 136 translation units include test code.
+Parsed 24 PowerShell files, three Python files, both JavaScript files, the
+JSON document and application manifest. All 54 local Markdown links checked
+resolved. Decoded 47 images and 12 WAV payloads, checked 230 archive members
+by CRC and path, parsed the Word XML and 32-page PDF, and checked the two PE
+and legacy Help headers. These checks do not establish that every function
+has been manually reviewed, every binary is trusted or every radio supported
+in the field.
+
 The pre-updater index contained 400 blobs, including 128 C++ translation units and
 97 headers. Recomputed Git object hashes, matched all 128 translation units
 to both generated project sets and the root and utility CMake lists, scanned
@@ -129,6 +141,23 @@ decisions, not independent radio transmissions. Missing signatures, other
 payloads, higher error weights, damaged identifiers, multiple simultaneous
 errors and entirely missed frames are outside that result. K and S are short
 checksums, not independent ground truth. No new libraries or endpoints.
+
+### Three-bit ties and whole-message evidence
+
+With only K available to resolve three-bit body errors, `f239e41` withheld
+140, 160 and 219 of the 4,960 patterns respectively in three specified
+words. These are the expected final fragment and two separately numbered
+messages in the synthetic IQ fixture. The regression failed before the
+change: the available S check resolved none of these 519 ties.
+
+On Win32 and x64, each sweep now returns 4,960 exact words with no incorrect
+repairs, **14,880 of 14,880** across the three fixed words. A different
+synthetic word has two plausible solutions sharing K and S. That deliberate
+collision remains incomplete. Unverified frames and a missing or invalid
+prefix cannot resolve the original ties. `receiver-native-signature-recovery`
+also exercises one of the ties through modulated IQ, reversed numbered parts
+and the real application. These tests do not measure on-air reliability,
+missed messages or signatures generated under other conventions.
 
 ### File-transfer snapshots and transport
 

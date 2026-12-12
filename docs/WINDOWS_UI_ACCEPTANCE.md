@@ -12,6 +12,11 @@ screenshots or issue reports.
 
 ## v6 monitor and first run
 
+`receiver-native-signature-recovery` requires three whole-message repairs,
+zero conflicts and two complete joins. The two four-bit repairs are a subset
+of those three in this fixture. Review the same synthetic input in both the
+native summary and the health reader, not in a live operator profile.
+
 In **Reception details** verify that `Numbered messages` separates expired
 first and later parts from conflicts, resets and a full buffer. Refresh and
 scroll through the read-only summary to the note about sequence changes.

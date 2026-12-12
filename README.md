@@ -124,7 +124,7 @@ flowchart LR
     Predict -->|Verified FLEX alpha| Integrity
     Decode -->|Eligible FLEX alpha| Integrity
     Decode -->|Clipped FLEX body| Incomplete[Mark incomplete]
-    Integrity -->|Eligible damaged word| Whole[Check complete message signature if available]
+    Integrity -->|Eligible three-bit tie or four-bit damage| Whole[Check complete message signature if available]
     Whole -->|Unique correction| Join[Optional FLEX and numbered text assembly]
     Whole -->|Conflicting evidence| Incomplete
     Integrity -->|Unambiguous| Join

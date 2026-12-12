@@ -751,10 +751,74 @@ void CheckFourBitDamage(int part) {
         <<" detected K collisions, 0 incorrect repairs"<<std::endl;
     Require(verified==(part?35725u:35750u) && conflicts==collisions,"Signature coverage changed");
 }
+void CheckSignedTriples() {
+    using pdw::flex::CheckResult;
+    signatureFixture=true;
+    ResetFixture(5);
+    unsigned resolved=0;
+    for (int part:{1,2,3}) {
+        const auto original=MessageFrame(part);
+        const int last=2+static_cast<int>(original[2]>>14);
+        const unsigned raw=RawCodeword(original[5]);
+        long words[200]{};
+        std::copy(original.begin(),original.end(),words);
+        unsigned damaged[88]{};
+        bool twice[88]{};
+        unsigned exact=0,ties=0;
+        for (unsigned low=0;low<30;++low) for (unsigned middle=low+1;middle<31;++middle)
+        for (unsigned high=middle+1;high<32;++high) {
+            damaged[5]=raw^(1u<<low)^(1u<<middle)^(1u<<high);
+            words[5]=0x400000L|((~damaged[5])&0x1fffffu);
+            const auto inspect=[&](bool verified, int prefix) {
+                return pdw::flex::InspectAlpha(words,damaged,twice,3,4,last,ecs,verified,
+                    [prefix](unsigned number,unsigned next) {return number==17 && !next?prefix:-1;});
+            };
+            const auto before=inspect(false,-1);
+            const auto after=inspect(true,38);
+            if (before.check.result==CheckResult::Ambiguous) {
+                Require(before.incomplete && !before.signatureRepair && before.check.position<0,
+                    "Unverified frame authorised a three-bit tie");
+                if (part==1) Require(inspect(true,-1).incomplete,"A missing prefix resolved a tie");
+                ++ties;
+            }
+            if (after.check.position>=0) {
+                Require(after.check.result==CheckResult::Repaired && !after.incomplete &&
+                    after.check.Read(words,5)==static_cast<long>(original[5]) &&
+                    after.signatureRepair==(before.check.result==CheckResult::Ambiguous),
+                    "A signed three-bit repair changed the original text or verdict");
+                ++exact;
+            } else Require(after.incomplete && after.check.result==CheckResult::Ambiguous,
+                "An unresolved three-bit tie was not withheld");
+        }
+        std::cout<<"Signed three-bit word "<<part<<": "<<4960-ties<<" K only, "<<exact<<" exact, "<<4960-exact
+            <<" withheld, 0 wrong"<<std::endl;
+        Require(exact==4960 && ties==(part==1?140u:part==2?160u:219u),"Signed three-bit fixture coverage changed");
+        resolved+=exact-(4960-ties);
+        if (part==1) {
+            words[5]=0x1464c9L;
+            const int prefix=127-pdw::flex::AlphaSum(words,4,last,false);
+            words[3]&=~1023L;
+            unsigned checksum=1023;
+            for (int index=3;index<=last;++index)
+                checksum-=pdw::flex::CheckContribution(static_cast<unsigned>(words[index]),index==3);
+            words[3]|=checksum&1023u;
+            damaged[5]=RawCodeword(0x1464c9u)^(1u<<3)^(1u<<10)^(1u<<12);
+            Require(damaged[5]==(RawCodeword(0x1070c1u)^(1u<<18)^(1u<<21)^(1u<<26)),"Invalid tie construction");
+            words[5]=0x400000L|((~damaged[5])&0x1fffffu);
+            const auto tie=pdw::flex::InspectAlpha(words,damaged,twice,3,4,last,ecs,true,
+                [prefix](unsigned,unsigned){return prefix;});
+            Require(tie.incomplete && tie.check.result==CheckResult::Ambiguous && tie.check.position<0 &&
+                !tie.signatureRepair && pdw::flex::CheckSignedBody(words,damaged,3,4,last,5,prefix,ecs).result==CheckResult::Ambiguous,
+                "A competing three-bit candidate sharing K and S was accepted");
+        }
+    }
+    Require(resolved==519,"Unexpected count of three-bit ties resolved");
+    signatureFixture=false;
+}
 void CheckSignedDelivery() {
     signatureFixture=true;
     const auto& counts=pdw::flex::Reception();
-    for (int trial=0;trial<7;++trial) {
+    for (int trial=0;trial<9;++trial) {
         ResetFixture(5);
         compareFixture=false;
         Profile.flexFragmentReassemblyEnabled=true;
@@ -763,12 +827,13 @@ void CheckSignedDelivery() {
         auto last=AdjacentFrame(1,3,41,0);
         if (trial==1) for (unsigned bit:{1u,25u,26u,31u}) last.at(32+157+8*bit)^=3;
         else if (trial==2) for (unsigned bit:{1u,2u}) last.at(32+157+8*bit)^=3;
+        else if (trial>=7) for (unsigned bit:{1u,9u,25u}) last.at(32+157+8*bit)^=3;
         else for (unsigned bit:{0u,1u,2u,3u}) last.at(32+157+8*bit)^=3;
-        if (trial==4) first[256+111]^=3;
+        if (trial==4 || trial==8) first[256+111]^=3;
         if (trial==5) last[32+111]^=3;
         if (trial==6) {
             first.insert(first.end(),last.begin(),last.end());
-            for (int index=0;index<128;++index) first.push_back(index%2?0:3);
+            for (int index=0;index<128;++index) first.push_back((index%2)?0:3);
             Replay(Modulate(first,false,false,1),5,8191);
         } else {
             fixtureClockMs=1000;
@@ -785,7 +850,7 @@ void CheckSignedDelivery() {
             fixtureClockMs=trial==3?241001:31000;
             for (int symbol:last) frame_flex(static_cast<char>(symbol));
         }
-        const bool repaired=trial==0 || trial==6;
+        const bool repaired=trial==0 || trial==6 || trial==7;
         Require(counts.signatureRepairs.load()==repairs+(repaired?1u:0u) &&
             counts.signatureConflicts.load()==conflicts+(trial==1?1u:0u),"Incorrect signature verdict");
         if (repaired || trial==2) Require(displayedMessages.size()==1 && displayedMessages.front()=="SYNTHETIC FLEX COMPLETE" &&
@@ -803,6 +868,7 @@ void CheckFragmentDelivery() {
         CheckVectorDamage(part);
         CheckFourBitDamage(part);
     }
+    CheckSignedTriples();
     CheckSignedDelivery();
     unsigned lost=0,incorrect=0;
     const auto& counters=pdw::flex::Reception();
@@ -846,8 +912,8 @@ void CheckFragmentDelivery() {
         DamageCodeword(stream,256,2);
         for (unsigned bit:{0u,1u,2u,4u}) tail.at(32+157+8*bit)^=3;
         stream.insert(stream.end(),tail.begin(),tail.end());
-        for (unsigned index=0;index<128;++index) stream.push_back(index%2?0:3);
-        Replay(Modulate(stream,false,false,scenario),5,scenario%2?8191:32768);
+        for (unsigned index=0;index<128;++index) stream.push_back((index%2)?0:3);
+        Replay(Modulate(stream,false,false,scenario),5,(scenario%2)?8191:32768);
         Require(displayedMessages.size()==1 && displayedMessages.front()=="SYNTHETIC FLEX COMPLETE" &&
             !incompleteRows && !g_flexFragmentReassembler.ActiveCount() && counters.kFourBit.load()==recovered+1 &&
             counters.recoveredVectors.load()==pointers+1,"Modulated damaged pair failed end-to-end recovery");
@@ -894,6 +960,7 @@ std::vector<unsigned char> AdjacentIq() {
         auto symbols=AdjacentFrame(part,2,24u+part,signatureFixture?0:part==0?3:part==1?4:0);
         if (signatureFixture) {
             if (part==1 || part==2) for (unsigned bit=0;bit<4;++bit) symbols.at(32+157+8*bit)^=3;
+            if (part==3) for (unsigned bit:{0u,9u,16u}) symbols.at(32+157+8*bit)^=3;
         } else if (part<2) {
             const size_t sync=part?32:256;
             const unsigned damaged=part?3:4;

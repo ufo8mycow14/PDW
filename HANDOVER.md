@@ -12,6 +12,14 @@ or retry policies still need their own acceptance.
 
 ## Message integrity and numbered parts — 12 December 2026
 
+In `receiver-native-signature-recovery`, the first pair needs a verified
+prefix and a four-bit text repair in the final fragment. The two numbered messages arrive
+in reverse order and need a four-bit repair and a three-bit tie resolved by
+the whole-message check. Require three signature-assisted repairs in total,
+two of them four-bit, no conflicts and one untouched POCSAG control row.
+The separate two-checksum tie must stay incomplete. These are synthetic
+conditions, not an estimate of the percentage of transmissions received.
+
 On both targets run `flex-fragment-integrity`, `multipart-message-reassembly`,
 `receiver-native-frame-recovery`, `receiver-native-signature-recovery` and `receiver-native-filtered-feed` before
 installation. The native four-frame fixture needs a separate block and vector
