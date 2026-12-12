@@ -6,6 +6,15 @@ The scope is the maintained source index, not build outputs, unrelated local
 analysis scripts, recordings, installed profiles or historical release trees.
 The first review below predates the native monitor and receiver changes.
 
+For the paired-ending candidate, recomputed all 418 indexed blob IDs. All
+137 C++ unit names were present in CMake and both generated project sets.
+The index includes 105 headers. Scanned 352 text files for private key and
+token patterns, parsed the PowerShell, Python, JavaScript, JSON and manifest
+inputs and checked 68 local Markdown targets. Decoded 47 images and 12 audio
+files, checked 230 archive members and Word XML, parsed the 32-page PDF and
+checked the two PE and legacy Help headers. This is automated coverage, not
+manual review of every line or a guarantee that no secrets exist.
+
 The transfer and signed-text candidate has 416 indexed blobs. The automated
 pass recomputed all object IDs, matched all 136 C++ translation unit names
 to CMake and both generated project sets, and scanned 350 text files for key
@@ -36,6 +45,41 @@ parity, wrong timing, excess damage, disabled mode, invalid block or reset.
 `dashboard-window` checks ownership and waits for the nested page to be ready
 before using dynamic control handles. Neither change adds an endpoint or
 requires a new service. The release package still requires a clean checkout.
+
+### Paired endings
+
+An isolated Win32 copy of `7f2715d` produced four non-empty synthetic log
+rows instead of three: the damaged tail and prefix appeared separately.
+The two-word path rejected the final position before comparing the complete
+message. `receiver-native-paired-ending` now requires three exact rows, two
+joins and no incomplete rows. Its timed window starts before the mock sends
+data and covers four FLEX fragments (one match and three repairs), reversed
+numbered text and a separate POCSAG control. Both developer targets passed.
+
+`flex-paired-endings` enumerates all 4,960 three-bit masks on each of two
+32-bit words. A separate model grouped masks by polynomial remainder and
+intersected byte and character sum differences using bit sets. Each row
+below represents 24,601,600 combinations, not radio transmissions.
+
+| Interior / last word | Unique with K alone | Additional exact with S | Withheld | Wrong |
+| --- | ---: | ---: | ---: | ---: |
+| `PLE` / `TE` + ETX | 21,951,605 | 2,641,224 | 8,771 | 0 |
+| `XT ` / `A` + two ETX | 22,177,839 | 2,421,765 | 1,996 | 0 |
+| `XT ` / `A` + two NUL | 22,665,752 | 1,933,852 | 1,996 | 0 |
+| `ICE` / `END` | 21,261,920 | 3,322,519 | 17,161 | 0 |
+| Total | 88,057,116 | 10,319,360 | 29,924 | 0 |
+
+This is 98,376,476 exact pairs per target under the specified damage model.
+It does not test every text, an incorrect signature, missing transmissions
+or every error pattern. A separate integration check withholds ties, an
+unavailable prefix, uncertain headers, unverified input and additional
+two-bit corrections. Only the last word can contain fill. The three-bit
+search now indexes the last bit by syndrome after each ordered pair rather
+than scanning every possible third bit. Invalid index masks fail closed.
+
+`reception-check` tests start, refresh, finish, replacement, long intervals
+and 14 interruption cases. The health observer records a valid sample before
+yielding it so an early consumer exit no longer reports a missing response.
 
 ### Shared FLEX block layouts
 

@@ -3,7 +3,10 @@ param(
     [Parameter(Mandatory = $true)][int]$Port,
     [string]$FirstRun,
     [switch]$ReviewOnly,
+    [switch]$BeginCheck,
+    [switch]$CheckStarted,
     [int]$SignatureRepairs = 0,
+    [int]$PairRepairs = 0,
     [int]$ReusedPairs = 0,
     [switch]$FilteredRepeat,
     [switch]$WithFilters,
@@ -332,6 +335,16 @@ function Save-SyntheticWindow([IntPtr]$Window, [string]$Name) {
 }
 
 $main = Wait-For 'main window' { Find-Window 0 }
+if ($BeginCheck) {
+    [DashboardFixture]::Command($main,311)
+    $reception = Wait-For 'empty reception window' { Find-Window 2232 }
+    $null = Wait-For 'empty session' { [DashboardFixture]::Text($reception,2232).Contains('No FLEX alpha fragments checked yet.') }
+    [DashboardFixture]::Click($reception,2234)
+    $null = Wait-For 'check begins at zero' { [DashboardFixture]::Text($reception,2232).Contains('New rows: 0') }
+    [DashboardFixture]::Click($reception,2)
+    $null = Wait-For 'check continues with dialog closed' { -not (Find-Window 2232) }
+    return
+}
 if ($FirstRun) {
     [DashboardFixture]::Command($main,239)
     $radio = Wait-For 'signal source' { Find-Window 1370 }
@@ -427,11 +440,10 @@ $expectedAlpha = 4 + 3 * $ReusedPairs + 4 * [int][bool]$FilteredRepeat
 if ($SplitMessages -and (!$summary.Contains("FLEX alpha checks: $expectedAlpha of $expectedAlpha passed (100.0%)") -or !$summary.Contains('not missed transmissions'))) {
     throw 'Reception details must distinguish verified fragments from all transmissions.'
 }
-$expectedPairs = if ($SignatureRepairs) { 1 } else { 0 }
 if (!$summary.Contains('not a count of lost messages.') -or !$summary.Contains('Message pointers:') -or
     !$summary.Contains("Reused numbers: $ReusedPairs changed starts, $ReusedPairs rechecked, $ReusedPairs pairs verified") -or
     !$summary.Contains('Expired: 0 prefixes, 0 lone tails, 0 chains with gaps') -or
-    !$summary.Contains('Other incomplete rows: 0') -or !$summary.Contains("Two-word repairs using both checks: $expectedPairs") -or
+    !$summary.Contains('Other incomplete rows: 0') -or !$summary.Contains("Two-word repairs using both checks: $PairRepairs") -or
     !$summary.Contains("Final words repaired using both checks: $([int][bool]$SignatureRepairs)") -or
     !$summary.Contains("(layout only: $([int][bool]$SignatureRepairs))") -or
     ($SplitMessages -and (!$summary.Contains('First parts: 1   /   Later parts: 1   /   Sets completed: 1') -or
@@ -439,6 +451,44 @@ if (!$summary.Contains('not a count of lost messages.') -or !$summary.Contains('
     throw 'Incomplete reception details or incorrect numbered-message totals.'
 }
 Save-SyntheticWindow $reception 'reception'
+$buttonRow = [DashboardFixture]::Rect([DashboardFixture]::GetDlgItem($reception,2234))
+$priorRight = [int]::MinValue
+foreach ($control in 2234,2235,2233,2) {
+    $bounds = [DashboardFixture]::Rect([DashboardFixture]::GetDlgItem($reception,$control))
+    if (![DashboardFixture]::Within($reception,$control) -or $bounds.left -le $priorRight -or $bounds.top -ne $buttonRow.top -or
+        $bounds.bottom -ne $buttonRow.bottom -or $bounds.bottom - $bounds.top -lt 44 -or
+        [Math]::Abs(($bounds.right - $bounds.left) - ($buttonRow.right - $buttonRow.left)) -gt 1) {
+        throw 'Reception commands must be aligned, evenly sized and at least 44 pixels high.'
+    }
+    $priorRight = $bounds.right
+}
+if ($CheckStarted) {
+    if (!$summary.StartsWith('Running check') -or !$summary.Contains('New rows: 3   /   Joined: 2   /   Incomplete: 0') -or
+        !$summary.Contains('FLEX fragments: 1 matched, 3 repaired, 0 failed') -or !$summary.Contains('Audio blocks: 0 dropped, 0 discarded')) {
+        throw 'The timed check missed synthetic activity while the dialog was closed.'
+    }
+} else {
+    if ([DashboardFixture]::Enabled($reception,2235)) { throw 'Clear check enabled with no check' }
+    Assert-AccessibleControl $reception 2234 'Button' 'Start check'
+    [DashboardFixture]::Click($reception,2234)
+    $null = Wait-For 'zero baseline for new check' {
+        [DashboardFixture]::Text($reception,2232).Contains('New rows: 0   /   Joined: 0   /   Incomplete: 0')
+    }
+}
+Assert-AccessibleControl $reception 2234 'Button' 'Finish check'
+Assert-AccessibleControl $reception 2235 'Button' 'Clear check'
+[DashboardFixture]::Click($reception,2234)
+$null = Wait-For 'finish reception check' { [DashboardFixture]::Text($reception,2232).StartsWith('Finished check') }
+Assert-AccessibleControl $reception 2234 'Button' 'New check'
+Save-SyntheticWindow $reception 'reception-check'
+[DashboardFixture]::Click($reception,2234)
+$null = Wait-For 'new check excludes old rows' { [DashboardFixture]::Text($reception,2232).Contains('New rows: 0') -and [DashboardFixture]::Text($reception,2232).StartsWith('Running check') }
+[DashboardFixture]::Click($reception,2235)
+$null = Wait-For 'clear keeps session results and focus' {
+    $cleared = [DashboardFixture]::Text($reception,2232)
+    $cleared.StartsWith('Message feed') -and ![DashboardFixture]::Enabled($reception,2235) -and [DashboardFixture]::HasFocus($reception,2232) -and
+        (!$SplitMessages -or $cleared.Contains("$expectedJoins joined   /   0 incomplete"))
+}
 [DashboardFixture]::Click($reception,2)
 $null = Wait-For 'return to privacy action' { -not (Find-Window 2232) -and [DashboardFixture]::HasFocus($bar,308) }
 [DashboardFixture]::Command($main,307)

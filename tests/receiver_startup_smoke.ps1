@@ -11,6 +11,7 @@ param(
     [switch]$SplitMessages,
     [switch]$AdjacentFrames,
     [switch]$SignatureFrames,
+    [switch]$PairedEnding,
     [switch]$ReusedFrames,
     [switch]$FilteredRepeat,
     [switch]$RecoveryCycle
@@ -26,7 +27,7 @@ $previousReady = [Environment]::GetEnvironmentVariable('PDW_TEST_RTL_READY_FILE'
 $previousMarker = [Environment]::GetEnvironmentVariable('PDW_TEST_RTL_CALLBACK_MARKER', 'Process')
 $previousFixture = [Environment]::GetEnvironmentVariable('PDW_TEST_RTL_SYNTHETIC_IQ', 'Process')
 $previousTiming = [Environment]::GetEnvironmentVariable('PDW_TEST_RTL_CADENCE', 'Process')
-$controlVariables = 'PDW_TEST_RTL_CLOSE_REQUEST','PDW_TEST_RTL_CRASH_REQUEST','PDW_TEST_RTL_STALL_ONCE','PDW_TEST_RTL_STALL_AFTER_IQ'
+$controlVariables = 'PDW_TEST_RTL_CLOSE_REQUEST','PDW_TEST_RTL_CRASH_REQUEST','PDW_TEST_RTL_STALL_ONCE','PDW_TEST_RTL_STALL_AFTER_IQ','PDW_TEST_RTL_PLAY_REQUEST'
 $previousControls = @{}
 foreach ($name in $controlVariables) {
     $previousControls[$name] = [Environment]::GetEnvironmentVariable($name,'Process')
@@ -153,7 +154,12 @@ try {
             if ($SignatureFrames -and (!$SplitMessages -or $AdjacentFrames)) { throw 'Select only the signed split fixture.' }
             if ($ReusedFrames -and (!$SplitMessages -or $AdjacentFrames -or $SignatureFrames)) { throw 'Select only the reused-number fixture.' }
             if ($FilteredRepeat -and (!$RoutingFixture -or $ReusedFrames -or $SignatureFrames -or $AdjacentFrames)) { throw 'The repeat fixture requires isolated filtering only.' }
-            $flexMode = if ($FilteredRepeat) { '--write-filtered-repeat-iq' } elseif ($ReusedFrames) { '--write-reused-iq' } elseif ($SignatureFrames) { '--write-signature-iq' } elseif ($AdjacentFrames) { '--write-continuity-iq' } elseif ($SplitMessages) { '--write-split-iq' } else { '--write-native-iq' }
+            if ($PairedEnding -and !$SignatureFrames) { throw 'Paired ending needs the signed fixture.' }
+            if ($PairedEnding) {
+                $play = Join-Path $directory 'request-play'
+                [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_PLAY_REQUEST',$play,'Process')
+            }
+            $flexMode = if ($FilteredRepeat) { '--write-filtered-repeat-iq' } elseif ($ReusedFrames) { '--write-reused-iq' } elseif ($PairedEnding) { '--write-paired-ending-iq' } elseif ($SignatureFrames) { '--write-signature-iq' } elseif ($AdjacentFrames) { '--write-continuity-iq' } elseif ($SplitMessages) { '--write-split-iq' } else { '--write-native-iq' }
             & $FlexFixture $flexMode $fixture
             if ($SplitMessages) { $settings += "FlexFragmentReassembly=1`r`n" }
             if ($LASTEXITCODE -ne 0) { throw 'Failed to generate synthetic FLEX' }
@@ -199,6 +205,12 @@ try {
         $startupArgs = if ($scenario -eq 'delayed-device') { '/startup' } else { '' }
         $process = Start-FixtureApplication -FilePath $program -WorkingDirectory $directory -Arguments $startupArgs
         try {
+            if ($PairedEnding) {
+                $before = & (Join-Path $sourceRoot 'scripts\observe-receiver-health.ps1') -ProcessId $process.Id -Seconds 4 | Select-Object -Last 1
+                if (!$before.worker -or !$before.iqSeen -or $before.rows -or $before.flexFrames) { throw 'Expected silent mock input before the check.' }
+                & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -BeginCheck
+                [IO.File]::WriteAllText($play,'start synthetic fixture')
+            }
             if ($DefaultCheck) {
                 $ini = Join-Path $directory 'PDW.INI'
                 & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -FirstRun $scenario
@@ -260,13 +272,13 @@ try {
                         $health.badVectors -ne 1 -or $health.recoveredVectors -ne 1)) {
                         throw 'FLEX 1600 did not recover both syncs, frame information, block header and message pointer.'
                     }
-                    $fourBitRepairs = if ($SignatureFrames) { 2 } else { 0 }
+                    $fourBitRepairs = if ($PairedEnding) { 1 } elseif ($SignatureFrames) { 2 } else { 0 }
                     if ($health.layoutOnlyBlocks -ne [int][bool]$SignatureFrames -or
                         ($SignatureFrames -and ($health.badBlocks -ne 1 -or $health.recoveredBlocks -ne 1))) {
                         throw 'Block layout-only recovery must be counted once and only for the damaged header.'
                     }
                     $signedRepairs = if ($SignatureFrames) { 3 } else { 0 }
-                    $pairRepairs = if ($SignatureFrames) { 1 } else { 0 }
+                    $pairRepairs = if ($PairedEnding) { 2 } elseif ($SignatureFrames) { 1 } else { 0 }
                     if ($health.textStarts -ne 1 -or $health.textTails -ne 1 -or $health.textCompleted -ne 1 -or
                         $health.textDuplicates -ne 0 -or $health.expiredFirst -ne 0 -or $health.expiredLater -ne 0 -or
                         $health.textConflicts -ne 0 -or $health.textCapacity -ne 0 -or $health.textResets -ne 0 -or
@@ -283,7 +295,7 @@ try {
                         throw "Native routing: $($health.flexCompleted) completed FLEX chains, $($health.textCompleted) numbered sets, $($health.joinedRows) joins displayed, $($health.rows) rows, $($health.incompleteRows) incomplete; expected $(2 + $extraPane) visible joins."
                     }
                     if ($health.joinedSuppressed -ne $extraPane -or $health.joinedNewPane -ne $extraPane) { throw 'Incorrect repeated join counters.' }
-                    & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -ReviewOnly -SplitMessages -WithFilters:([bool]$RoutingFixture) -SignatureRepairs $signedRepairs -ReusedPairs $reused -FilteredRepeat:$FilteredRepeat
+                    & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -ReviewOnly -SplitMessages -WithFilters:([bool]$RoutingFixture) -SignatureRepairs $signedRepairs -PairRepairs $pairRepairs -ReusedPairs $reused -FilteredRepeat:$FilteredRepeat -CheckStarted:$PairedEnding
                     Close-Fixture $process $closePath
                     if ($FilteredRepeat) {
                         & $RoutingFixture --verify-repeat-history (Join-Path $directory 'pdw-history.sqlite3')

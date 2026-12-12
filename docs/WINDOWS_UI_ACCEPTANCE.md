@@ -12,6 +12,16 @@ screenshots or issue reports.
 
 ## v6 monitor and first run
 
+Run `receiver-native-paired-ending`. In **Reception details** check the
+keyboard order and names of **Start check**, **Clear check**, **Refresh** and
+**Close**. Clear must be disabled initially. Start a check, close the dialog,
+let the mock replay finish and reopen. Expect three rows, two joins, no
+incomplete rows, one matched and three repaired fragments, no failures or
+audio drops. Finish, refresh and confirm the elapsed result stays fixed.
+Start a new check with no traffic. Clear it and verify focus returns to the
+read-only text and the session totals remain. Check button sizes, focus
+visibility and wrapping at each scale, including **Finish check**.
+
 Run `receiver-native-filtered-repeat` with the mock receiver. Expect three
 messages in Monitor and two in Filtered, newest first. Find must show the
 original recipient in Monitor and the first matching recipient in Filtered.

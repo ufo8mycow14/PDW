@@ -1,5 +1,19 @@
 # PDW v6.0.0 2026 Release handover
 
+## Paired endings and timed checks — 13 December 2026
+
+Win32 and x64 developer Release builds each passed 63/63 CTest cases,
+including the [paired-ending matrix](docs/REPOSITORY_AUDIT.md#paired-endings)
+and native mock replay. Each passed 18 loopback transfer scenarios and the
+two-theme browser fixture at eight widths. The scoped v143 analysis reported
+no warnings. The same synthetic input split on an isolated copy
+of the preceding Win32 installation. Use **Ctrl+Shift+R > Start check** to
+separate new counts from old session totals. A check can span a closed dialog
+but not a program restart. Finish it before updating if you need the counts.
+Do not add overlapping pair and ending counters or quote a checksum pass rate
+as live decoding accuracy. Independent reference and hardware acceptance,
+clean CI, installation verification and signing remain separate gates.
+
 ## FLEX block boundaries — 13 December 2026
 
 The previous Win32 image returned a damaged tail in an isolated replay even

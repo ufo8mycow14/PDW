@@ -4,6 +4,10 @@
 
 **13 December 2026 — source candidate, not a signed release**
 
+- `fix(flex)`: recover two damaged words together when the second is the ending and the fragment and whole-message checks identify just one pair. Keep ties incomplete.
+- `perf(flex)`: find the third damaged bit by syndrome lookup and reject invalid parity tables.
+- `feat(reception)`: start and finish a timed, counts-only comparison in Reception details without changing capture or resetting session totals.
+- `test(receiver)`: cover 98,406,400 paired endings, collisions, interrupted checks and exact native delivery. Allow the health observer to return a single snapshot without a false timeout.
 - `fix(flex)`: retain a verified message prefix or tail when all valid damaged block headers agree on both boundaries. Reject conflicting layouts and leave unknown header bits unset.
 - `feat(reception)`: show layout-only recoveries within the recovered block total. No new traffic or address data is recorded.
 - `test(flex)`: verify 79,360 damaged headers, negative controls and a native two-frame replay with both a damaged prefix header and a damaged ending. Keep mock callbacks active until the UI closes.

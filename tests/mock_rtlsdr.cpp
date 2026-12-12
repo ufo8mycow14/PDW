@@ -115,6 +115,21 @@ extern "C"
 		const DWORD pathLength = GetEnvironmentVariableW(L"PDW_TEST_RTL_SYNTHETIC_IQ", fixturePath, MAX_PATH);
 		if (pathLength && pathLength < MAX_PATH && callback)
 		{
+			wchar_t gate[MAX_PATH] = {};
+			const DWORD gateLength = GetEnvironmentVariableW(L"PDW_TEST_RTL_PLAY_REQUEST", gate, MAX_PATH);
+			if (gateLength >= MAX_PATH) return -1;
+			if (gateLength)
+			{
+				std::memset(iq.get(), 128, capacity);
+				const auto start = GetTickCount64();
+				while (GetFileAttributesW(gate) == INVALID_FILE_ATTRIBUTES)
+				{
+					if (InterlockedCompareExchange(&g_cancelRequested, 0, 0)) return 0;
+					if (GetTickCount64() - start >= 30000) return -1;
+					callback(iq.get(), capacity, context);
+					Sleep(16);
+				}
+			}
 			HANDLE fixture = CreateFileW(fixturePath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 			if (fixture == INVALID_HANDLE_VALUE) return -1;
 			DWORD bytes = 0;

@@ -894,7 +894,7 @@ void CheckSignedTriples() {
     Require(resolved==519,"Unexpected count of three-bit ties resolved");
     signatureFixture=false;
 }
-void CheckPairMatrix(unsigned leftWord,unsigned rightWord,int part) {
+void CheckPairMatrix(unsigned leftWord,unsigned rightWord,bool ending,unsigned expectedK,unsigned expectedTies) {
     using namespace pdw::flex;
     const auto candidates=[](unsigned body) {
         const unsigned code=RawCodeword(body);
@@ -909,13 +909,20 @@ void CheckPairMatrix(unsigned leftWord,unsigned rightWord,int part) {
     };
     const auto left=candidates(leftWord),right=candidates(rightWord);
     const auto octets=[](unsigned word){return (word&255u)+((word>>8)&255u)+(word>>16);};
-    const auto characters=[](unsigned word){return (word&127u)+((word>>7)&127u)+(word>>14);};
+    const auto characters=[](unsigned word){
+        unsigned total=0;
+        for (unsigned shift:{0u,7u,14u}) {
+            const unsigned character=(word>>shift)&127u;
+            if (character!=3u) total+=character;
+        }
+        return total;
+    };
     const unsigned sum=(1023u-octets(leftWord)-octets(rightWord))&1023u;
     const int target=static_cast<int>((characters(leftWord)+characters(rightWord))&127u);
     unsigned exact=0,withheld=0,fragmentOnly=0;
     for (const auto& primary:left) for (const auto& secondary:right) {
         auto match=MatchTriples(primary,secondary,sum,false,5,6);
-        if (match.result==CheckResult::Ambiguous) match=MatchTriples(primary,secondary,sum,false,5,6,target);
+        if (match.result==CheckResult::Ambiguous) match=MatchTriples(primary,secondary,sum,false,5,6,target,ending);
         else ++fragmentOnly;
         if (match.result==CheckResult::Ambiguous) {
             Require(match.position<0 && match.secondPosition<0,"Pair tie leaked a candidate");
@@ -927,12 +934,76 @@ void CheckPairMatrix(unsigned leftWord,unsigned rightWord,int part) {
             "Paired matrix accepted a wrong word or lost the true pair");
         ++exact;
     }
-    const unsigned expectedK[]={21511207,21649995,21457190};
-    const unsigned expectedTies[]={19171,36885,45878};
-    std::cout<<"Cartesian pair "<<part<<": "<<fragmentOnly<<" K only, "<<exact<<" exact, "<<withheld
+    std::cout<<"Cartesian pair "<<leftWord<<" / "<<rightWord<<": "<<fragmentOnly<<" K only, "<<exact<<" exact, "<<withheld
         <<" withheld, 0 wrong"<<std::endl;
-    Require(exact+withheld==24601600 && fragmentOnly==expectedK[part-1] && withheld==expectedTies[part-1],
+    Require(exact+withheld==24601600 && fragmentOnly==expectedK && withheld==expectedTies,
         "Cartesian pair counts differ from the independent checksum model");
+}
+void CheckEndingPairs() {
+    using namespace pdw::flex;
+    nativeSplitFixture=signatureFixture=true;
+    ResetFixture(5);
+    unsigned invalid[25]{};
+    for (unsigned damagedMask:{0u,1u,8u}) {
+        std::copy(std::begin(ecs),std::end(ecs),invalid);
+        invalid[damagedMask]=damagedMask==8?invalid[0]:1024u;
+        Require(!FindTripleCandidates(7u,invalid).count && CheckFourBitBody(15u,invalid,5,0).result==CheckResult::Failed,
+            "Invalid parity mask index was used to repair text");
+    }
+    ReceptionCounters counts;
+    for (int part:{1,2,3}) {
+        const auto original=MessageFrame(part);
+        const int last=2+static_cast<int>(original[2]>>14);
+        const int left=5;
+        long words[200]{};
+        std::copy(original.begin(),original.end(),words);
+        unsigned damaged[88]{};
+        bool twice[88]{};
+        const auto inspect=[&](bool verified,int prefix) {
+            return InspectAlpha(words,damaged,twice,3,4,last,ecs,verified,
+                [prefix](unsigned number,unsigned next){return number==17 && !next?prefix:-1;});
+        };
+        const auto damage=[&](int position,unsigned mask) {
+            damaged[position]=RawCodeword(original[position])^mask;
+            words[position]=0x400000L|((~damaged[position])&0x1fffffu);
+        };
+        const auto withheld=[](const AlphaDelivery& result) {
+            return result.incomplete && !result.signatureRepair && !result.endingRepair &&
+                result.check.position<0 && result.check.secondPosition<0;
+        };
+        damage(left,7u);
+        damage(last,part==1?0x105u:part==2?11u:7u);
+        Require(withheld(inspect(false,38)),"Unverified pair reached the text");
+        if (part==1) Require(withheld(inspect(true,-1)),"Paired ending used an absent prefix");
+        twice[3]=true;
+        Require(withheld(inspect(true,38)),"Uncertain header authorised a paired ending");
+        twice[3]=false;
+        twice[4]=true;
+        Require(withheld(inspect(true,38)),"Another two-bit correction authorised a paired ending");
+        twice[4]=false;
+        const auto result=inspect(true,38);
+        Require(!result.incomplete && result.signatureRepair && result.endingRepair &&
+            result.check.Read(words,left)==static_cast<long>(original[left]) &&
+            result.check.Read(words,last)==static_cast<long>(original[last]),
+            "Two damaged words including the last remained split despite a unique whole-message check");
+        result.Record(counts);
+        damage(left,part==1?0x203u:part==2?0x403u:0x13u);
+        damage(last,part==1?0x205u:part==2?0x1410u:0x13u);
+        const auto tied=inspect(true,38);
+        Require(withheld(tied) && tied.check.result==CheckResult::Ambiguous,"Paired ending collision escaped");
+        tied.Record(counts);
+    }
+    Require(counts.signatureRepairs.load()==3 && counts.signaturePairs.load()==3 &&
+        counts.signatureEndings.load()==3 && counts.kRepaired.load()==3 && counts.kFailed.load()==3,
+        "Paired ending must be counted once, in both subsets");
+    const auto pack=[](const char (&text)[4]) {
+        return static_cast<unsigned>(text[0]|(text[1]<<7)|(text[2]<<14));
+    };
+    CheckPairMatrix(pack("PLE"),pack("TE\3"),true,21951605,8771);
+    CheckPairMatrix(pack("XT "),pack("A\3\3"),true,22177839,1996);
+    CheckPairMatrix(pack("XT "),pack("A\0\0"),true,22665752,1996);
+    CheckPairMatrix(pack("ICE"),pack("END"),true,21261920,17161);
+    nativeSplitFixture=signatureFixture=false;
 }
 void CheckSignedPairs() {
     using pdw::flex::CheckResult;
@@ -944,7 +1015,9 @@ void CheckSignedPairs() {
         const auto original=MessageFrame(part);
         const int last=2+static_cast<int>(original[2]>>14);
         const int left=part==1?4:5, right=left+1;
-        CheckPairMatrix(original[left],original[right],part);
+        const unsigned expectedK[]={21511207,21649995,21457190};
+        const unsigned expectedTies[]={19171,36885,45878};
+        CheckPairMatrix(original[left],original[right],false,expectedK[part-1],expectedTies[part-1]);
         const unsigned leftCode=RawCodeword(original[left]),rightCode=RawCodeword(original[right]);
         long words[200]{};
         std::copy(original.begin(),original.end(),words);
@@ -1277,13 +1350,16 @@ std::vector<unsigned char> RepeatedMessageIq(bool filteredRepeat) {
     for (int index=0;index<128;++index) stream.push_back((index%2)?0:3);
     return Modulate(stream,false,false,1);
 }
-std::vector<unsigned char> AdjacentIq() {
+std::vector<unsigned char> AdjacentIq(bool pairedEnding) {
     std::vector<int> stream;
     for (int part=0;part<4;++part) {
         auto symbols=AdjacentFrame(part,2,24u+part,signatureFixture?0:part==0?3:part==1?4:0);
         if (signatureFixture) {
             if (part==0) DamageBlockLayout(symbols,256);
-            if (part==1 || part==2) {
+            if (part==1 && pairedEnding) {
+                for (unsigned bit:{0u,1u,2u}) symbols.at(32+157+8*bit)^=3;
+                for (unsigned bit:{0u,2u,8u}) symbols.at(32+158+8*bit)^=3;
+            } else if (part==1 || part==2) {
                 const unsigned position=part==1?6u:5u;
                 for (unsigned bit=0;bit<4;++bit) symbols.at(32+152+position+8*bit)^=3;
             }
@@ -1837,12 +1913,13 @@ int main(int argc,char** argv) {
     try {
         const bool reused=argc==3 && std::string(argv[1])=="--write-reused-iq";
         const bool filteredRepeat=argc==3 && std::string(argv[1])=="--write-filtered-repeat-iq";
-        signatureFixture=reused || filteredRepeat || (argc==3 && std::string(argv[1])=="--write-signature-iq");
+        const bool pairedEnding=argc==3 && std::string(argv[1])=="--write-paired-ending-iq";
+        signatureFixture=reused || filteredRepeat || pairedEnding || (argc==3 && std::string(argv[1])=="--write-signature-iq");
         const bool adjacent=signatureFixture || (argc==3 && std::string(argv[1])=="--write-continuity-iq");
         nativeSplitFixture=adjacent || (argc==3 && std::string(argv[1])=="--write-split-iq");
         if (nativeSplitFixture || (argc==3 && std::string(argv[1])=="--write-native-iq")) {
             messageFixture=true;
-            const auto iq=(reused || filteredRepeat)?RepeatedMessageIq(filteredRepeat):adjacent?AdjacentIq():Iq(true,true,0);
+            const auto iq=(reused || filteredRepeat)?RepeatedMessageIq(filteredRepeat):adjacent?AdjacentIq(pairedEnding):Iq(true,true,0);
             std::ofstream output(argv[2],std::ios::binary);
             output.write(reinterpret_cast<const char*>(iq.data()),static_cast<std::streamsize>(iq.size()));
             output.close();
@@ -1852,6 +1929,7 @@ int main(int argc,char** argv) {
         if (argc==2 && std::string(argv[1])=="--shared-layout") {
             CheckSharedBlockDelivery(); CheckBlockLayoutMatrix(); return 0;
         }
+        if (argc==2 && std::string(argv[1])=="--paired-endings") { CheckEndingPairs(); return 0; }
         if (argc==2 && std::string(argv[1])=="--fragment-integrity") { CheckDamagedFragmentWords(); return 0; }
         if (argc==2 && std::string(argv[1])=="--consecutive-frames") {
             CheckConsecutiveSplitFrames(); CheckIsolatedSplitFrames(); CheckSplitAccuracy(); CheckDamagedFrameInformation(); CheckRapidReuse(); return 0;

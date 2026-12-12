@@ -86,9 +86,8 @@ on the full header. PDW leaves the disputed bits unknown. **FLEX alpha checks** 
 received fragments passed, including unique repairs of one or two damaged
 words. **Message pointers** shows vectors recovered without guessing an address.
 The **Whole-message check** can select a unique repair of two damaged text
-words together. It counts a pair once. **Final words repaired using both checks**
-counts repairs of the last word, including endings with trailing ETX or NUL.
-It is a subset of the whole-message repairs, not an extra message count.
+words together, even when the second is the last word. That case appears in
+both the pair and final-word counts but adds only one repaired fragment.
 A conflicting correction stays incomplete
 and does not count as a pass even if the fragment checksum matches. The percentage
 cannot measure missing transmissions or guarantee character accuracy.
@@ -100,6 +99,19 @@ Under **Numbered messages**, compare first and later parts that expired with
 conflicts, resets and full buffers. These are parts, not additional messages.
 Missing endings, unpaired continuations and incomplete numbered messages stay
 visible inline. Signal quality is not the percentage of text decoded correctly.
+
+### Check a period of reception
+
+Press **Ctrl+Shift+R** and choose **Start check**. Close the window and use
+PDW normally. Reopen it or choose **Refresh** for the latest counts. Choose
+**Finish check** to freeze the result. **New check** replaces that result;
+**Clear check** removes it without resetting session totals. The check is
+held in memory until you exit. It does not record messages or change reception.
+
+Compare incomplete rows, conflicting text and audio drops separately. Four
+fragments can produce fewer than four rows. For an exact decoding rate, use
+a known reference and compare every expected message, including missing ones.
+[Interpreting results and investigating splits](docs/FLEX_FRAGMENTS.md#investigating-a-split).
 
 ## Daily updates for the test installation
 
@@ -172,6 +184,10 @@ flowchart LR
     Route --> Metrics
     Metrics --> Workspace[Responsive Win32 workspace]
     Metrics --> Details[Reception details]
+    Details -->|Start check| Baseline[In-memory counter snapshot]
+    Baseline -->|Refresh or reopen| Delta[Elapsed time and differences]
+    Delta -->|Finish check| Frozen[Fixed result until cleared or replaced]
+    Delta -->|Input changed or counters reset| Interrupted[Discard invalid comparison]
     Workspace --> Settings[Owned Settings dialog]
     Settings --> Editors[Native configuration editors]
     Settings -->|Opt in| Schedule[Per-user 24-hour check]

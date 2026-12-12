@@ -5,6 +5,7 @@
 #include "Headers/sound_in.h"
 #include "Headers/ui_theme.h"
 #include "utils/workspace_layout.h"
+#include "utils/reception_check.h"
 #include "utils/flex_frame_tracking.h"
 #include "utils/review_layout.h"
 
@@ -31,12 +32,48 @@ namespace
 	PdwLiveSignalSnapshot latest{};
 	bool stacked = false;
 
-	void RefreshReception(HWND dialog)
+	pdw::display::ReceptionCheck receptionCheck;
+
+	void RefreshReception(HWND dialog, int command = 0)
 	{
+		using State = pdw::display::ReceptionCheck::State;
 		PdwLiveSignalSnapshot signal{};
 		SignalDiagnosticsGetLiveSnapshot(&signal);
 		const auto& counts = pdw::flex::Reception();
 		const pdw::flex::AlphaTotals totals(counts);
+		const pdw::display::ReceptionReading sample{
+			GetTickCount64(), signal.decodeQueueDrops, signal.decodeResetDiscardedBlocks,
+			signal.decoderThreadStarts, signal.decoderThreadStops,
+			signal.acceptedDecodeRows, signal.joinedRows, signal.incompleteRows,
+			totals.matched, totals.repaired, totals.failed, totals.conflicts,
+			signal.sourceKind, signal.diagnosticReplay != 0};
+		if (command == IDC_RECEPTION_CLEAR) receptionCheck = {};
+		else if (command == IDC_RECEPTION_CHECK && receptionCheck.Status() != State::Running) receptionCheck.Start(sample);
+		else receptionCheck.Observe(sample, command == IDC_RECEPTION_CHECK);
+		const auto state = receptionCheck.Status();
+		SetDlgItemTextA(dialog, IDC_RECEPTION_CHECK, state == State::Running ? "Finish chec&k" :
+			state == State::Idle ? "Start chec&k" : "New chec&k");
+		EnableWindow(GetDlgItem(dialog, IDC_RECEPTION_CLEAR), state != State::Idle);
+		char interval[640]{};
+		if (state == State::Interrupted)
+			strcpy_s(interval, "Check interrupted: input or counters changed. Start a new check.\r\n\r\n");
+		else if (state != State::Idle)
+		{
+			const auto& changes = receptionCheck.Changes();
+			const auto seconds = changes.timeMs / 1000;
+			snprintf(interval, sizeof(interval),
+				"%s check   /   %02llu:%02llu:%02llu elapsed\r\n"
+				"New rows: %lu   /   Joined: %lu   /   Incomplete: %lu\r\n"
+				"FLEX fragments: %lu matched, %lu repaired, %lu failed\r\n"
+				"Matches withheld for conflicting text: %lu\r\n"
+				"Audio blocks: %llu dropped, %llu discarded on reset\r\n"
+				"%s\r\n\r\nSession totals\r\n",
+				state == State::Running ? "Running" : "Finished", seconds / 3600, seconds / 60 % 60, seconds % 60,
+				changes.rows, changes.joined, changes.incomplete, changes.matched, changes.repaired, changes.failed,
+				changes.conflicts, changes.drops, changes.discards,
+				state == State::Running ? "Refresh or reopen to compare. Closing keeps the check running." :
+				"This result stays here until you clear it, start again or exit PDW.");
+		}
 		const auto passed = totals.Passed(), checked = totals.Checked();
 		const auto classified = static_cast<unsigned long long>(signal.flexPrefixes) +
 			signal.unmatchedContinuations + signal.numberedParts;
@@ -48,9 +85,9 @@ namespace
 			snprintf(checks, sizeof(checks), "FLEX alpha checks: %llu of %llu passed (%llu.%llu%%)",
 				passed, checked, tenths / 10, tenths % 10);
 		}
-		char summary[2304]{};
+		char summary[3072]{};
 		snprintf(summary, sizeof(summary),
-			"Message feed\r\n"
+			"%sMessage feed\r\n"
 			"%lu rows   /   %lu joined   /   %lu incomplete\r\n"
 			"Repeated joins: %lu already shown, %lu first complete copy in a pane\r\n"
 			"Waiting: %lu FLEX chains, %lu numbered messages\r\n"
@@ -82,7 +119,7 @@ namespace
 			"Parts released on reset or shutdown: %lu\r\n\r\n"
 			"Audio queue\r\n%llu blocks dropped   /   %llu discarded on reset   /   %llu ms lag\r\n\r\n"
 			"A sequence change can also mean a break in transmission. It is not a count of lost messages.",
-			signal.acceptedDecodeRows, signal.joinedRows, signal.incompleteRows,
+			interval, signal.acceptedDecodeRows, signal.joinedRows, signal.incompleteRows,
 			counts.joinedSuppressed.load(), counts.joinedNewPane.load(),
 			counts.pending.load(), counts.pendingText.load(), checks, signal.flexPrefixes, signal.unmatchedContinuations,
 			signal.numberedParts, other, counts.textStarts.load(), counts.textTails.load(), counts.textCompleted.load(),
@@ -123,15 +160,18 @@ namespace
 				if (param == SIZE_MINIMIZED) return FALSE;
 				const pdw::display::ReviewLayout layout(dialog, 324, 250);
 				layout.Place(IDC_RECEPTION_TEXT, 12, 31, 300, 179, true, false, true);
-				layout.Place(IDC_RECEPTION_REFRESH, 168, 219, 68, 21, false, true);
-				layout.Place(IDCANCEL, 244, 219, 68, 21, false, true);
+				layout.Place(IDC_RECEPTION_CHECK, 12, 215, 69, 25, false);
+				layout.Place(IDC_RECEPTION_CLEAR, 89, 215, 69, 25, false);
+				layout.Place(IDC_RECEPTION_REFRESH, 166, 215, 69, 25, false, true);
+				layout.Place(IDCANCEL, 243, 215, 69, 25, false, true);
 				return TRUE;
 			}
 			case WM_COMMAND:
 				if (LOWORD(param) == IDCANCEL) { EndDialog(dialog, 0); return TRUE; }
-				if (LOWORD(param) == IDC_RECEPTION_REFRESH || LOWORD(param) == IDOK)
+				if (LOWORD(param) == IDC_RECEPTION_REFRESH || LOWORD(param) == IDOK ||
+					LOWORD(param) == IDC_RECEPTION_CHECK || LOWORD(param) == IDC_RECEPTION_CLEAR)
 				{
-					RefreshReception(dialog);
+					RefreshReception(dialog, LOWORD(param));
 					SetFocus(GetDlgItem(dialog, IDC_RECEPTION_TEXT));
 					return TRUE;
 				}

@@ -26,8 +26,8 @@ try {
                 if ($end -gt 0) {
                     $health = [Text.Encoding]::ASCII.GetString($bytes,0,$end) | ConvertFrom-Json
                     if ($health.pid -ne $ProcessId) { throw 'Unexpected receiver health publisher.' }
-                    $health | Add-Member -NotePropertyName observedUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -PassThru
                     $lastStamp = $stamp
+                    $health | Add-Member -NotePropertyName observedUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -PassThru
                 }
             }
         }

@@ -23,8 +23,9 @@ scroll. A repeated join can fill a pane still missing a complete copy without
 repeating alerts or History. A new installation has no preset, selected receiver or frequency;
 **Apply** acts on the chosen source. Upgrades retain saved configuration.
 Verified FLEX-1600 text can now use the whole-message checksum to resolve
-two damaged interior words together or a single damaged ending, including
-trailing fill. Reception details separates those repairs from
+two damaged words together, including a damaged ending with trailing fill.
+Timed checks compare session counters without retaining text or changing
+the receiver. Reception details separates repairs from
 conflicts and excludes conflicts from the passing percentage. When every
 valid block header agrees on where to find addresses and vectors, the
 decoder can verify their text without guessing the remaining header bits.

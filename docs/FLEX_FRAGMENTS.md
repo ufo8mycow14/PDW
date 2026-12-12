@@ -185,7 +185,7 @@ withheld disagreements. K-only legacy mismatches with no such damage keep
 the established compatibility behaviour.
 
 The S field is a seven-bit additive checksum over the whole message, not a
-digital signature ([TI SPRA193, §2.4, p. 28](https://www.ti.com/lit/ml/spra193/spra193.pdf#page=28)).
+digital signature ([TI SPRA193, §2.4, pp. 2-10 and 2-11](https://www.ti.com/lit/pdf/spra193#page=28)).
 For this extra recovery path PDW requires a nonzero S, printable ASCII,
 an intact signature word and a standalone message or an expected final
 fragment. A buffered prefix contributes only a seven-bit sum from matching,
@@ -197,7 +197,8 @@ three-bit corrections; for one even-parity word it checks the four-bit candidate
 
 When only the **last word** is damaged, the same rule applies to all three
 character positions. K includes the actual fill bytes. S excludes trailing
-ETX or NUL. A candidate with text after a terminator, padding in an interior
+ETX or NUL. ETX is the documented fill; NUL is accepted for compatibility.
+A candidate with text after a terminator, padding in an interior
 word or a non-printable text character cannot resolve a tie. A word containing
 the signature itself cannot use this recovery. PDW never fabricates the
 ending of a transmission that did not arrive. See the [ending tests](REPOSITORY_AUDIT.md#damaged-final-words).
@@ -206,8 +207,9 @@ If **two** unreadable text words each have three-bit candidates and K cannot
 choose between pairs, PDW compares the combined seven-bit sum of the two
 words with the remaining whole-message checksum. It considers at most 100
 pairs, requires a verified frame with no other two-bit corrections, and
-accepts both words together or neither. It never searches for a replacement
-address, header, signature or final word using this rule.
+accepts both words together or neither. The second word can be the last
+word. Only that final word may contain trailing fill. The pair need not be
+adjacent. This rule never replaces an address, header or signature.
 If two candidates still agree with both checks, the text stays incomplete.
 An already K-matched word with a competing K and S alternative
 is marked incomplete, not replaced. A clean K match is not rejected merely
@@ -215,8 +217,8 @@ because a sender uses a different signature or padding convention.
 
 `signaturePairs` counts two-word repairs using both checks. Each repaired
 pair contributes **one** to `signatureRepairs` and `kRepaired`, not two.
-`signatureEndings` counts last-word repairs using both checks. Like
-`signaturePairs` it is included in `signatureRepairs`.
+`signatureEndings` counts last-word repairs using both checks. A repaired
+pair including the last word increments both subsets. Do not sum them.
 `signatureRepairs` and `kFourBit` are overlapping subsets of `kRepaired`;
 do not add them to each other or to the total.
 `signatureConflicts` counts K matches withheld from assembly. Even these checks
@@ -229,6 +231,8 @@ fixed word positions in each of three synthetic messages. The matcher restored
 101,934 without a wrong replacement. This is a checksum test, **not a live
 reception percentage**. The separate IQ tests cover acquisition, decoding and
 delivery. [Detailed results](REPOSITORY_AUDIT.md#two-damaged-text-words).
+The [paired-ending matrix](REPOSITORY_AUDIT.md#paired-endings) separately
+checks four combinations of interior text and endings with or without fill.
 
 ## Sequence and limits
 
@@ -315,6 +319,22 @@ record or normal outbound delivery. Find can therefore show a pane copy that
 does not have a separate History entry.
 
 ## Investigating a split
+
+For a new observation window, open **Reception details** (`Ctrl+Shift+R`)
+and choose **Start check**. Close the dialog if desired. **Refresh**, reopening
+the dialog or **Finish check** samples the counters again. Elapsed time uses
+system uptime, not the wall clock or a count of active receiving seconds.
+The result includes events counted during the interval, so a chain that
+started earlier can finish in the window. Keep the input unchanged. If PDW
+observes a source or replay change, decoder restart or decreasing counter,
+it discards the comparison. A transient change between snapshots may not be
+visible. A finished check is fixed; session totals still refresh independently.
+
+If no rows appear, check capture and queue health before judging the decoder.
+A zero drop count does not rule out a weak signal. Compare a known set of
+permitted test transmissions against exact whole messages in the intended
+pane. Count missing, incorrect, duplicate and unexpected rows separately.
+Never use the percentage of passing fragment checks as that success rate.
 
 1. Use **View > Activity summary**. **Joined** and **Incomplete** count accepted
    display rows for this process. **Drops** counts discarded audio blocks,

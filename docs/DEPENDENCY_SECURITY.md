@@ -8,6 +8,13 @@ the complete Win32 and x64 gates and preserves legacy support.
 
 ## 13 December 2026 decoder follow-up
 
+Paired-ending recovery and timed checks require no new runtime or endpoint.
+The bounded 1,024-entry syndrome lookup rejects duplicate and out-of-range
+masks before indexing. Timed comparisons retain numeric snapshots only for
+the current process. Rechecked the three cached source hashes against the
+build recipe and the linked curl, OpenSSL 3.5 and libssh2 notices. No change
+to the pins or the outstanding integration checks below.
+
 Layout-only recovery retains the existing bounded three-bit candidate list,
 native decoder and read-only numeric diagnostics. It adds no dependency,
 service, control endpoint, driver or stored message field. The whole header

@@ -542,6 +542,11 @@ if(BUILD_TESTING)
 	target_link_libraries(PDWPaneHistoryTests PRIVATE Gdi32.lib)
 	add_test(NAME message-pane-reflow COMMAND PDWPaneHistoryTests)
 
+	add_executable(PDWReceptionCheckTests tests/reception_check_tests.cpp)
+	target_include_directories(PDWReceptionCheckTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/utils")
+	target_compile_options(PDWReceptionCheckTests PRIVATE /W4 /WX)
+	add_test(NAME reception-check COMMAND PDWReceptionCheckTests)
+
 	add_executable(PDWDecodedEventTests
 		tests/decoded_event_tests.cpp
 		utils/decoded_event.cpp
@@ -602,6 +607,7 @@ if(BUILD_TESTING)
 	add_test(NAME flex-adjacent-frame-continuation COMMAND PDWFlexIqFixtureTests --consecutive-frames)
 	add_test(NAME flex-fragment-integrity COMMAND PDWFlexIqFixtureTests --fragment-integrity)
 	add_test(NAME flex-shared-block-layout COMMAND PDWFlexIqFixtureTests --shared-layout)
+	add_test(NAME flex-paired-endings COMMAND PDWFlexIqFixtureTests --paired-endings)
 	set_tests_properties(flex-iq-fixture-regression PROPERTIES TIMEOUT 180)
 
 	add_executable(PDWSignalRecordingTests
@@ -756,6 +762,13 @@ if(BUILD_TESTING)
 		-FlexFixture $<TARGET_FILE:PDWFlexIqFixtureTests> -PocsagFixture $<TARGET_FILE:PDWPocsagFixtureTests>
 		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/receiver-signature-recovery")
 	set_tests_properties(receiver-native-signature-recovery PROPERTIES TIMEOUT 75)
+	add_test(NAME receiver-native-paired-ending
+		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
+		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1" -SplitMessages -SignatureFrames -PairedEnding
+		-Executable $<TARGET_FILE:PDW> -MockReceiver $<TARGET_FILE:PDWMockRtlSdr>
+		-FlexFixture $<TARGET_FILE:PDWFlexIqFixtureTests> -PocsagFixture $<TARGET_FILE:PDWPocsagFixtureTests>
+		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/receiver-paired-ending")
+	set_tests_properties(receiver-native-paired-ending PROPERTIES TIMEOUT 75)
 	add_test(NAME receiver-native-reused-number
 		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
 		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1" -SplitMessages -ReusedFrames
