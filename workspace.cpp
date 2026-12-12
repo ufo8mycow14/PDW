@@ -5,6 +5,8 @@
 #include "Headers/sound_in.h"
 #include "Headers/ui_theme.h"
 #include "utils/workspace_layout.h"
+#include "utils/flex_frame_tracking.h"
+#include "utils/review_layout.h"
 
 #include <cstdio>
 #include <numeric>
@@ -26,6 +28,75 @@ namespace
 	int activityHeight = 0;
 	pdw::display::ActivityWindow trend;
 	PdwLiveSignalSnapshot latest{};
+	bool stacked = false;
+
+	void RefreshReception(HWND dialog)
+	{
+		PdwLiveSignalSnapshot signal{};
+		SignalDiagnosticsGetLiveSnapshot(&signal);
+		const auto& counts = pdw::flex::Reception();
+		char summary[1600]{};
+		snprintf(summary, sizeof(summary),
+			"Message feed\r\n"
+			"%lu rows   /   %lu joined   /   %lu incomplete\r\n"
+			"Waiting: %lu FLEX chains, %lu numbered messages\r\n\r\n"
+			"Incomplete rows\r\n"
+			"Start without an ending: %lu\r\nContinuation without a matching start: %lu\r\n"
+			"Missing numbered parts: %lu\r\n\r\n"
+			"FLEX reception\r\n"
+			"%lu frame numbers read   /   %lu sequence changes   /   %lu syncs recovered\r\n"
+			"Unreadable: %lu frame info, %lu blocks, %lu vectors, %lu addresses, %lu headers\r\n"
+			"%lu starts   /   %lu continuations   /   %lu chains completed\r\n"
+			"%lu repeats ignored   /   %lu conflicts or full buffers\r\n\r\n"
+			"Audio queue\r\n%llu blocks dropped   /   %llu discarded on reset   /   %llu ms lag\r\n\r\n"
+			"A sequence change can also mean a break in transmission. It is not a count of lost messages.",
+			signal.acceptedDecodeRows, signal.joinedRows, signal.incompleteRows,
+			counts.pending.load(), counts.pendingText.load(), signal.flexPrefixes, signal.unmatchedContinuations,
+			signal.numberedParts, counts.frames.load(), counts.discontinuities.load(), counts.recoveredSync.load(),
+			counts.badFrameInfo.load(), counts.badBlocks.load(), counts.badVectors.load(), counts.badAddresses.load(),
+			counts.badHeaders.load(), counts.starts.load(), counts.continuations.load(), counts.completed.load(),
+			counts.duplicates.load(), counts.conflicts.load(), signal.decodeQueueDrops,
+			signal.decodeResetDiscardedBlocks, signal.decoderLagMs);
+		const HWND text = GetDlgItem(dialog, IDC_RECEPTION_TEXT);
+		SetWindowTextA(text, summary);
+		SendMessage(text, EM_SETSEL, 0, 0);
+		SendMessage(text, EM_SCROLLCARET, 0, 0);
+		NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, text, OBJID_CLIENT, CHILDID_SELF);
+	}
+
+	INT_PTR CALLBACK ReceptionProc(HWND dialog, UINT message, WPARAM param, LPARAM data)
+	{
+		switch (message)
+		{
+			case WM_INITDIALOG:
+				CenterWindow(dialog);
+				RefreshReception(dialog);
+				SetFocus(GetDlgItem(dialog, IDC_RECEPTION_TEXT));
+				return FALSE;
+			case WM_GETMINMAXINFO:
+				if (!data) return FALSE;
+				pdw::display::ReviewLayout::Minimum(dialog, data, 324, 250);
+				return TRUE;
+			case WM_SIZE:
+			{
+				if (param == SIZE_MINIMIZED) return FALSE;
+				const pdw::display::ReviewLayout layout(dialog, 324, 250);
+				layout.Place(IDC_RECEPTION_TEXT, 12, 31, 300, 179, true, false, true);
+				layout.Place(IDC_RECEPTION_REFRESH, 168, 219, 68, 21, false, true);
+				layout.Place(IDCANCEL, 244, 219, 68, 21, false, true);
+				return TRUE;
+			}
+			case WM_COMMAND:
+				if (LOWORD(param) == IDCANCEL) { EndDialog(dialog, 0); return TRUE; }
+				if (LOWORD(param) == IDC_RECEPTION_REFRESH || LOWORD(param) == IDOK)
+				{
+					RefreshReception(dialog);
+					SetFocus(GetDlgItem(dialog, IDC_RECEPTION_TEXT));
+					return TRUE;
+				}
+		}
+		return FALSE;
+	}
 
 	int Unit(int value) { return PdwWindowScale(bar, value); }
 	int Selected() { return IDM_VIEW_SPLIT + static_cast<int>(view); }
@@ -137,7 +208,12 @@ namespace
 		switch (message)
 		{
 			case WM_COMMAND:
-				if (HIWORD(param) == BN_CLICKED) SendMessage(GetParent(window), WM_COMMAND, param, data);
+				if (HIWORD(param) == BN_CLICKED)
+				{
+					const HWND origin = GetFocus();
+					SendMessage(GetParent(window), WM_COMMAND, param, data);
+					if (IsChild(window, origin) && IsWindowEnabled(origin)) SetFocus(origin);
+				}
 				return 0;
 			case WM_DRAWITEM:
 				if (data) DrawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(data));
@@ -229,7 +305,7 @@ void WorkspaceResize(HWND parent, int width, int top, int bottom)
 {
 	const int row = static_cast<int>(cyChar);
 	const int header = WorkspaceHeaderHeight(parent);
-	const bool stacked = width < Unit(525);
+	stacked = width < Unit(525);
 	const int buttonHeight = Unit(46);
 	const int navigation = buttonHeight * (stacked ? 2 : 1);
 	activityHeight = activity && bottom - top - navigation >= Unit(56) + 2 * (header + row) ? Unit(56) : 0;
@@ -268,15 +344,17 @@ void WorkspaceObserve(const PdwLiveSignalSnapshot& signal)
 	if (!bar || !IsWindow(bar)) return;
 	latest = signal;
 	trend.Observe(GetTickCount64() / 1000, signal.acceptedDecodeRows);
+	char summary[256]{};
+	snprintf(summary, sizeof(summary), "Monitor workspace. %lu rows in the last minute. %lu joined. %lu incomplete. %llu drops. Queue lag %llu ms. Reception details: Ctrl+Shift+R.",
+		std::accumulate(trend.seconds.begin(), trend.seconds.end(), 0UL), latest.joinedRows,
+		latest.incompleteRows, latest.decodeQueueDrops, latest.decoderLagMs);
+	char previous[256]{};
+	GetWindowTextA(bar, previous, static_cast<int>(_countof(previous)));
+	if (strcmp(summary, previous) != 0) SetWindowTextA(bar, summary);
 	if (!activityHeight) return;
 	RECT area{};
 	GetClientRect(bar, &area);
 	area.top = area.bottom - activityHeight;
-	char summary[256]{};
-	snprintf(summary, sizeof(summary), "Monitor workspace. %lu rows in the last minute. %lu joined. %lu incomplete. %llu drops. Queue lag %llu ms.",
-		std::accumulate(trend.seconds.begin(), trend.seconds.end(), 0UL), latest.joinedRows,
-		latest.incompleteRows, latest.decodeQueueDrops, latest.decoderLagMs);
-	SetWindowTextA(bar, summary);
 	InvalidateRect(bar, &area, FALSE);
 }
 
@@ -296,6 +374,13 @@ bool WorkspaceCommand(HWND parent, UINT command)
 			view = view == View::Monitor ? View::Filtered : View::Monitor;
 			break;
 		case IDM_VIEW_ACTIVITY: activity = !activity; break;
+		case IDM_RECEPTION_DETAILS:
+		{
+			const HWND origin = GetFocus();
+			GoModalDialogBoxParam(ghInstance, MAKEINTRESOURCE(RECEPTION_DETAILS_DLGBOX), parent, ReceptionProc, 0);
+			if (IsChild(bar, origin) && IsWindowEnabled(origin)) SetFocus(origin);
+			return true;
+		}
 		case IDM_HIDE_MESSAGES:
 			covered = !covered;
 			if (covered) SetWindowTextA(parent, "PDW - Message text hidden");
@@ -320,10 +405,24 @@ bool WorkspaceKey(const MSG& message)
 	if (message.message != WM_KEYDOWN || !bar || !IsChild(bar, message.hwnd)) return false;
 	if (message.wParam == VK_ESCAPE) { SetFocus(GetParent(bar)); return true; }
 	if (message.wParam == VK_RETURN) { SendMessage(message.hwnd, BM_CLICK, 0, 0); return true; }
-	if (message.wParam != VK_TAB && message.wParam != VK_LEFT && message.wParam != VK_RIGHT) return false;
-	const int step = message.wParam == VK_LEFT || (message.wParam == VK_TAB && GetKeyState(VK_SHIFT) < 0) ? -1 : 1;
 	int index = 0;
 	while (index < actionCount && actions[index].command != GetDlgCtrlID(message.hwnd)) ++index;
+	if (index == actionCount) return false;
+	int step = 1;
+	switch (message.wParam)
+	{
+		case VK_HOME: index = actionCount - 1; break;
+		case VK_END: index = 0; step = -1; break;
+		case VK_TAB: step = GetKeyState(VK_SHIFT) < 0 ? -1 : 1; break;
+		case VK_LEFT: step = -1; break;
+		case VK_RIGHT: break;
+		case VK_UP:
+		case VK_DOWN:
+			step = message.wParam == VK_UP ? -1 : 1;
+			if (stacked) index = (index + 3 - step) % actionCount;
+			break;
+		default: return false;
+	}
 	for (int count = 0; count < actionCount; ++count)
 	{
 		index = (index + step + actionCount) % actionCount;

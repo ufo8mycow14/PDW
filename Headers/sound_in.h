@@ -58,6 +58,9 @@ typedef struct PdwLiveSignalSnapshot
 	unsigned long acceptedDecodeRows;
 	unsigned long joinedRows;
 	unsigned long incompleteRows;
+	unsigned long flexPrefixes;
+	unsigned long unmatchedContinuations;
+	unsigned long numberedParts;
 	unsigned long lastAcceptedDecodeTick;
 	unsigned long lastAcceptedDecodeAgeMs;
 	unsigned long processHandleCount;

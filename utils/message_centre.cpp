@@ -38,11 +38,51 @@ namespace
 
 	struct CapcodeDialogState
 	{
+		std::vector<HWND> pages[3];
 		std::vector<pdw::archive::CapcodeEntry> entries;
 		unsigned long selectedColor;
 		long long editingId;
 		CapcodeDialogState() : selectedColor(RGB(0, 102, 204)), editingId(0) {}
 	};
+
+	void SelectDirectoryPage(HWND dialog, const CapcodeDialogState& state, int activePage)
+	{
+		if (activePage < 0 || activePage >= 3) return;
+		HWND tabs = GetDlgItem(dialog, IDC_DIRECTORY_TABS);
+		if (TabCtrl_GetCurSel(tabs) != activePage) TabCtrl_SetCurSel(tabs, activePage);
+		for (int page = 0; page < 3; ++page)
+			for (HWND child : state.pages[page]) ShowWindow(child, page == activePage ? SW_SHOWNA : SW_HIDE);
+		for (int id : { IDC_CAPCODE_COPY, IDC_CAPCODE_DELETE, IDC_CAPCODE_SAVE })
+			ShowWindow(GetDlgItem(dialog, id), activePage == 2 ? SW_HIDE : SW_SHOWNA);
+		ShowWindow(GetDlgItem(dialog, IDC_FILTER_APPLY), activePage == 2 ? SW_SHOWNA : SW_HIDE);
+	}
+
+	bool InitializeDirectoryPages(HWND dialog, CapcodeDialogState& state)
+	{
+		HWND tabs = GetDlgItem(dialog, IDC_DIRECTORY_TABS);
+		PdwStyleTabStrip(tabs);
+		const char* labels[] = { "Rule details", "Rule outputs and files", "Filter settings" };
+		for (int page = 0; page < 3; ++page)
+		{
+			TCITEMA tab = {};
+			tab.mask = TCIF_TEXT;
+			tab.pszText = const_cast<char*>(labels[page]);
+			if (SendMessageA(tabs, TCM_INSERTITEMA, page, reinterpret_cast<LPARAM>(&tab)) < 0) return false;
+		}
+		int section = -1;
+		for (HWND child = GetWindow(dialog, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+		{
+			const int id = GetDlgCtrlID(child);
+			if (id == IDC_CAPCODE_STATUS) break;
+			if (id == IDC_DIRECTORY_RULE) section = 0;
+			if (id == IDC_DIRECTORY_ROUTING) section = 1;
+			if (id == IDC_DIRECTORY_OPTIONS) section = 2;
+			if (section >= 0) state.pages[section].push_back(child);
+		}
+		for (const auto& page : state.pages) if (page.empty()) return false;
+		SelectDirectoryPage(dialog, state, 0);
+		return true;
+	}
 
 	struct HistoryDialogState
 	{
@@ -1309,9 +1349,15 @@ BOOL FAR PASCAL CapcodeDirectoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPA
 		{
 			state = new CapcodeDialogState();
 			SetWindowLongPtr(hDlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
+			if (!InitializeDirectoryPages(hDlg, *state))
+			{
+				MessageBoxA(hDlg, "Windows could not load the directory pages.", "Capcode Directory", MB_ICONERROR);
+				EndDialog(hDlg, IDCANCEL);
+				return TRUE;
+			}
 			CenterWindow(hDlg);
 			HWND list = GetDlgItem(hDlg, IDC_CAPCODE_LIST);
-			ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
+			ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
 			AddListColumn(list, 0, "Protocol", 80);
 			AddListColumn(list, 1, "Capcode", 85);
 			AddListColumn(list, 2, "Display name", 150);
@@ -1393,6 +1439,12 @@ BOOL FAR PASCAL CapcodeDirectoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPA
 		}
 
 		case WM_NOTIFY:
+			if (state && reinterpret_cast<NMHDR*>(lParam)->idFrom == IDC_DIRECTORY_TABS &&
+				reinterpret_cast<NMHDR*>(lParam)->code == TCN_SELCHANGE)
+			{
+				SelectDirectoryPage(hDlg, *state, TabCtrl_GetCurSel(GetDlgItem(hDlg, IDC_DIRECTORY_TABS)));
+				return TRUE;
+			}
 			if (state && reinterpret_cast<NMHDR*>(lParam)->idFrom == IDC_CAPCODE_LIST)
 			{
 				const int code = reinterpret_cast<NMHDR*>(lParam)->code;
@@ -1441,7 +1493,10 @@ BOOL FAR PASCAL CapcodeDirectoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPA
 					if (HIWORD(wParam) == EN_CHANGE) RefreshCapcodes(hDlg, state);
 					return TRUE;
 				case IDC_CAPCODE_NEW:
-					ClearCapcodeEditor(hDlg, state); return TRUE;
+					SelectDirectoryPage(hDlg, *state, 0);
+					ClearCapcodeEditor(hDlg, state);
+					SetFocus(GetDlgItem(hDlg, IDC_CAPCODE_ADDRESS));
+					return TRUE;
 				case IDC_FILTERRELOAD:
 					if (ReloadDirectoryRuntime(hDlg))
 					{
@@ -1492,6 +1547,8 @@ BOOL FAR PASCAL CapcodeDirectoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPA
 					pdw::archive::CapcodeEntry entry = EntryFromDialog(hDlg, state);
 					if (Checked(hDlg, IDC_CAPCODE_SEND_OUTPUTS) && entry.outputRoutes == 0)
 					{
+						SelectDirectoryPage(hDlg, *state, 1);
+						SetFocus(GetDlgItem(hDlg, IDC_CAPCODE_SEND_OUTPUTS));
 						MessageBoxA(hDlg, "Select at least one enabled output destination, or clear Send to enabled outputs.",
 							"PDW Capcode Directory", MB_OK | MB_ICONWARNING);
 						return TRUE;
@@ -1499,6 +1556,8 @@ BOOL FAR PASCAL CapcodeDirectoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPA
 					if (entry.separateFileEnabled && entry.separateFile1.empty() &&
 						entry.separateFile2.empty() && entry.separateFile3.empty())
 					{
+						SelectDirectoryPage(hDlg, *state, 1);
+						SetFocus(GetDlgItem(hDlg, IDC_CAPCODE_SEP_FILE1));
 						MessageBoxA(hDlg, "Choose at least one separate filter CSV file.",
 							"PDW Capcode Directory", MB_OK | MB_ICONWARNING);
 						return TRUE;

@@ -75,19 +75,24 @@ namespace
 
 	void ConfigureHealthList(HWND list)
 	{
-		ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
+		ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
 		const UINT dpi = GetDpiForWindow(list);
 		struct Column { const char* title; int width; };
 		static const Column columns[] = {
-			{"Output", 118}, {"State", 72}, {"OK", 44}, {"Fail", 44}, {"Drop", 44},
-			{"Last activity (UTC)", 132}, {"Detail", 240}
+			{"Output", 165}, {"State", 92}, {"OK", 62}, {"Fail", 62}, {"Drop", 62},
+			{"Last activity (UTC)", 180}, {"Detail", 240}
 		};
+		RECT client = {};
+		GetClientRect(list, &client);
+		int available = client.right - GetSystemMetrics(SM_CXVSCROLL);
 		for (int index = 0; index < static_cast<int>(_countof(columns)); ++index)
 		{
 			LVCOLUMNA column = {};
 			column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
 			column.pszText = const_cast<char*>(columns[index].title);
 			column.cx = MulDiv(columns[index].width, dpi ? dpi : 96, 96);
+			if (index == static_cast<int>(_countof(columns)) - 1 && available > column.cx) column.cx = available;
+			available -= column.cx;
 			column.iSubItem = index;
 			ListView_InsertColumn(list, index, &column);
 		}
@@ -122,6 +127,9 @@ namespace
 		const size_t eventCount = OutputHealthGetHistory(events.data(), events.size());
 		HWND history = GetDlgItem(dialog, IDC_HEALTH_HISTORY);
 		SendMessageA(history, LB_RESETCONTENT, 0, 0);
+		HDC context = GetDC(history);
+		HGDIOBJ oldFont = context ? SelectObject(context, reinterpret_cast<HFONT>(SendMessage(history, WM_GETFONT, 0, 0))) : nullptr;
+		int extent = 0;
 		for (size_t index = 0; index < eventCount; ++index)
 		{
 			char line[420];
@@ -129,8 +137,13 @@ namespace
 				events[index].utc, events[index].destinationName,
 				events[index].outcomeName, events[index].summary);
 			SendMessageA(history, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line));
+			SIZE size = {};
+			if (context && GetTextExtentPoint32A(context, line, lstrlenA(line), &size) && size.cx + 8 > extent)
+				extent = size.cx + 8;
 		}
-		SendMessageA(history, LB_SETHORIZONTALEXTENT, 1600, 0);
+		if (oldFont) SelectObject(context, oldFont);
+		if (context) ReleaseDC(history, context);
+		SendMessageA(history, LB_SETHORIZONTALEXTENT, extent, 0);
 
 		const unsigned int alerts = OutputHealthGetPendingAlertCount();
 		char summary[256];

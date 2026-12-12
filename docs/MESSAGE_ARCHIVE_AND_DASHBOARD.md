@@ -7,6 +7,14 @@ beginning with `1` is common in paging systems, but PDW deliberately accepts
 other numeric lengths used by its supported protocols. The raw decoded capcode
 is never replaced by its display name.
 
+The same editor is available from **Settings > Filters**. The directory table
+stays in view while you switch tabs. Use **Rule details** to set the address,
+name and match criteria. **Rule outputs and files** selects destinations and
+separate CSV files for that rule. **Save or update** saves both rule pages.
+**Filter settings** has its own **Apply settings** action for global options.
+Changing tabs does not save or send anything. Destination services must also
+be enabled separately. The tab layout does not change the CSV or API schema.
+
 Each mapping can apply to one protocol or all protocols and can include a
 display name, agency or service, colour, enabled state, and notes. Protocol-
 specific mappings win over an all-protocol mapping. CSV import and export use

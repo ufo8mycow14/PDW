@@ -29,6 +29,7 @@
 #include "utils\message_archive.h"
 #include "utils\multi_channel_manager.h"
 #include "utils\multipart_message_reassembly_core.h"
+#include "utils\flex_frame_tracking.h"
 #include "utils\signal_diagnostics.h"
 
 #include <memory>
@@ -132,8 +133,7 @@ BYTE *dsc_pcolor;
 FILE *pBlocked = NULL;						// PH: Used for blocked messages
 
 static bool g_dscLastWasCr = false;
-static pdw::multipart::MultipartReassembler g_multipartMessageReassembler(
-	128, 180000, MAX_STR_LEN - 1, 32, 512, 240000);
+static auto g_multipartMessageReassembler = pdw::multipart::MultipartReassembler::ForPaging(MAX_STR_LEN - 1);
 static pdw::assembled::VisibilityGuard g_assembledMessageVisibility(64, 120000);
 
 namespace
@@ -840,6 +840,7 @@ static void RouteCurrentMessage(PdwRowState state)
 		observation.length = strlen(reinterpret_cast<const char*>(message_buffer));
 		const pdw::multipart::MultipartResult multipart =
 			g_multipartMessageReassembler.Observe(observation);
+		pdw::flex::Reception().pendingText.store(static_cast<unsigned long>(g_multipartMessageReassembler.ActiveCount()));
 		for (std::size_t evIdx = 0; evIdx < multipart.evicted.size(); ++evIdx)
 		{
 			extern void ShowFlushedMultipartCopy(const pdw::multipart::MultipartResult& flushed);
@@ -1729,6 +1730,7 @@ void multipart_message_reassembly_service(bool flushAll)
 	const std::vector<pdw::multipart::MultipartResult> flushed = flushAll
 		? g_multipartMessageReassembler.DrainAll()
 		: g_multipartMessageReassembler.DrainExpired(GetTickCount64());
+	pdw::flex::Reception().pendingText.store(static_cast<unsigned long>(g_multipartMessageReassembler.ActiveCount()));
 	for (std::size_t idx = 0; idx < flushed.size(); ++idx)
 	{
 		ShowFlushedMultipartCopy(flushed[idx]);

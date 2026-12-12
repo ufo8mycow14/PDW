@@ -4,6 +4,11 @@
 
 **12 December 2026 — source candidate, not a signed release**
 
+- `feat(settings)`: replace the separate sidebar with an owned, searchable nine-tab dialog. Fit each page to the work area, reveal focused controls on small screens and keep the selected rule visible across the three directory tabs.
+- `fix(ui)`: use shared fonts, tabs, list headers, field borders and focus treatment. Correct unreadable radio labels in dark mode, the duplicate timer overlap, logfile path navigation and excess Data Outputs height.
+- `fix(flex)`: recover predicted adjacent FLEX-1600 sync damage only with a verified next frame. Match the numbered-text wait to the four-minute FLEX window without delaying completed rows or changing other protocols.
+- `feat(diagnostics)`: add Reception details (`Ctrl+Shift+R`) with content-free counters for pending and incomplete messages, frame sequence, rejected words, recovery and queue pressure.
+
 - `fix(setup)`: ship only an empty `[PDW]` section, remove the regional wizard choice and require explicit input and radio tuning. **Apply** uses the operator's selection; upgrades retain existing settings.
 - `fix(feed)`: publish complete blocks at the top of both destination panes. Keep wrapped lines, labels and colors in order, preserve scrollback anchors and use character-cell offsets even before first paint.
 - `fix(assembly)`: allow four minutes between matching FLEX fragments, keep damaged-header recovery narrow, preserve secure payload bytes and prevent a late numbered replay from completing a different message.

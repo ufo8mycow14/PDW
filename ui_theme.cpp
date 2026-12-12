@@ -6,6 +6,7 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <uxtheme.h>
+#include <vssym32.h>
 
 #include <algorithm>
 #include <map>
@@ -18,7 +19,6 @@
 #include "headers\toolbar.h"
 #include "headers\ui_theme.h"
 #include "headers\sigind.h"
-#include "headers\startup.h"
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -36,6 +36,7 @@ namespace
 	HFONT g_uiFont = NULL;
 	HFONT g_uiSemiboldFont = NULL;
 	HHOOK g_dialogHook = NULL;
+	unsigned int g_dialogDepth = 0;
 	std::map<UINT, HFONT> g_scaledFonts;
 
 	COLORREF g_background = RGB(243, 243, 243);
@@ -173,6 +174,141 @@ namespace
 			DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI Variable Text");
 	}
 
+	LRESULT CALLBACK HeaderProc(HWND header, UINT message, WPARAM param, LPARAM data, UINT_PTR id, DWORD_PTR)
+	{
+		if (message == WM_NCDESTROY) RemoveWindowSubclass(header, HeaderProc, id);
+		if (g_highContrast || (message != WM_PAINT && message != WM_PRINTCLIENT))
+			return DefSubclassProc(header, message, param, data);
+		PAINTSTRUCT paint = {};
+		HDC context = message == WM_PAINT ? BeginPaint(header, &paint) : reinterpret_cast<HDC>(param);
+		const int saved = SaveDC(context);
+		RECT bounds = {};
+		GetClientRect(header, &bounds);
+		FillRect(context, &bounds, g_headerBrush);
+		SelectObject(context, reinterpret_cast<HFONT>(SendMessage(header, WM_GETFONT, 0, 0)));
+		SetBkMode(context, TRANSPARENT);
+		SetTextColor(context, g_text);
+		SetDCBrushColor(context, g_border);
+		const int padding = PdwWindowScale(header, 6);
+		for (int index = 0; index < Header_GetItemCount(header); ++index)
+		{
+			RECT cell = {};
+			wchar_t label[160] = {};
+			HDITEMW column = {};
+			column.mask = HDI_TEXT | HDI_FORMAT;
+			column.pszText = label;
+			column.cchTextMax = static_cast<int>(_countof(label));
+			if (!Header_GetItemRect(header, index, &cell) || cell.right <= cell.left ||
+				!SendMessageW(header, HDM_GETITEMW, index, reinterpret_cast<LPARAM>(&column))) continue;
+			RECT line = { cell.right - 1, cell.top + 3, cell.right, cell.bottom - 3 };
+			FillRect(context, &line, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+			InflateRect(&cell, -padding, 0);
+			const UINT align = (column.fmt & HDF_RIGHT) ? DT_RIGHT : (column.fmt & HDF_CENTER) ? DT_CENTER : DT_LEFT;
+			DrawTextW(context, label, -1, &cell, align | DT_NOPREFIX | DT_END_ELLIPSIS | DT_VCENTER | DT_SINGLELINE);
+		}
+		bounds.top = bounds.bottom - 1;
+		FillRect(context, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+		RestoreDC(context, saved);
+		if (message == WM_PAINT) EndPaint(header, &paint);
+		return 0;
+	}
+
+	LRESULT CALLBACK FieldProc(HWND control, UINT message, WPARAM param, LPARAM data, UINT_PTR id, DWORD_PTR)
+	{
+		if (message == WM_NCDESTROY) RemoveWindowSubclass(control, FieldProc, id);
+		const LRESULT result = DefSubclassProc(control, message, param, data);
+		if (g_highContrast) return result;
+		if (message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_ENABLE)
+			RedrawWindow(control, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE);
+		if (message != WM_NCPAINT && (message != WM_PRINT || !(data & PRF_NONCLIENT))) return result;
+		HDC context = message == WM_PRINT ? reinterpret_cast<HDC>(param) : GetWindowDC(control);
+		if (!context) return result;
+		RECT frame = {};
+		GetWindowRect(control, &frame);
+		OffsetRect(&frame, -frame.left, -frame.top);
+		const bool focused = GetFocus() == control;
+		const COLORREF previous = SetDCBrushColor(context, focused ? g_accent : g_border);
+		HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+		FrameRect(context, &frame, brush);
+		if (GetWindowLong(control, GWL_EXSTYLE) & WS_EX_CLIENTEDGE)
+		{
+			InflateRect(&frame, -1, -1);
+			if (!focused) SetDCBrushColor(context, IsWindowEnabled(control) ? g_surface : g_background);
+			FrameRect(context, &frame, brush);
+		}
+		SetDCBrushColor(context, previous);
+		if (message != WM_PRINT) ReleaseDC(control, context);
+		return result;
+	}
+
+	LRESULT CALLBACK RadioProc(HWND button, UINT message, WPARAM param, LPARAM data, UINT_PTR id, DWORD_PTR)
+	{
+		if (message == WM_NCDESTROY) RemoveWindowSubclass(button, RadioProc, id);
+		if (g_highContrast || (message != WM_PAINT && message != WM_PRINTCLIENT))
+			return DefSubclassProc(button, message, param, data);
+		PAINTSTRUCT paint = {};
+		HDC context = message == WM_PAINT ? BeginPaint(button, &paint) : reinterpret_cast<HDC>(param);
+		const int saved = SaveDC(context);
+		DefSubclassProc(button, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(context), PRF_CLIENT);
+		RECT text = {};
+		GetClientRect(button, &text);
+		SIZE mark = { PdwWindowScale(button, 13), PdwWindowScale(button, 13) };
+		if (HTHEME theme = GetWindowTheme(button))
+			GetThemePartSize(theme, context, BP_RADIOBUTTON, RBS_UNCHECKEDNORMAL, nullptr, TS_TRUE, &mark);
+		text.left += mark.cx + PdwWindowScale(button, 1);
+		FillRect(context, &text, g_backgroundBrush);
+		text.left += PdwWindowScale(button, 3);
+		wchar_t label[256] = {};
+		GetWindowTextW(button, label, static_cast<int>(_countof(label)));
+		SelectObject(context, reinterpret_cast<HFONT>(SendMessage(button, WM_GETFONT, 0, 0)));
+		SetBkMode(context, TRANSPARENT);
+		SetTextColor(context, IsWindowEnabled(button) ? g_text : g_muted);
+		UINT flags = DT_SINGLELINE | DT_VCENTER;
+		if (SendMessage(button, WM_QUERYUISTATE, 0, 0) & UISF_HIDEACCEL) flags |= DT_HIDEPREFIX;
+		DrawTextW(context, label, -1, &text, flags);
+		if (GetFocus() == button) DrawFocusRect(context, &text);
+		if (saved) RestoreDC(context, saved);
+		if (message == WM_PAINT) EndPaint(button, &paint);
+		return 0;
+	}
+
+	bool DrawDialogButton(const NMCUSTOMDRAW& draw)
+	{
+		if (g_highContrast || draw.dwDrawStage != CDDS_PREPAINT) return false;
+		HWND button = draw.hdr.hwndFrom;
+		char type[16] = {};
+		GetClassNameA(button, type, sizeof(type));
+		if (_stricmp(type, "Button")) return false;
+		const LONG style = GetWindowLong(button, GWL_STYLE);
+		if ((style & BS_TYPEMASK) > BS_DEFPUSHBUTTON || (style & (BS_BITMAP | BS_ICON | BS_MULTILINE))) return false;
+		const bool enabled = IsWindowEnabled(button) != FALSE;
+		const bool pressed = (draw.uItemState & CDIS_SELECTED) != 0;
+		const bool focus = GetFocus() == button;
+		const bool accent = enabled && (pressed || focus || (style & BS_DEFPUSHBUTTON) || (draw.uItemState & CDIS_HOT));
+		const int saved = SaveDC(draw.hdc);
+		HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+		SetDCBrushColor(draw.hdc, pressed ? g_accent : enabled ? g_surface : g_background);
+		FillRect(draw.hdc, &draw.rc, brush);
+		SetDCBrushColor(draw.hdc, accent ? g_accent : g_border);
+		FrameRect(draw.hdc, &draw.rc, brush);
+		SelectObject(draw.hdc, reinterpret_cast<HFONT>(SendMessage(button, WM_GETFONT, 0, 0)));
+		SetBkMode(draw.hdc, TRANSPARENT);
+		SetTextColor(draw.hdc, pressed ? (g_dark ? RGB(0,0,0) : RGB(255,255,255)) : enabled ? g_text : g_muted);
+		wchar_t label[256] = {};
+		GetWindowTextW(button, label, static_cast<int>(_countof(label)));
+		RECT text = draw.rc;
+		UINT flags = DT_SINGLELINE | DT_CENTER | DT_VCENTER;
+		if (SendMessage(button, WM_QUERYUISTATE, 0, 0) & UISF_HIDEACCEL) flags |= DT_HIDEPREFIX;
+		DrawTextW(draw.hdc, label, -1, &text, flags);
+		if (focus)
+		{
+			InflateRect(&text, -3, -3);
+			DrawFocusRect(draw.hdc, &text);
+		}
+		RestoreDC(draw.hdc, saved);
+		return true;
+	}
+
 	BOOL CALLBACK ApplyChildTheme(HWND hWnd, LPARAM)
 	{
 		char className[32] = { 0 };
@@ -196,17 +332,28 @@ namespace
 		}
 		else
 		{
-			const bool inputControl = _stricmp(className, "Edit") == 0 ||
+			const bool inputControl = (_stricmp(className, "Edit") == 0 && !(GetWindowLong(hWnd, GWL_STYLE) & ES_MULTILINE)) ||
 				_stricmp(className, "ComboBox") == 0;
 			const wchar_t* theme = g_dark && !g_highContrast ?
 				(inputControl ? L"DarkMode_CFD" : L"DarkMode_Explorer") : L"Explorer";
 			SetWindowTheme(hWnd, theme, NULL);
+			const LONG buttonType = GetWindowLong(hWnd, GWL_STYLE) & BS_TYPEMASK;
+			if (!_stricmp(className, "Button") && (buttonType == BS_RADIOBUTTON || buttonType == BS_AUTORADIOBUTTON))
+				SetWindowSubclass(hWnd, RadioProc, 1, 0);
 			if (_stricmp(className, WC_LISTVIEWA) == 0)
 			{
+				HWND header = ListView_GetHeader(hWnd);
+				if (header) SetWindowSubclass(header, HeaderProc, 1, 0);
+				if (!g_highContrast) ListView_SetExtendedListViewStyleEx(hWnd, LVS_EX_GRIDLINES, 0);
 				ListView_SetBkColor(hWnd, g_surface);
 				ListView_SetTextBkColor(hWnd, g_surface);
 				ListView_SetTextColor(hWnd, g_text);
 			}
+			const int id = GetDlgCtrlID(hWnd);
+			if (_stricmp(className, WC_TABCONTROLA) == 0 && id == IDC_OUTPUT_TAB)
+				PdwStyleTabStrip(hWnd);
+			if ((GetWindowLong(hWnd, GWL_STYLE) & WS_BORDER) || (GetWindowLong(hWnd, GWL_EXSTYLE) & WS_EX_CLIENTEDGE))
+				SetWindowSubclass(hWnd, FieldProc, 1, 0);
 		}
 		return TRUE;
 	}
@@ -296,6 +443,11 @@ namespace
 	{
 		switch (message)
 		{
+			case WM_NOTIFY:
+				if (lParam && reinterpret_cast<NMHDR*>(lParam)->code == NM_CUSTOMDRAW &&
+					DrawDialogButton(*reinterpret_cast<NMCUSTOMDRAW*>(lParam))) return CDRF_SKIPDEFAULT;
+				break;
+
 			case WM_ERASEBKGND:
 			{
 				RECT area;
@@ -311,6 +463,16 @@ namespace
 			case WM_CTLCOLORBTN:
 			{
 				HDC hdc = reinterpret_cast<HDC>(wParam);
+				HWND child = reinterpret_cast<HWND>(lParam);
+				char type[16] = {};
+				GetClassNameA(child, type, sizeof(type));
+				if (!_stricmp(type, "Edit"))
+				{
+					const bool enabled = IsWindowEnabled(child) != FALSE;
+					SetTextColor(hdc, enabled ? g_text : g_muted);
+					SetBkColor(hdc, enabled ? g_surface : g_background);
+					return reinterpret_cast<LRESULT>(enabled ? g_surfaceBrush : g_backgroundBrush);
+				}
 				SetTextColor(hdc, IsWindowEnabled(reinterpret_cast<HWND>(lParam)) ? g_text : g_muted);
 				SetBkMode(hdc, TRANSPARENT);
 				return reinterpret_cast<LRESULT>(g_backgroundBrush);
@@ -334,6 +496,7 @@ namespace
 
 	void ApplyDialogTheme(HWND hWnd)
 	{
+		if (reinterpret_cast<HINSTANCE>(GetWindowLongPtr(hWnd, GWLP_HINSTANCE)) != ghInstance) return;
 		PdwThemeApplyToWindow(hWnd);
 		SetWindowSubclass(hWnd, DialogThemeSubclass, 0x50445754, 0);
 		EnumChildWindows(hWnd, ApplyChildTheme, 0);
@@ -342,7 +505,13 @@ namespace
 
 	LRESULT CALLBACK DialogCbtHook(int code, WPARAM wParam, LPARAM lParam)
 	{
-		if (code == HCBT_ACTIVATE) ApplyDialogTheme(reinterpret_cast<HWND>(wParam));
+		if (code == HCBT_ACTIVATE)
+		{
+			HWND dialog = reinterpret_cast<HWND>(wParam);
+			char type[16] = {};
+			GetClassNameA(dialog, type, sizeof(type));
+			if (lstrcmpA(type, "#32770") == 0) ApplyDialogTheme(dialog);
+		}
 		return CallNextHookEx(g_dialogHook, code, wParam, lParam);
 	}
 
@@ -380,11 +549,6 @@ namespace
 		SetMenuInfo(menu, &info);
 	}
 
-	void OpenSetting(HWND hDlg, UINT command)
-	{
-		EndDialog(hDlg, TRUE);
-		PostMessage(ghWnd, WM_COMMAND, MAKEWPARAM(command, 0), 0);
-	}
 }
 
 void PdwThemeInitialize(void)
@@ -629,101 +793,187 @@ HFONT PdwThemeMetricFont(HWND window) { return ScaledUiFont(window, true); }
 void PdwThemeBeginDialogHook(void)
 {
 	if (!g_initialized) PdwThemeInitialize();
+	++g_dialogDepth;
 	if (!g_dialogHook)
 		g_dialogHook = SetWindowsHookEx(WH_CBT, DialogCbtHook, NULL, GetCurrentThreadId());
 }
 
 void PdwThemeEndDialogHook(void)
 {
+	if (g_dialogDepth && --g_dialogDepth) return;
 	if (g_dialogHook) UnhookWindowsHookEx(g_dialogHook);
 	g_dialogHook = NULL;
 }
 
-BOOL FAR PASCAL SettingsHubDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM)
+namespace
 {
-	switch (uMsg)
+	LRESULT CALLBACK TabStripProc(HWND tabs, UINT message, WPARAM param, LPARAM data, UINT_PTR id, DWORD_PTR)
 	{
-		case WM_INITDIALOG:
-			CenterWindow(hDlg);
-			SendDlgItemMessage(hDlg, IDC_SETTINGS_THEME, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Follow Windows"));
-			SendDlgItemMessage(hDlg, IDC_SETTINGS_THEME, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Light"));
-			SendDlgItemMessage(hDlg, IDC_SETTINGS_THEME, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Dark"));
-			SendDlgItemMessage(hDlg, IDC_SETTINGS_THEME, CB_SETCURSEL, Profile.uiTheme, 0);
-			SetDlgItemText(hDlg, IDC_SETTINGS_THEME_STATUS,
-				Profile.uiTheme == PDW_THEME_SYSTEM ? "PDW changes automatically with Windows." :
-				"PDW will keep this appearance until you change it.");
-			CheckDlgButton(hDlg, IDC_SETTINGS_START_WINDOWS,
-				IsStartWithWindowsEnabled() ? BST_CHECKED : BST_UNCHECKED);
-			SetDlgItemText(hDlg, IDC_SETTINGS_START_STATUS,
-				IsStartWithWindowsEnabled() ? "Enabled. PDW starts 5 seconds after sign-in." :
-				"Disabled. PDW will not start automatically.");
-			return TRUE;
-
-		case WM_COMMAND:
-			switch (LOWORD(wParam))
+		if (message == WM_NCDESTROY) RemoveWindowSubclass(tabs, TabStripProc, id);
+		if (message == WM_SETFOCUS || message == WM_KILLFOCUS || message == TCM_SETCURSEL)
+			InvalidateRect(tabs, nullptr, FALSE);
+		if (message == WM_ERASEBKGND) return TRUE;
+		if (message != WM_PAINT && message != WM_PRINTCLIENT) return DefSubclassProc(tabs, message, param, data);
+		PAINTSTRUCT paint = {};
+		HDC context = message == WM_PAINT ? BeginPaint(tabs, &paint) : reinterpret_cast<HDC>(param);
+		const int saved = SaveDC(context);
+		RECT client = {};
+		GetClientRect(tabs, &client);
+		FillRect(context, &client, g_backgroundBrush);
+		SelectObject(context, reinterpret_cast<HFONT>(SendMessage(tabs, WM_GETFONT, 0, 0)));
+		SetBkMode(context, TRANSPARENT);
+		const int active = TabCtrl_GetCurSel(tabs);
+		const int focused = TabCtrl_GetCurFocus(tabs);
+		HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+		for (int index = 0; index < TabCtrl_GetItemCount(tabs); ++index)
+		{
+			RECT item = {};
+			char label[96] = {};
+			TCITEMA tab = {};
+			tab.mask = TCIF_TEXT;
+			tab.pszText = label;
+			tab.cchTextMax = sizeof(label);
+			if (!TabCtrl_GetItemRect(tabs, index, &item) ||
+				!SendMessageA(tabs, TCM_GETITEMA, index, reinterpret_cast<LPARAM>(&tab))) continue;
+			const bool activeTab = index == active;
+			const COLORREF highlight = g_highContrast ? GetSysColor(COLOR_HIGHLIGHT) : g_accent;
+			const COLORREF onHighlight = g_highContrast ? GetSysColor(COLOR_HIGHLIGHTTEXT) : g_dark ? RGB(0,0,0) : RGB(255,255,255);
+			SetDCBrushColor(context, activeTab ? highlight : g_surface);
+			FillRect(context, &item, brush);
+			SetDCBrushColor(context, activeTab ? highlight : g_border);
+			FrameRect(context, &item, brush);
+			SetTextColor(context, activeTab ? onHighlight : g_text);
+			DrawTextA(context, label, -1, &item, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+			if (GetFocus() == tabs && index == focused)
 			{
-				case IDC_SETTINGS_THEME:
-					if (HIWORD(wParam) == CBN_SELCHANGE)
-					{
-						int mode = static_cast<int>(SendDlgItemMessage(hDlg, IDC_SETTINGS_THEME, CB_GETCURSEL, 0, 0));
-						if (!PdwThemeSetMode(mode, hDlg))
-						{
-							mode = Profile.uiTheme;
-							SendDlgItemMessage(hDlg, IDC_SETTINGS_THEME,
-								CB_SETCURSEL, mode, 0);
-						}
-						SetDlgItemText(hDlg, IDC_SETTINGS_THEME_STATUS,
-							mode == PDW_THEME_SYSTEM ? "PDW changes automatically with Windows." :
-							"PDW will keep this appearance until you change it.");
-					}
-					return TRUE;
-
-				case IDC_SETTINGS_START_WINDOWS:
-					if (HIWORD(wParam) == BN_CLICKED)
-					{
-						BOOL enabled = IsDlgButtonChecked(hDlg, IDC_SETTINGS_START_WINDOWS) == BST_CHECKED;
-						char errorText[384];
-						if (SetStartWithWindowsEnabled(enabled, errorText, sizeof(errorText)))
-						{
-							SetDlgItemText(hDlg, IDC_SETTINGS_START_STATUS,
-								enabled ? "Enabled. PDW starts 5 seconds after sign-in." :
-								"Disabled. PDW will not start automatically.");
-						}
-						else
-						{
-							CheckDlgButton(hDlg, IDC_SETTINGS_START_WINDOWS,
-								enabled ? BST_UNCHECKED : BST_CHECKED);
-							MessageBoxA(hDlg, errorText, "Start with Windows", MB_OK | MB_ICONERROR);
-						}
-					}
-					return TRUE;
-
-				case IDC_SETTINGS_COLORS: OpenSetting(hDlg, IDM_COLOR); return TRUE;
-				case IDC_SETTINGS_FONT: OpenSetting(hDlg, IDM_FONT); return TRUE;
-				case IDC_SETTINGS_VIEW: OpenSetting(hDlg, IDM_SCREENOPTIONS); return TRUE;
-				case IDC_SETTINGS_TRAY: OpenSetting(hDlg, IDM_SYSTEMTRAY); return TRUE;
-				case IDC_SETTINGS_DECODER: OpenSetting(hDlg, IDM_OPTIONS); return TRUE;
-				case IDC_SETTINGS_GENERAL: OpenSetting(hDlg, IDM_GENERAL); return TRUE;
-				case IDC_SETTINGS_INPUT: OpenSetting(hDlg, IDM_INTERFACE); return TRUE;
-				case IDC_SETTINGS_SIGNAL_SOURCE: OpenSetting(hDlg, IDM_SIGNAL_SOURCES); return TRUE;
-				case IDC_SETTINGS_VOLUME: OpenSetting(hDlg, IDM_VOLUME); return TRUE;
-				case IDC_SETTINGS_EMAIL: OpenSetting(hDlg, IDM_MAIL); return TRUE;
-				case IDC_SETTINGS_NOTIFY: OpenSetting(hDlg, IDM_APPRISE); return TRUE;
-				case IDC_SETTINGS_TRANSFER: OpenSetting(hDlg, IDM_FTP); return TRUE;
-				case IDC_SETTINGS_PUBLISH: OpenSetting(hDlg, IDM_PUBLISHING); return TRUE;
-				case IDC_SETTINGS_DATA_OUTPUTS: OpenSetting(hDlg, IDM_DATA_OUTPUTS); return TRUE;
-				case IDC_SETTINGS_OUTPUT_HEALTH: OpenSetting(hDlg, IDM_OUTPUT_HEALTH); return TRUE;
-				case IDC_SETTINGS_SCROLLBACK: OpenSetting(hDlg, IDM_SCROLLBACK); return TRUE;
-				case IDOK:
-				case IDCANCEL:
-					EndDialog(hDlg, TRUE);
-					return TRUE;
+				InflateRect(&item, -3, -3);
+				DrawFocusRect(context, &item);
 			}
-			break;
-
-		case WM_CLOSE:
-			EndDialog(hDlg, TRUE);
-			return TRUE;
+		}
+		RestoreDC(context, saved);
+		if (message == WM_PAINT) EndPaint(tabs, &paint);
+		return 0;
 	}
-	return FALSE;
+
+	void MoveViewport(HWND window, int axis, int position)
+	{
+		SCROLLINFO info = { sizeof(info), SIF_POS };
+		if (!GetScrollInfo(window, axis, &info)) return;
+		const int previous = info.nPos;
+		info.nPos = position;
+		const int change = previous - SetScrollInfo(window, axis, &info, TRUE);
+		if (change) ScrollWindow(window, axis == SB_HORZ ? change : 0, axis == SB_VERT ? change : 0, nullptr, nullptr);
+	}
+
+	void RevealControl(HWND control)
+	{
+		HWND window = GetParent(control);
+		RECT bounds = {}, area = {};
+		GetClientRect(window, &area);
+		GetWindowRect(control, &bounds);
+		MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&bounds), 2);
+		const int horizontal = bounds.left < 0 ? bounds.left : (std::max)(0L, (std::min)(bounds.left, bounds.right - area.right));
+		const int vertical = bounds.top < 0 ? bounds.top : (std::max)(0L, (std::min)(bounds.top, bounds.bottom - area.bottom));
+		if (horizontal) MoveViewport(window, SB_HORZ, GetScrollPos(window, SB_HORZ) + horizontal);
+		if (vertical) MoveViewport(window, SB_VERT, GetScrollPos(window, SB_VERT) + vertical);
+	}
+
+	LRESULT CALLBACK RevealProc(HWND control, UINT message, WPARAM param, LPARAM data, UINT_PTR id, DWORD_PTR)
+	{
+		if (message == WM_SETFOCUS) RevealControl(control);
+		if (message == WM_NCDESTROY) RemoveWindowSubclass(control, RevealProc, id);
+		return DefSubclassProc(control, message, param, data);
+	}
+
+	LRESULT CALLBACK ScrollProc(HWND window, UINT message, WPARAM param, LPARAM data, UINT_PTR id, DWORD_PTR)
+	{
+		if (message == WM_NCDESTROY) RemoveWindowSubclass(window, ScrollProc, id);
+		const bool wheel = message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL;
+		if (!wheel && (data || (message != WM_HSCROLL && message != WM_VSCROLL)))
+			return DefSubclassProc(window, message, param, data);
+		const LONG style = GetWindowLong(window, GWL_STYLE);
+		const bool horizontal = message == WM_HSCROLL || message == WM_MOUSEHWHEEL ||
+			(wheel && (style & WS_HSCROLL) && (!(style & WS_VSCROLL) || (param & MK_SHIFT)));
+		const int axis = horizontal ? SB_HORZ : SB_VERT;
+		if (!(style & (horizontal ? WS_HSCROLL : WS_VSCROLL))) return 0;
+		SCROLLINFO info = { sizeof(info), SIF_ALL };
+		if (!GetScrollInfo(window, axis, &info)) return 0;
+		int target = info.nPos;
+		const int line = PdwWindowScale(window, 24);
+		if (wheel)
+		{
+			UINT lines = 3;
+			SystemParametersInfo(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+			const int distance = lines == WHEEL_PAGESCROLL ? static_cast<int>(info.nPage) :
+				line * static_cast<int>((std::min)(lines, 100u));
+			target += MulDiv(GET_WHEEL_DELTA_WPARAM(param), distance, message == WM_MOUSEHWHEEL ? WHEEL_DELTA : -WHEEL_DELTA);
+		}
+		else switch (LOWORD(param))
+		{
+			case SB_TOP: target = 0; break;
+			case SB_BOTTOM: target = info.nMax; break;
+			case SB_LINEUP: target -= line; break;
+			case SB_LINEDOWN: target += line; break;
+			case SB_PAGEUP: target -= static_cast<int>(info.nPage); break;
+			case SB_PAGEDOWN: target += static_cast<int>(info.nPage); break;
+			case SB_THUMBTRACK:
+			case SB_THUMBPOSITION: target = info.nTrackPos; break;
+		}
+		MoveViewport(window, axis, target);
+		return 0;
+	}
+}
+
+void PdwStyleTabStrip(HWND tabs)
+{
+	SetWindowSubclass(tabs, TabStripProc, 1, 0);
+	TabCtrl_SetPadding(tabs, PdwWindowScale(tabs, 11), PdwWindowScale(tabs, 8));
+}
+
+void PdwSetScrollExtent(HWND window, int width, int height)
+{
+	RECT client = {};
+	GetClientRect(window, &client);
+	const bool overflow = width > client.right || height > client.bottom;
+	if (overflow) SetWindowSubclass(window, ScrollProc, 1, 0);
+	else RemoveWindowSubclass(window, ScrollProc, 1);
+	for (int axis : { SB_HORZ, SB_VERT })
+	{
+		SCROLLINFO info = { sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS };
+		info.nMax = (axis == SB_HORZ ? width : height) - 1;
+		info.nPage = static_cast<UINT>(axis == SB_HORZ ? client.right : client.bottom);
+		SetScrollInfo(window, axis, &info, TRUE);
+	}
+	for (HWND child = GetWindow(window, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+	{
+		if (overflow) SetWindowSubclass(child, RevealProc, 1, 0);
+		else RemoveWindowSubclass(child, RevealProc, 1);
+		if (overflow && child == GetFocus()) RevealControl(child);
+	}
+}
+
+void PdwFitFixedDialog(HWND window, const RECT& workArea)
+{
+	const LONG style = GetWindowLong(window, GWL_STYLE);
+	if (style & (WS_CHILD | WS_THICKFRAME | WS_HSCROLL | WS_VSCROLL)) return;
+	RECT frame = {}, content = {};
+	GetWindowRect(window, &frame);
+	GetClientRect(window, &content);
+	const int width = workArea.right - workArea.left;
+	const int height = workArea.bottom - workArea.top;
+	const int naturalWidth = frame.right - frame.left;
+	const int naturalHeight = frame.bottom - frame.top;
+	const bool vertical = naturalHeight > height;
+	const bool horizontal = naturalWidth > width;
+	if (!vertical && !horizontal) return;
+	SetWindowPos(window, nullptr, 0, 0, (std::min)(width, naturalWidth + (vertical ? GetSystemMetrics(SM_CXVSCROLL) : 0)),
+		(std::min)(height, naturalHeight + (horizontal ? GetSystemMetrics(SM_CYHSCROLL) : 0)),
+		SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
+	ShowScrollBar(window, SB_VERT, vertical);
+	ShowScrollBar(window, SB_HORZ, horizontal);
+	RECT client = {};
+	GetClientRect(window, &client);
+	if (content.right > client.right) ShowScrollBar(window, SB_HORZ, TRUE);
+	if (content.bottom > client.bottom) ShowScrollBar(window, SB_VERT, TRUE);
+	PdwSetScrollExtent(window, content.right, content.bottom);
 }

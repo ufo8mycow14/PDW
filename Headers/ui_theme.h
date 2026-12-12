@@ -38,6 +38,8 @@ HFONT PdwThemeUiSemiboldFont(void);
 void PdwThemeBeginDialogHook(void);
 void PdwThemeEndDialogHook(void);
 
-BOOL FAR PASCAL SettingsHubDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam);
+void PdwFitFixedDialog(HWND window, const RECT& workArea);
+void PdwSetScrollExtent(HWND window, int width, int height);
+void PdwStyleTabStrip(HWND tabs);
 
 #endif

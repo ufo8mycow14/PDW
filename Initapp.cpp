@@ -68,7 +68,6 @@ char  gszERMESColorClass[19] = "WinERMESColorClass";
 
 LPCTSTR lpszSourceFileName = TEXT(__FILE__);
 
-TCHAR szDialogErrorMsg[80];
 TCHAR szCenterOpenDlgMsg[80];
 
 TCHAR szPath[MAX_PATH];          // path where the running application resides

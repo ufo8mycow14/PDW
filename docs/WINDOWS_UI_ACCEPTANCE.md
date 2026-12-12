@@ -32,6 +32,31 @@ These are developer-build checks, not signed-package acceptance.
   when changing displays. Verify labels, state changes and errors with a
   screen reader, including while message text is covered.
 
+## Settings and configuration
+
+The 12 December 2026 synthetic developer check exercised x64 and Win32 in
+Light and Dark. Each run checked an owned, monitor-bounded Settings dialog,
+nine native tabs, page-dependent height, keyboard navigation, startup and
+theme draft reversion, no-result search, scrolling through many results,
+and returning focus after a nested editor closes. The radio shortcut opens
+the same dialog on the Radio tab. The main window must stay disabled while
+Settings is active. The receiver continues running.
+
+The isolated fixture opened General, Logfile, Backup, Columns, Scrollback,
+Tray, Decoder, Radio, all three Directory pages, email, Apprise, transfer,
+publishing, the five Data Outputs pages, Delivery Health, local dashboard and
+Gateway. It did not send test messages or enter credentials. The optional
+`PDW_TEST_UI_EVIDENCE` path enables synthetic captures and a pixel check for
+dark radio labels in General, Publishing and Data Outputs. This check rejects
+missing foreground text; it is not a contrast-ratio measurement. Keep the
+path unset in noninteractive sessions that cannot paint window captures.
+
+- [ ] Verify focus indication, selected states, names and announcements with
+  assistive technology and Windows contrast themes. Include nested Cancel,
+  an invalid rule and the unsaved-changes prompt.
+- [ ] Repeat on mixed-DPI monitors. Tab to controls beyond the visible client
+  area and verify they scroll into view without moving unrelated pages.
+
 ## Dashboard and history
 
 `dashboard-window` uses a synthetic receiver in an isolated profile to check
@@ -94,7 +119,7 @@ different scale factors.
 | Surface | 100% | 125% | 150% | 200% | Required result |
 | --- | --- | --- | --- | --- | --- |
 | Main panes, toolbar, signal indicators | [ ] | [ ] | [ ] | [ ] | No overlap, missing text, inaccessible pane, or stale layout after monitor movement. |
-| Settings hub | [ ] | [ ] | [ ] | [ ] | Every category and bottom action remains visible and keyboard reachable. |
+| Settings dialog | [ ] | [ ] | [ ] | [ ] | Every category and bottom action remains visible and keyboard reachable. |
 | Radio and Signal Sources | [ ] | [ ] | [ ] | [ ] | Receiver list, source test, recording, replay, calibration, waveform and status remain usable. |
 | Named local-input profile and endpoint status | [ ] | [ ] | [ ] | [ ] | The exact saved endpoint is identifiable; a missing endpoint produces a readable fail-closed prompt and never silently selects a microphone. |
 | Screen Options and FLEX assembly row | [ ] | [ ] | [ ] | [ ] | The full compatibility wording and Group Mode relationship remain visible. |
@@ -105,7 +130,7 @@ different scale factors.
 | Capcode Directory and Message History | [ ] | [ ] | [ ] | [ ] | Search, paging, full-width rows, Export CSV, status, and close controls remain visible and reachable. |
 | Local Gateway Outbox | [ ] | [ ] | [ ] | [ ] | Disabled-by-default state, path/retention/size controls, health counters, warnings, and synthetic-event actions remain visible and keyboard reachable. |
 | Legacy input/custom audio and colour dialogs | [ ] | [ ] | [ ] | [ ] | Every legacy receiver, slicer and presentation option remains available. |
-| About dialog and Settings About me | [ ] | [ ] | [ ] | [ ] | v5.5.2 identity, actual architecture, supported protocols, external-profile boundary, lawful-use text, credits, licence and project links remain readable and keyboard reachable. |
+| About dialog and Settings About me | [ ] | [ ] | [ ] | [ ] | v6.0.0 identity, actual architecture, supported protocols, external-profile boundary, lawful-use text, credits, licence and project links remain readable and keyboard reachable. |
 
 ## Theme and contrast matrix
 
@@ -140,9 +165,9 @@ arrow keys, Space, Enter, Escape, menu accelerators and F1 only:
 - [ ] Reach Publishing, FTP, Apprise and Delivery Health status/actions.
 - [ ] In Message History, reach **Export CSV...** by Tab and Alt+X; cancel the
   native Save dialog and confirm focus returns to Export without creating a file.
-- [ ] Open F1 help and Settings > Volume; confirm current Windows routing.
+- [ ] Open F1 help and Settings > Radio > Windows input volume; confirm current Windows routing.
 - [ ] Open About from Help and Settings About me; confirm both show the same
-  v5.5.2 identity and current architecture without clipping.
+  v6.0.0 identity and current architecture without clipping.
 - [ ] With only synthetic/configuration data, verify the named profile's status
   identifies the intended CABLE Output endpoint. Treat this as identity/display
   evidence only; do not record the opaque machine endpoint ID.

@@ -9,6 +9,7 @@ param(
     [string]$RoutingFixture,
     [switch]$Dashboard,
     [switch]$SplitMessages,
+    [switch]$AdjacentFrames,
     [switch]$RecoveryCycle
 )
 
@@ -142,7 +143,7 @@ try {
         if ($FlexFixture) {
             [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_CADENCE', $scenario, 'Process')
             $fixture = Join-Path $directory 'generated-synthetic.iq'
-            $flexMode = if ($SplitMessages) { '--write-split-iq' } else { '--write-native-iq' }
+            $flexMode = if ($AdjacentFrames) { '--write-continuity-iq' } elseif ($SplitMessages) { '--write-split-iq' } else { '--write-native-iq' }
             & $FlexFixture $flexMode $fixture
             if ($SplitMessages) { $settings += "FlexFragmentReassembly=1`r`n" }
             if ($LASTEXITCODE -ne 0) { throw 'Failed to generate synthetic FLEX' }
@@ -227,6 +228,13 @@ try {
                 if ($SplitMessages) {
                     $health = & (Join-Path $sourceRoot 'scripts\observe-receiver-health.ps1') -ProcessId $process.Id -Seconds 4 | Select-Object -Last 1
                     if ($health.joinedRows -ne 2 -or $health.incompleteRows -ne 0 -or $health.rows -ne 3) { throw 'Joined and incomplete counters do not match the synthetic log.' }
+                    if ($health.flexStarts -ne 1 -or $health.flexTails -ne 1 -or $health.flexCompleted -ne 1 -or
+                        $health.flexPending -ne 0 -or $health.textPending -ne 0 -or $health.flexConflicts -ne 0) {
+                        throw 'FLEX and numbered-text diagnostics do not match the generated radio frames.'
+                    }
+                    if ($AdjacentFrames -and ($health.flexFrames -ne 4 -or $health.recoveredSync -ne 1 -or $health.frameGaps -ne 0)) {
+                        throw 'Adjacent 1600 frames did not recover exactly one damaged sync.'
+                    }
                     & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -ReviewOnly -SplitMessages -WithFilters:([bool]$RoutingFixture)
                     Write-Output 'Native FLEX and reversed numbered halves joined exactly once in log, health counters and scrollback.'
                     continue

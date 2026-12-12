@@ -5,7 +5,7 @@ message instead of displaying a start, a continuation and a third combined
 copy. The optional FLEX header setting starts off. Explicitly numbered text is
 handled separately, including when the header setting is off.
 
-In **Settings > View and columns**, turn off FLEX Group Mode and select
+In **Settings > Display > View and columns**, turn off FLEX Group Mode and select
 **Join FLEX alpha/secure parts (show incomplete text on timeout)**. This
 changes *when* filters, logging and any enabled outputs receive held text.
 
@@ -45,6 +45,17 @@ identity is quarantined for the retention window. Trailing fragments, changed
 rendering colors, and changed-content replays for that identity cannot create a
 second or mixed assembled copy; the identity becomes reusable after the window
 expires.
+
+## Following an adjacent frame
+
+Cold acquisition still requires a unique enabled sync with no more than two
+bit errors. After valid frame information and a checked two-level FLEX-1600
+block, PDW can also test a damaged next sync **3,000 ± 2 symbols** later.
+For three to six sync errors it waits 48 symbols, then requires the raw
+frame information to pass BCH and parity and name exactly the next cycle
+and frame, including rollover. A timing match alone cannot start decoding.
+End of transmission and reset clear the prediction. This does not fill in
+missing payloads, widen initial acquisition or change the recipient key.
 
 ## Sequence and limits
 
@@ -101,7 +112,10 @@ explicitly advertised the part sequence.
 The text marker does not contain a unique message identifier. PDW therefore
 allows only one active chain for the same visible identity. Identical repeats
 are ignored, a changed Part 1 starts a new chain, and conflicting later parts
-are not combined. Up to 128 active chains wait for 180 seconds of inactivity.
+are not combined. Up to 128 active chains wait for a matching part. For FLEX,
+the inactivity window includes the full 240-second boundary, so a numbered
+part can wait while another FLEX chain finishes. Other protocols retain the
+180-second cutoff. A complete set is delivered immediately.
 Up to 512 recent completions retain part identities for 240 seconds so an
 isolated retransmission does not reappear later as a split half. The same
 check protects a newer active chain from a late replay of an older first or
@@ -120,12 +134,23 @@ different recipient or nearby timestamp. Mismatched brackets are not markers.
    versions or infer that a line wrapped to the next screen row is a fragment.
 3. With History off, **Ctrl+Shift+F** searches committed logical lines without
    enabling storage. Refresh after the timeout. Do not share operator text.
-4. For content-free troubleshooting, `scripts/observe-receiver-health.ps1`
+4. Open **View > Reception details** (`Ctrl+Shift+R`) or **Settings > Health >
+   Reception details**. Refresh to compare the number still waiting with
+   partials already released. A change of frame sequence can also be a pause
+   in transmission; it is not a count of lost messages. A recovered sync is
+   one accepted frame header, not necessarily a completed chain.
+5. For content-free troubleshooting, `scripts/observe-receiver-health.ps1`
    reports `joinedRows`, `incompleteRows`, `flexPrefixes`,
    `unmatchedContinuations` and `numberedParts`. The last three are subsets
    of incomplete rows, not additional rows. Truncation, direct fallback or
    legacy delivery can account for a remainder. Look at lag, sample progress,
    uncorrectable words and resets alongside these counters.
+   `flexFrames`, `frameGaps`, `recoveredSync`, `badFrameInfo`, `badBlocks`,
+   `badVectors`, `badAddresses` and `badHeaders` describe decoder observations.
+   `flexStarts`, `flexTails`, `flexCompleted`, `flexConflicts` (including
+   capacity rejections) and `flexDuplicates` describe assembly. `flexPending`
+   and `textPending` are current queue counts. These process-local counters
+   contain neither identifiers nor payloads and are not dashboard API fields.
 
 ## FLEX Group Mode
 
@@ -155,6 +180,11 @@ directory rules. The monitor must start with the control row and the lower
 pane with the newer join; the older join must occur only once. Without rules
 the lower pane must be empty.
 `paging-stream-boundaries` also checks neighbouring address corruption and
-two-bit sync recovery with three-bit rejection. Live-network acceptance still
+two-bit sync recovery with three-bit rejection on cold acquisition.
+`flex-adjacent-frame-continuation` covers the narrower tracked exception and
+its rejection cases. `receiver-native-frame-recovery` feeds four modulated
+frames through the application, including a four-bit sync error. It requires
+one recovered sync, two joined rows and no pending or incomplete parts.
+Live-network acceptance still
 requires licensed, synthetic, or redacted recordings; private pager traffic
 must not be committed.

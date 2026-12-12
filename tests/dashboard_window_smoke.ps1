@@ -31,6 +31,20 @@ public static class DashboardFixture {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr param, string text);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr param, IntPtr data);
     [StructLayout(LayoutKind.Sequential)] public struct Bounds { public int left, top, right, bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct GuiInfo {
+        public int size, flags;
+        public IntPtr active, focus, capture, menuOwner, moveSize, caret;
+        public Bounds caretBounds;
+    }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiInfo info);
+    public static bool HasFocus(IntPtr dialog, int control) {
+        int owner;
+        uint thread = GetWindowThreadProcessId(dialog, out owner);
+        GuiInfo info = new GuiInfo();
+        info.size = Marshal.SizeOf(typeof(GuiInfo));
+        return thread != 0 && GetGUIThreadInfo(thread, ref info) && info.focus != IntPtr.Zero &&
+            info.focus == GetDlgItem(dialog,control);
+    }
     public static Bounds Rect(IntPtr window) {
         Bounds rect;
         if (!GetWindowRect(window, out rect)) throw new Exception("Missing fixture control");
@@ -41,6 +55,9 @@ public static class DashboardFixture {
     }
     public static void PreparePaint(IntPtr window) {
         if (!SetWindowPos(window, IntPtr.Zero, -12000, 10, 0, 0, 85)) throw new Exception("Fixture paint failed");
+    }
+    public static void RestorePosition(IntPtr window, Bounds bounds) {
+        if (!SetWindowPos(window, IntPtr.Zero, bounds.left, bounds.top, 0, 0, 21)) throw new Exception("Fixture position failed");
     }
     public static void Query(IntPtr dialog, string text) {
         SendMessageW(GetDlgItem(dialog, 2220), 12, IntPtr.Zero, text);
@@ -123,11 +140,82 @@ public static class DashboardFixture {
             throw new Exception("Key failed: " + key);
     }
 
-    public static void SelectAbout(IntPtr settings) {
-        IntPtr list = GetDlgItem(settings, 2100);
-        if (list == IntPtr.Zero || !PostMessage(list, 0x186, new IntPtr(8), IntPtr.Zero) ||
-            !PostMessage(settings, 0x111, new IntPtr((1 << 16) | 2100), list))
-            throw new Exception("About me navigation failed");
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window, out Bounds rect);
+    [DllImport("user32.dll")] static extern int MapWindowPoints(IntPtr from, IntPtr to, ref Bounds rect, int count);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, int flags);
+    [StructLayout(LayoutKind.Sequential)] struct Monitor {
+        public int size;
+        public Bounds display, work;
+        public int flags;
+    }
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref Monitor info);
+    static Bounds Client(IntPtr window) {
+        Bounds bounds;
+        if (!GetClientRect(window, out bounds)) throw new Exception("Missing client area");
+        MapWindowPoints(window,IntPtr.Zero,ref bounds,2);
+        return bounds;
+    }
+    static bool Inside(Bounds area, Bounds item) {
+        return item.left >= area.left && item.right <= area.right && item.top >= area.top && item.bottom <= area.bottom &&
+            item.right > item.left && item.bottom > item.top;
+    }
+    public static bool Modal(IntPtr owner, IntPtr dialog) {
+        StringBuilder name = new StringBuilder(64);
+        GetClassName(dialog, name, name.Capacity);
+        Monitor info = new Monitor();
+        info.size = Marshal.SizeOf(typeof(Monitor));
+        return name.ToString() == "#32770" && GetWindow(dialog,4) == owner && !IsWindowEnabled(owner) &&
+            IsWindowEnabled(dialog) && (GetWindowLong(dialog,-20) & 0x40000) == 0 &&
+            GetMonitorInfo(MonitorFromWindow(owner,2),ref info) && Inside(info.work,Rect(dialog));
+    }
+    public static bool SettingsLayout(IntPtr settings, int actions) {
+        Bounds client = Client(settings);
+        IntPtr tabs = GetDlgItem(settings,2100), body = GetDlgItem(settings,2111);
+        if (body == IntPtr.Zero || GetDlgItem(body,2200+actions-1) == IntPtr.Zero) return false;
+        StringBuilder name = new StringBuilder(64);
+        GetClassName(tabs,name,name.Capacity);
+        if (name.ToString() != "SysTabControl32" || SendMessageW(tabs,0x1304,IntPtr.Zero,IntPtr.Zero).ToInt32() != 9) return false;
+        foreach (int control in new int[]{2100,2101,2102,2103,2104,2105,2111,2})
+            if (!Inside(client,Rect(GetDlgItem(settings,control)))) return false;
+        Bounds page = Client(body);
+        if (Rect(tabs).bottom > page.top || page.bottom > Rect(GetDlgItem(settings,2)).top) return false;
+        int previous = page.top;
+        for (int index=0; index<actions; ++index) {
+            Bounds row = Rect(GetDlgItem(body,2200+index));
+            if (row.left < page.left || row.right > page.right || row.top < previous || row.bottom - row.top < 44) return false;
+            previous = row.bottom;
+        }
+        bool scrollable = (GetWindowLong(body,-16) & 0x200000) != 0;
+        return GetDlgItem(body,2200+actions) == IntPtr.Zero && (scrollable ? previous > page.bottom : Math.Abs(page.bottom-previous) <= 2);
+    }
+    public static void SettingsQuery(IntPtr settings, string query) {
+        SendMessageW(GetDlgItem(settings,2103),12,IntPtr.Zero,query);
+    }
+    public static bool Within(IntPtr parent, int control) {
+        return Inside(Client(parent),Rect(GetDlgItem(parent,control)));
+    }
+    public static bool DirectoryPage(IntPtr directory, int page) {
+        int[] fields = {1523,1599,910};
+        for (int index=0;index<fields.Length;++index) {
+            bool visible = (GetWindowLong(GetDlgItem(directory,fields[index]),-16) & 0x10000000) != 0;
+            if (visible != (page == index)) return false;
+        }
+        bool apply = (GetWindowLong(GetDlgItem(directory,977),-16) & 0x10000000) != 0;
+        bool save = (GetWindowLong(GetDlgItem(directory,1529),-16) & 0x10000000) != 0;
+        return apply == (page == 2) && apply != save;
+    }
+    public static bool OutputPage(IntPtr dialog, int page) {
+        int[] sections = {1430,1443,1452,1464,1483};
+        Bounds tabs = Rect(GetDlgItem(dialog,1427));
+        for (int index=0; index<sections.Length; ++index) {
+            IntPtr section = GetDlgItem(dialog,sections[index]);
+            if (tabs.bottom > Rect(section).top || ((GetWindowLong(section,-16) & 0x10000000) != 0) != (index == page)) return false;
+        }
+        return true;
+    }
+    public static void Focus(IntPtr dialog, IntPtr child) {
+        SendMessageW(dialog,0x28,child,new IntPtr(1));
     }
 
     public static void Click(IntPtr dialog, int control) {
@@ -155,9 +243,19 @@ function Find-Window([int]$Control) {
     if ($window -ne [IntPtr]::Zero) { return $window }
 }
 
+function Check-SettingsEditor([int]$Action, [int]$Control, [string]$Label) {
+    [DashboardFixture]::Click($body,$Action)
+    $editor = Wait-For $Label { Find-Window $Control }
+    $null = Wait-For "$Label modal" { [DashboardFixture]::Modal($settings,$editor) }
+    Save-SyntheticWindow $editor "settings-$Label"
+    [DashboardFixture]::Command($editor,2)
+    $null = Wait-For "$Label closed" { -not (Find-Window $Control) -and [DashboardFixture]::HasFocus($body,$Action) }
+}
+
 function Save-SyntheticWindow([IntPtr]$Window, [string]$Name) {
     if (!$env:PDW_TEST_UI_EVIDENCE) { return }
     if (!$env:PDW_TEST_RTL_READY_FILE -or (Split-Path $Application.StartInfo.FileName) -ne (Split-Path $env:PDW_TEST_RTL_READY_FILE)) { throw 'Not a synthetic fixture' }
+    $origin = [DashboardFixture]::Rect($Window)
     [DashboardFixture]::PreparePaint($Window)
     Start-Sleep -Milliseconds 220
     Add-Type -AssemblyName System.Drawing
@@ -173,7 +271,27 @@ function Save-SyntheticWindow([IntPtr]$Window, [string]$Name) {
         } finally { $graphics.Dispose() }
         $theme = Split-Path $Application.StartInfo.WorkingDirectory -Leaf
         $frame.Save((Join-Path $env:PDW_TEST_UI_EVIDENCE "$theme-$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
-    } finally { $frame.Dispose() }
+        if ($theme -eq 'dark' -and $Name -in 'settings-general','settings-outputs-0','settings-publishing') {
+            $radioIds = switch ($Name) {
+                'settings-general' { 701,702 }
+                'settings-outputs-0' { 1422,1423 }
+                'settings-publishing' { 1402,1403 }
+            }
+            foreach ($control in $radioIds) {
+                $radio = [DashboardFixture]::Rect([DashboardFixture]::GetDlgItem($Window,$control))
+                $bright = 0
+                for ($row = $radio.top; $row -lt $radio.bottom; $row++) {
+                    for ($column = $radio.left + ($radio.bottom - $radio.top) + 4; $column -lt $radio.right; $column++) {
+                        if ($frame.GetPixel($column - $bounds.left,$row - $bounds.top).GetBrightness() -gt 0.65) { $bright++ }
+                    }
+                }
+                if ($bright -lt 20) { throw "Dark radio label unreadable in $Name ($control)" }
+            }
+        }
+    } finally {
+        $frame.Dispose()
+        if ($Name -like 'settings-*') { [DashboardFixture]::RestorePosition($Window,$origin) }
+    }
 }
 
 $main = Wait-For 'main window' { Find-Window 0 }
@@ -218,6 +336,13 @@ foreach ($width in 1140,480,760,1040) {
         }
     }
     if ($width -eq 480 -or $width -eq 1040) { Save-SyntheticWindow $main "workspace-$width" }
+    if ($width -eq 480) {
+        [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($bar,304),0x28)
+        $null = Wait-For 'compact Down reaches Find' { [DashboardFixture]::HasFocus($bar,307) }
+        [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($bar,307),0x26)
+        $null = Wait-For 'compact Up returns to Split' { [DashboardFixture]::HasFocus($bar,304) }
+        [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($bar,304),0x1B)
+    }
 }
 [DashboardFixture]::Press($main,0x75)
 [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($bar,304),0x27)
@@ -234,6 +359,29 @@ $null = Wait-For 'back to split' { [DashboardFixture]::Layout($main,304) }
 $null = Wait-For 'covered panes' { [DashboardFixture]::Layout($main,308) -and [DashboardFixture]::Text($main,0).Contains('hidden') }
 if ([DashboardFixture]::Enabled($bar,307) -or [DashboardFixture]::Enabled($bar,299)) { throw 'Review remained accessible under the cover' }
 Save-SyntheticWindow $main 'covered'
+[DashboardFixture]::Press([DashboardFixture]::GetDlgItem($bar,308),0x24)
+$null = Wait-For 'covered workspace keyboard focus' { [DashboardFixture]::HasFocus($bar,304) }
+[DashboardFixture]::Press([DashboardFixture]::GetDlgItem($bar,304),0x27)
+$null = Wait-For 'covered monitor keyboard focus' { [DashboardFixture]::HasFocus($bar,305) }
+[DashboardFixture]::Press([DashboardFixture]::GetDlgItem($bar,305),0x27)
+$null = Wait-For 'covered filtered keyboard focus' { [DashboardFixture]::HasFocus($bar,306) }
+[DashboardFixture]::Press([DashboardFixture]::GetDlgItem($bar,306),0x27)
+$null = Wait-For 'covered review actions skipped' { [DashboardFixture]::HasFocus($bar,308) }
+[DashboardFixture]::Press([DashboardFixture]::GetDlgItem($bar,308),0x24)
+$null = Wait-For 'Home focuses first action' { [DashboardFixture]::HasFocus($bar,304) }
+[DashboardFixture]::Press([DashboardFixture]::GetDlgItem($bar,304),0x23)
+$null = Wait-For 'End focuses last action' { [DashboardFixture]::HasFocus($bar,308) }
+[DashboardFixture]::Command($main,311)
+$reception = Wait-For 'reception details while covered' { Find-Window 2232 }
+$null = Wait-For 'readable receiver summary' { [DashboardFixture]::HasFocus($reception,2232) -and [DashboardFixture]::Text($reception,2232).Contains('FLEX reception') }
+[DashboardFixture]::Resize($reception,752,616)
+[DashboardFixture]::Click($reception,2233)
+$null = Wait-For 'refresh returns to summary' { [DashboardFixture]::HasFocus($reception,2232) }
+$summary = [DashboardFixture]::Text($reception,2232)
+if ($summary -match 'SYNTHETIC|123456' -or ($SplitMessages -and !$summary.Contains('2 joined   /   0 incomplete'))) { throw 'Reception details exposed data or miscounted joins' }
+Save-SyntheticWindow $reception 'reception'
+[DashboardFixture]::Click($reception,2)
+$null = Wait-For 'return to privacy action' { -not (Find-Window 2232) -and [DashboardFixture]::HasFocus($bar,308) }
 [DashboardFixture]::Command($main,307)
 [DashboardFixture]::Command($main,299)
 [DashboardFixture]::Command($main,300)
@@ -282,10 +430,139 @@ Write-Output "Responsive views, privacy cover and local search passed ($platform
 if ($ReviewOnly) { return }
 [DashboardFixture]::Command($main, 235)
 $settings = Wait-For 'Settings' { Find-Window 2100 }
-[DashboardFixture]::SelectAbout($settings)
-$null = Wait-For 'About me page' { [DashboardFixture]::Text($settings, 2101) -ceq 'About me' }
-[DashboardFixture]::Command($settings, 2)
+$null = Wait-For 'owned Settings dialog with initial controls and keyboard focus' {
+    [DashboardFixture]::HasFocus($settings,2100) -and [DashboardFixture]::Modal($main,$settings) -and
+        [DashboardFixture]::SettingsLayout($settings,3) -and
+        [DashboardFixture]::Enabled([DashboardFixture]::GetDlgItem($settings,2111),2106)
+}
+$tabs = [DashboardFixture]::GetDlgItem($settings,2100)
+$body = [DashboardFixture]::GetDlgItem($settings,2111)
+$pages = 'General','Appearance','Display','Decoder','Signal & radio','Filters','Data outputs','Health & diagnostics','About me'
+$counts = 3,2,4,1,5,1,7,4,3
+$heights = @()
+foreach ($page in 0..8) {
+    if ($page) { [DashboardFixture]::Press($tabs,39) }
+    $null = Wait-For "Page layout: $($pages[$page])" {
+        [DashboardFixture]::Text($settings,2101) -ceq $pages[$page] -and
+            [DashboardFixture]::Modal($main,$settings) -and [DashboardFixture]::SettingsLayout($settings,$counts[$page])
+    }
+    $bounds = [DashboardFixture]::Rect($settings)
+    $heights += $bounds.bottom - $bounds.top
+    Save-SyntheticWindow $settings "settings-$page"
+    if (!$page) {
+        [DashboardFixture]::Click($body,2106)
+        $null = Wait-For 'pending startup edit' { [DashboardFixture]::Enabled($settings,2105) }
+        [DashboardFixture]::Click($settings,2104)
+        $null = Wait-For 'startup draft reverted' { ![DashboardFixture]::Enabled($settings,2105) }
+        [DashboardFixture]::Press($tabs,9)
+        $null = Wait-For 'search keyboard focus' { [DashboardFixture]::HasFocus($settings,2103) }
+        [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($settings,2103),9)
+        $null = Wait-For 'startup keyboard focus' { [DashboardFixture]::HasFocus($body,2106) }
+        [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($body,2106),9)
+        $null = Wait-For 'first action keyboard focus' { [DashboardFixture]::HasFocus($body,2200) }
+        [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($body,2200),13)
+        $editor = Wait-For 'general options' { Find-Window 650 }
+        $null = Wait-For 'editor owned by Settings' { [DashboardFixture]::Modal($settings,$editor) }
+        if (([DashboardFixture]::Rect([DashboardFixture]::GetDlgItem($editor,684))).right -
+            ([DashboardFixture]::Rect([DashboardFixture]::GetDlgItem($editor,684))).left -lt 28) { throw 'Duplicate timer too narrow' }
+        Save-SyntheticWindow $editor 'settings-general'
+        [DashboardFixture]::Click($editor,2)
+        $null = Wait-For 'general action focus restored' { [DashboardFixture]::HasFocus($body,2200) }
+        Check-SettingsEditor 2201 610 'logging'
+    }
+    if ($page -eq 1) {
+        [DashboardFixture]::Select($body,2108,0)
+        $null = Wait-For 'pending theme edit' { [DashboardFixture]::Enabled($settings,2105) }
+    }
+    if ($page -eq 2) {
+        if (![DashboardFixture]::Enabled($settings,2104)) { throw 'Draft lost changing pages' }
+        [DashboardFixture]::Click($settings,2104)
+        $null = Wait-For 'theme reverted' { ![DashboardFixture]::Enabled($settings,2105) }
+        Check-SettingsEditor 2201 814 'columns'
+        Check-SettingsEditor 2202 890 'scrollback'
+        Check-SettingsEditor 2203 1000 'tray'
+    }
+    if ($page -eq 3) { Check-SettingsEditor 2200 651 'decoder' }
+    if ($page -eq 5) {
+        [DashboardFixture]::Click($body,2200)
+        $directory = Wait-For 'directory editor' { Find-Window 1520 }
+        $null = Wait-For 'directory within work area' { [DashboardFixture]::Modal($settings,$directory) }
+        $directoryTabs = [DashboardFixture]::GetDlgItem($directory,2114)
+        [DashboardFixture]::Focus($directory,$directoryTabs)
+        foreach ($section in 0..2) {
+            if ($section) { [DashboardFixture]::Press($directoryTabs,39) }
+            $null = Wait-For "directory page $section" { [DashboardFixture]::DirectoryPage($directory,$section) }
+            Save-SyntheticWindow $directory "settings-directory-$section"
+        }
+        [DashboardFixture]::Focus($directory,[DashboardFixture]::GetDlgItem($directory,1))
+        $null = Wait-For 'directory Close control visible on keyboard focus' { [DashboardFixture]::Within($directory,1) }
+        [DashboardFixture]::Command($directory,2)
+        $null = Wait-For 'directory dismissed' { -not (Find-Window 1520) }
+    }
+    if ($page -eq 6) {
+        Check-SettingsEditor 2200 1221 'email'
+        Check-SettingsEditor 2201 1340 'notifications'
+        Check-SettingsEditor 2202 1320 'transfer'
+        Check-SettingsEditor 2203 1400 'publishing'
+        Check-SettingsEditor 2205 1560 'dashboard'
+        Check-SettingsEditor 2206 1620 'gateway'
+        [DashboardFixture]::Click($body,2204)
+        $outputs = Wait-For 'data outputs editor' { Find-Window 1427 }
+        $null = Wait-For 'output editor modal' { [DashboardFixture]::Modal($settings,$outputs) }
+        $outputTabs = [DashboardFixture]::GetDlgItem($outputs,1427)
+        [DashboardFixture]::Focus($outputs,$outputTabs)
+        foreach ($section in 0..4) {
+            if ($section) { [DashboardFixture]::Press($outputTabs,39) }
+            $null = Wait-For "output page $section without overlapping controls" { [DashboardFixture]::OutputPage($outputs,$section) }
+            Save-SyntheticWindow $outputs "settings-outputs-$section"
+        }
+        [DashboardFixture]::Click($outputs,1509)
+        $health = Wait-For 'delivery health' { Find-Window 1500 }
+        $null = Wait-For 'health owned by outputs' { [DashboardFixture]::Modal($outputs,$health) }
+        Save-SyntheticWindow $health 'settings-health'
+        [DashboardFixture]::Command($health,2)
+        $null = Wait-For 'output editor active' { -not (Find-Window 1500) -and [DashboardFixture]::Modal($settings,$outputs) }
+        [DashboardFixture]::Command($outputs,2)
+        $null = Wait-For 'output editor dismissed' { -not (Find-Window 1427) }
+    }
+}
+if ($heights[3] -ge $heights[6]) { throw 'Single-action and seven-action pages have the same oversized frame' }
+if ([DashboardFixture]::Text($settings,2102) -cne "$version  /  $platform") { throw 'Settings build identity mismatch' }
+[DashboardFixture]::SettingsQuery($settings,'e')
+$null = Wait-For 'many results' { [DashboardFixture]::GetDlgItem($body,2215) -ne [IntPtr]::Zero }
+[DashboardFixture]::Focus($settings,[DashboardFixture]::GetDlgItem($body,2200))
+[DashboardFixture]::Press([DashboardFixture]::GetDlgItem($body,2200),35)
+$null = Wait-For 'last result scrolls into view' { [DashboardFixture]::Within($body,2215) -or ![DashboardFixture]::Within($body,2200) }
+[DashboardFixture]::Focus($settings,[DashboardFixture]::GetDlgItem($body,2200))
+$null = Wait-For 'keyboard returns to first result' { [DashboardFixture]::Within($body,2200) }
+[DashboardFixture]::SettingsQuery($settings,'not-a-setting-1234')
+$null = Wait-For 'empty search state' { [DashboardFixture]::Text($settings,2102).StartsWith('No matching') }
+[DashboardFixture]::SettingsQuery($settings,'backup')
+$null = Wait-For 'backup result' { [DashboardFixture]::Text($body,2200).Contains('Backup') }
+[DashboardFixture]::Click($body,2200)
+$backup = Wait-For 'backup settings' { Find-Window 1512 }
+$null = Wait-For 'backup modal' { [DashboardFixture]::Modal($settings,$backup) }
+Save-SyntheticWindow $backup 'settings-backup'
+[DashboardFixture]::Command($backup,2)
+$null = Wait-For 'backup dismissed' { -not (Find-Window 1512) }
+[DashboardFixture]::SettingsQuery($settings,'')
+$null = Wait-For 'search restores tab' { [DashboardFixture]::Text($settings,2101) -ceq 'About me' }
+[DashboardFixture]::Press($tabs,27)
 $null = Wait-For 'Settings closed' { -not (Find-Window 2100) }
+[DashboardFixture]::Command($main,282)
+$settings = Wait-For 'radio shortcut' { Find-Window 2100 }
+$null = Wait-For 'radio shortcut selected' {
+    [DashboardFixture]::HasFocus($settings,2100) -and [DashboardFixture]::Text($settings,2101) -ceq 'Signal & radio' -and
+        [DashboardFixture]::SettingsLayout($settings,5)
+}
+[DashboardFixture]::Click([DashboardFixture]::GetDlgItem($settings,2111),2200)
+$radio = Wait-For 'radio editor' { Find-Window 1370 }
+$null = Wait-For 'radio modal' { [DashboardFixture]::Modal($settings,$radio) }
+Save-SyntheticWindow $radio 'settings-radio'
+[DashboardFixture]::Command($radio,2)
+$null = Wait-For 'radio dismissed' { -not (Find-Window 1370) }
+[DashboardFixture]::Click($settings,2)
+$null = Wait-For 'radio settings closed' { -not (Find-Window 2100) }
 [DashboardFixture]::Command($main, 281)
 $about = Wait-For 'About PDW' { Find-Window 602 }
 $null = Wait-For 'About version and architecture' {

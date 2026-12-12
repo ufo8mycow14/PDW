@@ -36,6 +36,7 @@
 #include "utils\multi_channel_manager.h"
 #include "utils\audio_signal_core.h"
 #include "utils/decoder_audio_adapter.h"
+#include "utils/flex_frame_tracking.h"
 #include "utils\bounded_audio_decode_worker.h"
 #include "utils\signal_recording_core.h"
 #include "utils\signal_diagnostics.h"
@@ -549,7 +550,6 @@ namespace
 	{
 		const char* message =
 			"Windows did not confirm that the previous WinMM audio input released all handles and buffers. PDW retained ownership and blocked every fallback or replacement source. Try Stop again; if it still fails, restart PDW before selecting another input.";
-		lstrcpynA(szDialogErrorMsg, message, static_cast<int>(_countof(szDialogErrorMsg)));
 		if (!g_suppressCaptureError)
 			MessageBoxA(ghWnd, message, "PDW Soundcard", MB_ICONERROR);
 	}
@@ -560,7 +560,6 @@ namespace
 			"The configured audio capture endpoint could not be started.";
 		const std::string wasapiError = g_wasapiStartError;
 		if (!wasapiError.empty()) message += std::string("\n\nWindows audio: ") + wasapiError;
-		lstrcpynA(szDialogErrorMsg, message.c_str(), static_cast<int>(_countof(szDialogErrorMsg)));
 		if (!g_suppressCaptureError)
 			MessageBoxA(ghWnd, message.c_str(), "PDW Soundcard", MB_ICONERROR);
 	}
@@ -751,13 +750,18 @@ void PublishReceiverHealthIfRequested()
 		if (!sequence) sequence = 2;
 		volatile LONG* stamp = reinterpret_cast<volatile LONG*>(view);
 		InterlockedExchange(stamp, static_cast<LONG>(sequence - 1));
-		snprintf(view + sizeof(LONG), 1024 - sizeof(LONG),
+		const auto& counts = pdw::flex::Reception();
+		const int written = snprintf(view + sizeof(LONG), 1024 - sizeof(LONG),
 			"{\"pid\":%lu,\"source\":%d,\"capture\":%d,\"paused\":%d,\"iqSeen\":%d,\"iqAgeMs\":%lu,"
 			"\"worker\":%d,\"quarantined\":%d,\"samples\":%llu,\"queue\":%zu,\"drops\":%llu,"
 			"\"resetDiscard\":%llu,\"lagMs\":%llu,\"maxLagMs\":%llu,\"rows\":%lu,\"rowAgeMs\":%lu,"
 			"\"correctedWords\":%llu,\"uncorrectableWords\":%llu,\"signalQuality\":%.1f,\"rxQuality\":%.1f,"
 			"\"joinedRows\":%lu,\"incompleteRows\":%lu,\"flexPrefixes\":%lu,"
-			"\"unmatchedContinuations\":%lu,\"numberedParts\":%lu}",
+			"\"unmatchedContinuations\":%lu,\"numberedParts\":%lu,"
+			"\"flexFrames\":%lu,\"frameGaps\":%lu,\"recoveredSync\":%lu,\"badFrameInfo\":%lu,"
+			"\"badBlocks\":%lu,\"badVectors\":%lu,\"badAddresses\":%lu,\"badHeaders\":%lu,"
+			"\"flexStarts\":%lu,\"flexTails\":%lu,\"flexCompleted\":%lu,\"flexConflicts\":%lu,"
+			"\"flexDuplicates\":%lu,\"flexPending\":%lu,\"textPending\":%lu}",
 			GetCurrentProcessId(), g_modernCaptureKind, bCapturing ? 1 : 0, bPauseFlag ? 1 : 0,
 			iq ? 1 : 0, iq ? now - iq : 0, worker.running ? 1 : 0,
 			worker.quarantined || g_modernCaptureQuarantined ? 1 : 0,
@@ -773,8 +777,12 @@ void PublishReceiverHealthIfRequested()
 			static_cast<unsigned long>(InterlockedCompareExchange(&g_incompleteRows, 0, 0)),
 			static_cast<unsigned long>(InterlockedCompareExchange(&g_flexPrefixes, 0, 0)),
 			static_cast<unsigned long>(InterlockedCompareExchange(&g_unmatchedContinuations, 0, 0)),
-			static_cast<unsigned long>(InterlockedCompareExchange(&g_numberedParts, 0, 0)));
-		InterlockedExchange(stamp, static_cast<LONG>(sequence));
+			static_cast<unsigned long>(InterlockedCompareExchange(&g_numberedParts, 0, 0)),
+			counts.frames.load(), counts.discontinuities.load(), counts.recoveredSync.load(), counts.badFrameInfo.load(),
+			counts.badBlocks.load(), counts.badVectors.load(), counts.badAddresses.load(), counts.badHeaders.load(),
+			counts.starts.load(), counts.continuations.load(), counts.completed.load(), counts.conflicts.load(),
+			counts.duplicates.load(), counts.pending.load(), counts.pendingText.load());
+		InterlockedExchange(stamp, written > 0 && written < 1020 ? static_cast<LONG>(sequence) : 0);
 		UnmapViewOfFile(view);
 	}
 	CloseHandle(section);
@@ -826,6 +834,9 @@ bool SignalDiagnosticsGetLiveSnapshot(PdwLiveSignalSnapshot* snapshot)
 		&g_acceptedDecodeRows, 0, 0));
 	snapshot->joinedRows = static_cast<unsigned long>(InterlockedCompareExchange(&g_joinedRows, 0, 0));
 	snapshot->incompleteRows = static_cast<unsigned long>(InterlockedCompareExchange(&g_incompleteRows, 0, 0));
+	snapshot->flexPrefixes = static_cast<unsigned long>(InterlockedCompareExchange(&g_flexPrefixes, 0, 0));
+	snapshot->unmatchedContinuations = static_cast<unsigned long>(InterlockedCompareExchange(&g_unmatchedContinuations, 0, 0));
+	snapshot->numberedParts = static_cast<unsigned long>(InterlockedCompareExchange(&g_numberedParts, 0, 0));
 	snapshot->lastAcceptedDecodeTick = static_cast<unsigned long>(InterlockedCompareExchange(
 		&g_lastAcceptedDecodeTick, 0, 0));
 	if (snapshot->lastAcceptedDecodeTick)
@@ -1031,8 +1042,6 @@ BOOL Start_Capturing(void)
 		{
 			if (resolutionError.empty())
 				resolutionError = "The configured audio capture endpoint is not available.";
-			lstrcpynA(szDialogErrorMsg, resolutionError.c_str(),
-				static_cast<int>(_countof(szDialogErrorMsg)));
 			if (!g_suppressCaptureError)
 				MessageBoxA(ghWnd, resolutionError.c_str(), "PDW Soundcard", MB_ICONERROR);
 			return(FALSE);
@@ -1126,7 +1135,6 @@ BOOL Start_Capturing(void)
 		}
 		else
 		{
-			lstrcpynA(szDialogErrorMsg, msg, static_cast<int>(_countof(szDialogErrorMsg)));
 			if (!g_suppressCaptureError)
 				MessageBox(ghWnd, msg, "PDW Soundcard",MB_ICONERROR);
 		}

@@ -14,6 +14,7 @@
 #include "utils/rtl_signal_conditioner.h"
 #include "utils/decoder_audio_adapter.h"
 #include "utils/flex_fragment_reassembly_core.h"
+#include "utils/flex_frame_tracking.h"
 
 // Native presentation, timers and unrelated protocol sinks are replaced here.
 // CMake extracts acquisition, deinterleaving and BCH bodies from current source.
@@ -69,6 +70,7 @@ char ob[32]={}, phase='A';
 int flex_blk=0, flex_bc=0, flex_speed=STAT_FLEX1600, g_sps=1600;
 unsigned short flexSyncWords[4]={};
 unsigned int flexSyncBitCount=0;
+pdw::flex::FrameContinuity flexContinuity;
 int syncs[8]={0x870C,0x7B18,0xB068,0xDEA0,0,0,0,0x4C7C};
 bool bFlexActive=false, bReflex=false, bFLEX_Frame_contains_SI=false;
 bool bEmpty_Frame=false, bFlexTIME_detected=true, bFlexTIME_not_used=true;
@@ -257,7 +259,7 @@ std::array<unsigned,88> MessageFrame(int phaseIndex) {
     frame[2]=WithChecksum((MODE_ALPHA<<4)|(3u<<7)|((word-3)<<14));
     return frame;
 }
-std::vector<int> Symbols(bool four, bool fast, bool timed) {
+std::vector<int> Symbols(bool four, bool fast, bool timed, int firstPhase=0) {
     expectedWords.clear(); std::vector<int> symbols;
     auto bit=[&](int b) { symbols.push_back(b?0:3); };
     for (unsigned i=0;i<256;++i) bit(i&1);
@@ -276,7 +278,7 @@ std::vector<int> Symbols(bool four, bool fast, bool timed) {
         Word words[4][8]={};
         for (int p=0;p<4;++p) {
             if ((p%2 && !four) || (p>=2 && !fast)) continue;
-            const auto message=MessageFrame(p);
+            const auto message=MessageFrame(firstPhase+p);
             for (int w=0;w<8;++w) {
                 words[p][w]=Codeword(messageFixture?(message[block*8+w]^0x1fffff):
                     ((random()&0x1fffff)|0x100));
@@ -319,8 +321,7 @@ unsigned char Quantize(double value) {
     return static_cast<unsigned char>((std::max)(0,(std::min)(255,
         static_cast<int>(std::floor(127.5+128*value+.5)))));
 }
-std::vector<unsigned char> Iq(bool four,bool fast,int scenario) {
-    const auto symbols=Symbols(four,fast,true);
+std::vector<unsigned char> Modulate(const std::vector<int>& symbols,bool four,bool fast,int scenario) {
     std::mt19937 random(555);
     std::uniform_real_distribution<double> edgeJitter(-0.35,0.35);
     std::normal_distribution<double> noise(0,scenario==1?.01:scenario==10?.12:scenario==12?.03:.000001);
@@ -351,6 +352,9 @@ std::vector<unsigned char> Iq(bool four,bool fast,int scenario) {
         }
     }
     return iq;
+}
+std::vector<unsigned char> Iq(bool four,bool fast,int scenario) {
+    return Modulate(Symbols(four,fast,true),four,fast,scenario);
 }
 void Feed(const std::vector<float>& audio) {
     // Mirror the production enhanced-RTL feed: band-limit the reference-
@@ -415,6 +419,58 @@ void CheckRejectedSync() {
         Require(displayedMessages.size()==1 && displayedMessages[0]==FixtureText(0),
             "A two-bit error in one half of a known FLEX sync must not lose the frame");
     }
+    messageFixture=false;
+}
+std::vector<int> AdjacentFrame(int part, unsigned cycle, unsigned frame, int damage, int shift=0, bool badInfo=false) {
+    auto symbols=Symbols(false,false,false,part);
+    const auto info=Codeword(WithChecksum((cycle<<4)|(frame<<8))^0x1fffffu);
+    for (size_t index=0;index<info.size();++index) symbols[336+index]=info[index]?0:3;
+    if (badInfo) symbols[367]^=3;
+    const int errors[]={1,18,49,29,36,58,60};
+    Require(damage>=0 && damage<=7 && shift>=-16 && shift<=16,"Invalid synthetic sync distortion");
+    for (int index=0;index<damage;++index) symbols[256+errors[index]]^=3;
+    return std::vector<int>(symbols.begin()+(part?224-shift:0),symbols.end()-128);
+}
+std::vector<unsigned char> AdjacentIq() {
+    std::vector<int> stream;
+    for (int part=0;part<4;++part) {
+        const auto symbols=AdjacentFrame(part,2,24u+part,part==1?4:0);
+        stream.insert(stream.end(),symbols.begin(),symbols.end());
+    }
+    for (int index=0;index<128;++index) stream.push_back((index % 2) ? 0 : 3);
+    return Modulate(stream,false,false,1);
+}
+void CheckConsecutiveSplitFrames() {
+    messageFixture=true;
+    fragmentFixture=true;
+    nativeSplitFixture=true;
+    const auto transmit=[](int part, unsigned cycle, unsigned frame, int damage, int shift, bool badInfo) {
+        for (int symbol:AdjacentFrame(part,cycle,frame,damage,shift,badInfo)) frame_flex(static_cast<char>(symbol));
+    };
+    for (int variant=0;variant<12;++variant) {
+        ResetFixture(5);
+        compareFixture=false;
+        Profile.flexFragmentReassemblyEnabled=true;
+        const bool wrap=variant==2;
+        transmit(0,wrap?14u:2u,wrap?127u:24u,0,0,false);
+        Require(displayedMessages.empty() && headers==1 && g_flexFragmentReassembler.ActiveCount()==1,
+            "The first radio frame must remain pending until its continuation");
+        if (variant==8) Profile.flex_1600=false;
+        if (variant==9) flex_reset();
+        if (variant==10) flexContinuity.ConfirmBlock(false,true);
+        if (variant==11) flexContinuity.ConfirmBlock(true,false);
+        const int damage=variant==0?0:variant==2?6:variant==7?7:3;
+        transmit(1,wrap?0u:2u,wrap?0u:variant==4?26u:25u,damage,variant==5?9:variant==3?1:0,variant==6);
+        if (variant<=3) {
+            Require(headers==2 && displayedMessages.size()==1 && displayedMessages.front()=="SYNTHETIC FLEX COMPLETE",
+                "Adjacent valid frame information must rescue a damaged continuation sync without splitting the message");
+        } else {
+            Require(headers==1 && displayedMessages.empty() && !bFlexActive,
+                "Wrong frame, cadence, parity, damage, mode, reset or invalid block must prevent recovery");
+        }
+    }
+    nativeSplitFixture=false;
+    fragmentFixture=false;
     messageFixture=false;
 }
 void CheckStreamBoundaries() {
@@ -688,16 +744,18 @@ void CheckStreamBoundaries() {
 }
 int main(int argc,char** argv) {
     try {
-        nativeSplitFixture=argc==3 && std::string(argv[1])=="--write-split-iq";
+        const bool adjacent=argc==3 && std::string(argv[1])=="--write-continuity-iq";
+        nativeSplitFixture=adjacent || (argc==3 && std::string(argv[1])=="--write-split-iq");
         if (nativeSplitFixture || (argc==3 && std::string(argv[1])=="--write-native-iq")) {
             messageFixture=true;
-            const auto iq=Iq(true,true,0);
+            const auto iq=adjacent?AdjacentIq():Iq(true,true,0);
             std::ofstream output(argv[2],std::ios::binary);
             output.write(reinterpret_cast<const char*>(iq.data()),static_cast<std::streamsize>(iq.size()));
             output.close();
             return output?0:1;
         }
         if (argc==2 && std::string(argv[1])=="--stream-boundaries") { CheckStreamBoundaries(); return 0; }
+        if (argc==2 && std::string(argv[1])=="--consecutive-frames") { CheckConsecutiveSplitFrames(); return 0; }
         messageFixture=true;
         std::cout<<"FLEX 1600 two-level payload with bounded edge jitter"<<std::endl;
         Replay(Iq(false,false,9),5,997);

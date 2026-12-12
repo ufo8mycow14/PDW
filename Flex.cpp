@@ -29,6 +29,7 @@
 #include "utils\debug.h"
 #include "utils\audio_signal_core.h"
 #include "utils\flex_fragment_reassembly_core.h"
+#include "utils\flex_frame_tracking.h"
 
 #define min(a,b) (((a) < (b)) ? (a) : (b))
 #define max(a,b) (((a) > (b)) ? (a) : (b))
@@ -55,6 +56,7 @@ int flex_blk = 0;
 int flex_bc  = 0;
 static unsigned short flexSyncWords[4] = {};
 static unsigned int flexSyncBitCount = 0;
+static pdw::flex::FrameContinuity flexContinuity;
 
 extern PROFILE Profile;			// profile information
 
@@ -123,6 +125,7 @@ void flex_reset(void)
 {
 	memset(flexSyncWords, 0, sizeof(flexSyncWords));
 	flexSyncBitCount = 0;
+	flexContinuity = pdw::flex::FrameContinuity();
 	g_sps = g_sps2 = 1600;
 	level = 2;
 	flex_blk = 0;
@@ -140,6 +143,7 @@ void flex_fragment_reassembly_service(bool flushAll)
 	const std::vector<pdw::flex::FragmentResult> flushed = flushAll
 		? g_flexFragmentReassembler.DrainAll()
 		: g_flexFragmentReassembler.DrainExpired(FlexFragmentNowMs());
+	pdw::flex::Reception().pending.store(static_cast<unsigned long>(g_flexFragmentReassembler.ActiveCount()));
 	for (std::size_t idx = 0; idx < flushed.size(); ++idx)
 	{
 		ShowAssembledFlexCopy(flushed[idx]);
@@ -164,16 +168,7 @@ int FLEX::xsumchk(long int l)
 	// Therefore: if we add up the whole word in 4 bit chunks the 4 lsb
 	// bits had better come out to be 0x0f
 
-	int xs = (int) (l	 & 0x0f);
-	xs += (int) ((l>> 4) & 0x0f);
-	xs += (int) ((l>> 8) & 0x0f);
-	xs += (int) ((l>>12) & 0x0f);
-	xs += (int) ((l>>16) & 0x0f);
-	xs += (int) ((l>>20) & 0x01);
-
-	xs = xs & 0x0f;
-
-	if (xs == 0x0f)
+	if (pdw::flex::ValidControlWord(l))
 	{
 		CountBiterrors(0);
 		return(0);
@@ -218,6 +213,7 @@ void FLEX::show_address(long int l, long int l2, bool bLongAddress)
 
 	if ((l > 0x3fffffl) || (bLongAddress && l2 > 0x3fffffl) || (capcode < 0))
 	{
+		++pdw::flex::Reception().badAddresses;
 		strcpy(Current_MSG[MSG_CAPCODE], bLongAddress ? "?????????" : "???????");
 
 		capcode=9999999;
@@ -491,6 +487,7 @@ void FLEX::showframe(int asa, int vsa)
 
 			if (xsumchk(frame[vb]) != 0)
 			{
+				++pdw::flex::Reception().badVectors;
 				if (bLongAddress) j++;
 				continue; 	// screwed up vector fields are not processed
 			}
@@ -544,6 +541,7 @@ void FLEX::showframe(int asa, int vsa)
 				bool hasRecoveredChain = false;
 				if (!headerClean)
 				{
+					++pdw::flex::Reception().badHeaders;
 					const std::uint64_t nowMs = FlexFragmentNowMs();
 					if (reassemblyEligible &&
 						g_flexFragmentReassembler.FindSingleActiveChainForAddress(
@@ -662,6 +660,14 @@ void FLEX::showframe(int asa, int vsa)
 							g_flexFragmentReassembler.ObserveDamagedHeaderCandidate(observation);
 					}
 					bFlexAssembledCopyReady = flexFragmentResult.assembled;
+					auto& counts = pdw::flex::Reception();
+					if (headerClean && iFragmentNumber == 3 && iContinuationFlag) ++counts.starts;
+					if (headerClean && iFragmentNumber < 3) ++counts.continuations;
+					if (bFlexAssembledCopyReady) ++counts.completed;
+					if (flexFragmentResult.status == pdw::flex::FRAGMENT_DUPLICATE) ++counts.duplicates;
+					if (flexFragmentResult.status == pdw::flex::FRAGMENT_CONFLICT ||
+						flexFragmentResult.status == pdw::flex::FRAGMENT_CAPACITY_REACHED) ++counts.conflicts;
+					counts.pending.store(static_cast<unsigned long>(g_flexFragmentReassembler.ActiveCount()));
 				}
 
 				if (iFragmentNumber < 3)	// Change last 0 of bitrate into fragmentnumber
@@ -969,15 +975,8 @@ void FLEX::showblock(int blknum)
 		((cc == 0x0000l) || (cc == 0x1fffffl)))
 	{
 		const int decodedLastWord = (blknum << 3) + 7;
-		auto validWordChecksum = [](long int w) -> bool {
-			if (w > 0x3fffffl) return false;
-			int xs = (int)(w & 0x0f) + (int)((w >> 4) & 0x0f) +
-				(int)((w >> 8) & 0x0f) + (int)((w >> 12) & 0x0f) +
-				(int)((w >> 16) & 0x0f) + (int)((w >> 20) & 0x01);
-			return (xs & 0x0f) == 0x0f;
-		};
 		bool allVectorsCovered = false;
-		if (validWordChecksum(frame[0]) && asa >= 1 && vsa >= asa && vsa <= 88)
+		if (pdw::flex::ValidControlWord(frame[0]) && asa >= 1 && vsa >= asa && vsa <= 88)
 		{
 			const int lastVectorWord = vsa + (vsa - asa) - 1;
 			allVectorsCovered = (lastVectorWord <= decodedLastWord);
@@ -990,7 +989,7 @@ void FLEX::showblock(int blknum)
 					(addrLow > 0x1f7FFEl);
 				const int vecIdx = vsa + addrIdx - asa;
 				if (vecIdx < 0 || vecIdx >= 88) break;
-				if (validWordChecksum(frame[vecIdx]))
+				if (pdw::flex::ValidControlWord(frame[vecIdx]))
 				{
 					const int vecType = (int)((frame[vecIdx] >> 4) & 0x07);
 					int vecStart = (int)((frame[vecIdx] >> 7) & 0x7f);
@@ -1041,14 +1040,10 @@ void FLEX::showblock(int blknum)
 			}
 		}
 		last_frame = iCurrentFrame;
-		if (bEmpty_Frame && (flex_speed == STAT_FLEX1600) && !bReflex &&
-			((cc == 0x0000l) || (cc == 0x1fffffl)) && frame[0] <= 0x3fffffl)
-		{
-			const int xs0 = (int)(frame[0] & 0x0f) + (int)((frame[0] >> 4) & 0x0f) +
-				(int)((frame[0] >> 8) & 0x0f) + (int)((frame[0] >> 12) & 0x0f) +
-				(int)((frame[0] >> 16) & 0x0f) + (int)((frame[0] >> 20) & 0x01);
-			if ((xs0 & 0x0f) == 0x0f) flex_blk = 1;
-		}
+		const bool valid = pdw::flex::ValidControlWord(frame[0]) && vsa >= asa && 2 * vsa - asa <= 88;
+		const bool twoLevel1600 = flex_speed == STAT_FLEX1600 && !bReflex;
+		if (!bReflex) flexContinuity.ConfirmBlock(valid, twoLevel1600);
+		if (bEmpty_Frame && twoLevel1600 && valid && (cc == 0 || cc == 0x1fffffl)) flex_blk = 1;
 	}
 	// show messages in frame if last block was processed and we're not in reflex mode
 	else if (((blknum == 10) || bNoMoreData) && !bReflex)
@@ -1093,6 +1088,8 @@ void FLEX::showwordhex(int wordnum)
 
 void frame_flex(char gin)
 {
+	extern unsigned int ecs[25];
+	flexContinuity.Advance();
 	int cer, ihd, i, nh, j, hd=0, reflex_flag=0; // te
 	auto& slr = flexSyncWords;
 	static int bct, hbit;
@@ -1123,11 +1120,12 @@ void frame_flex(char gin)
 
 	if (flex_blk == 0) // Need sync-up, or just end of transmission?
 	{
-		if (flex_timer)
+		if (flex_timer && !flex_bc)
 		{
 			if (nOnes(slr[2] ^ EOT1) + nOnes(slr[3] ^ EOT2) == 0)	// End of transmission?
 			{
 				flex_timer=0;
+				flexContinuity = pdw::flex::FrameContinuity();
 				display_showmo(MODE_IDLE);
 				return;
 			}
@@ -1137,12 +1135,16 @@ void frame_flex(char gin)
 
 		const bool invertedCandidate = nh >= 30;
 		const int centreErrors = invertedCandidate ? 32 - nh : nh;
-		if (centreErrors <= 2)
+		const bool track = !flex_bc && Profile.flex_1600 && !bFlexActive;
+		const bool recovered = track && flexContinuity.VerifyNext(slr, ecs, ob);
+		if (track && !recovered && flexContinuity.Due() &&
+			flexContinuity.Consider(nh + nOnes(slr[0] ^ syncs[0]) + nOnes(slr[3] ^ ~syncs[0]))) return;
+		if (!flex_bc && (recovered || centreErrors <= 2))
 		{
 			const int firstWord = slr[0] ^ (invertedCandidate ? 0xFFFF : 0);
 			const int lastWord = slr[3] ^ (invertedCandidate ? 0xFFFF : 0);
-			int speed = -1;
-			for (int candidate = 0; candidate < 8; ++candidate)
+			int speed = recovered ? 0 : -1;
+			for (int candidate = 0; !recovered && candidate < 8; ++candidate)
 			{
 				if (!syncs[candidate]) continue;
 				const int errors = centreErrors + nOnes(firstWord ^ syncs[candidate]) +
@@ -1166,7 +1168,7 @@ void frame_flex(char gin)
 			const int mode = speed & 3;
 			if (!(mode == 0 ? Profile.flex_1600 : mode == 3 ? Profile.flex_6400 : Profile.flex_3200)) return;
 			flex_speed = mode == 0 ? STAT_FLEX1600 : mode == 3 ? STAT_FLEX6400 : STAT_FLEX3200;
-			if (invertedCandidate) InvertData();
+			if (!recovered && invertedCandidate) InvertData();
 			bFlexActive = true;
 			flex_timer = 20;
 			g_sps = (speed & 1) ? 3200 : 1600;
@@ -1176,7 +1178,8 @@ void frame_flex(char gin)
 			// Commit the holdoff only after a supported, enabled header has
 			// passed both outer-word checks. A centre-only match in noise
 			// must not manufacture a FIW, frame or decoder error statistics.
-			flex_bc = 89;
+			flexContinuity.Begin(recovered);
+			flex_bc = recovered ? 41 : 89;
 
 			// FINE DIDDLE RCV CLOCK RIGHT HERE****************************
 			// idea - take average error over last 64 bits; subtract it off
@@ -1233,9 +1236,15 @@ void frame_flex(char gin)
 						hd = hd >> 1;
 						if (ob[ihd] == 1) hd^=0x40;
 					}
-					display_cfstatus(cycle, (hd & 0x7f) ^ 0x7f);
+					const int frameNumber = (hd & 0x7f) ^ 0x7f;
+					flexContinuity.Information(cycle, frameNumber);
+					display_cfstatus(cycle, frameNumber);
 				}
-				else display_cfstatus(-1, -1);
+				else
+				{
+					flexContinuity.Information(-1, -1);
+					display_cfstatus(-1, -1);
+				}
 
 				bFLEX_Frame_contains_SI = false;
 

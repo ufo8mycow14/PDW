@@ -53,6 +53,7 @@ namespace
 		snprintf(status, sizeof(status), "%zu of %zu lines  |  Snapshot of up to 2,000 recent lines. Refresh for new arrivals.",
 			state.results.size(), state.lines.size());
 		SetDlgItemTextA(dialog, IDC_FIND_STATUS, status);
+		NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, GetDlgItem(dialog, IDC_FIND_STATUS), OBJID_CLIENT, CHILDID_SELF);
 	}
 
 	INT_PTR CALLBACK FindProc(HWND dialog, UINT message, WPARAM param, LPARAM data)

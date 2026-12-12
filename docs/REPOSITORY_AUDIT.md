@@ -6,14 +6,24 @@ The scope is the maintained source index, not build outputs, unrelated local
 analysis scripts, recordings, installed profiles or historical release trees.
 The first review below predates the native monitor and receiver changes.
 
-The revised index contains 399 blobs, including 128 C++ translation units and
-96 headers. Recomputed Git object hashes, checked translation unit names in
-CMake, scanned the text lines for key material and inventoried SQL, I/O and
+The revised index contains 400 blobs, including 128 C++ translation units and
+97 headers. Recomputed Git object hashes, matched all 128 translation units
+to both generated project sets and the root and utility CMake lists, scanned
+the text lines for key material and inventoried SQL, I/O and
 concurrency calls. Parsed 24 PowerShell files, the Python and JavaScript
 sources, JSON and application manifest. Relative Markdown targets resolved.
 Checked the 230 ZIP/DOCX members for CRC and path containment, 47 image and
-12 audio headers, two PE headers and the PDF envelope. These checks do not
+12 audio headers, two PE headers, the legacy Help signature and the 32-page
+PDF structure. All 42 dialog resources use the shared Segoe UI size. These checks do not
 establish binary trust, manual inspection of every line or hardware coverage.
+
+The follow-up review covers `utils/flex_frame_tracking.h`, the two independent
+assembly timeouts, content-free health publication and the native Settings
+lifecycle. `flex-adjacent-frame-continuation` rejects a wrong frame, invalid
+parity, wrong timing, excess damage, disabled mode, invalid block or reset.
+`dashboard-window` checks ownership and waits for the nested page to be ready
+before using dynamic control handles. Neither change adds an endpoint or
+requires a new service. The release package still requires a clean checkout.
 
 ### Defensive review by OWASP Top 10:2025 category
 

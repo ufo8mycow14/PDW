@@ -553,6 +553,7 @@ if(BUILD_TESTING)
 	target_compile_options(PDWFlexIqFixtureTests PRIVATE /W4 /WX /EHsc /wd4244 /wd4101)
 	add_test(NAME flex-iq-fixture-regression COMMAND PDWFlexIqFixtureTests)
 	add_test(NAME paging-stream-boundaries COMMAND PDWFlexIqFixtureTests --stream-boundaries)
+	add_test(NAME flex-adjacent-frame-continuation COMMAND PDWFlexIqFixtureTests --consecutive-frames)
 	set_tests_properties(flex-iq-fixture-regression PROPERTIES TIMEOUT 180)
 
 	add_executable(PDWSignalRecordingTests
@@ -693,6 +694,13 @@ if(BUILD_TESTING)
 		-FlexFixture $<TARGET_FILE:PDWFlexIqFixtureTests> -PocsagFixture $<TARGET_FILE:PDWPocsagFixtureTests>
 		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/receiver-native-split")
 	set_tests_properties(receiver-native-split-messages PROPERTIES TIMEOUT 60)
+	add_test(NAME receiver-native-frame-recovery
+		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
+		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1" -SplitMessages -AdjacentFrames
+		-Executable $<TARGET_FILE:PDW> -MockReceiver $<TARGET_FILE:PDWMockRtlSdr>
+		-FlexFixture $<TARGET_FILE:PDWFlexIqFixtureTests> -PocsagFixture $<TARGET_FILE:PDWPocsagFixtureTests>
+		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/receiver-frame-recovery")
+	set_tests_properties(receiver-native-frame-recovery PROPERTIES TIMEOUT 75)
 	add_test(NAME receiver-native-filtered-feed
 		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
 		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1" -SplitMessages

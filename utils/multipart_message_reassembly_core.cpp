@@ -1,4 +1,5 @@
 #include "multipart_message_reassembly_core.h"
+#include "flex_fragment_reassembly_core.h"
 
 #include <algorithm>
 #include <cctype>
@@ -463,13 +464,21 @@ MultipartReassembler::Completion::Completion()
 
 MultipartReassembler::MultipartReassembler(std::size_t maximumSlots,
 	std::uint64_t timeoutMs, std::size_t maximumBytes, unsigned int maximumParts,
-	std::size_t maximumCompletedChains, std::uint64_t completionTimeoutMs)
+	std::size_t maximumCompletedChains, std::uint64_t completionTimeoutMs,
+	std::uint64_t flexWindowMs)
 	: slots_(maximumSlots), maximumCompletedChains_(maximumCompletedChains),
 	  timeoutMs_(timeoutMs),
 	  completionTimeoutMs_(completionTimeoutMs ? completionTimeoutMs : timeoutMs),
+	  flexWindowMs_(flexWindowMs),
 	  maximumBytes_(maximumBytes),
 	  maximumParts_(maximumParts)
 {
+}
+
+MultipartReassembler MultipartReassembler::ForPaging(std::size_t maximumBytes)
+{
+	return MultipartReassembler(128, 180000, maximumBytes, 32, 512,
+		flex::FragmentWindowMs, flex::FragmentWindowMs);
 }
 
 MultipartResult MultipartReassembler::Observe(const MultipartObservation& observation)
@@ -628,8 +637,11 @@ void MultipartReassembler::ExpireInto(std::uint64_t nowMs,
 	for (std::size_t index = 0; index < slots_.size(); ++index)
 	{
 		if (!slots_[index].active) continue;
-		if (nowMs >= slots_[index].observedAtMs &&
-			nowMs - slots_[index].observedAtMs >= timeoutMs_)
+		const Slot& slot = slots_[index];
+		if (nowMs < slot.observedAtMs) continue;
+		const std::uint64_t elapsed = nowMs - slot.observedAtMs;
+		const bool flexDeadline = flexWindowMs_ && slot.protocolKey == "FLEX";
+		if (flexDeadline ? elapsed > flexWindowMs_ : elapsed >= timeoutMs_)
 		{
 			FlushSlotInto(index, flushed);
 		}

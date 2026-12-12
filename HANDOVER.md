@@ -1,5 +1,45 @@
 # PDW v6.0.0 2026 Release handover
 
+## Configuration and adjacent-frame recovery — 12 December 2026
+
+The previous installed candidate `af96eda` did not contain the owned Settings
+dialog, three-page Directory, common editor styling or Reception details.
+Keep the same upgrade and rollback boundary described below. Preserve the
+operator's saved choices. In particular, do not enable message retention,
+outputs or Group Mode to test a receiver.
+
+- The nine-page Settings module uses the Windows dialog manager. Categories
+  expand to fit their actions. Tab traversal reveals controls on shorter
+  screens. Closing a nested editor returns to its invoking action. See the
+  [keyboard guide](README.md#configure-pdw) and [UI checks](docs/WINDOWS_UI_ACCEPTANCE.md).
+- A valid adjacent FLEX-1600 frame could be lost despite readable information
+  and payload. The guarded recovery checks timing, BCH, parity, sequence and
+  the prior block. An independent timeout split numbered FLEX parts before
+  the outer chain's four-minute deadline. [Limits and diagnostics](docs/FLEX_FRAGMENTS.md)
+  distinguish both cases from missing RF data and ordinary screen wrapping.
+- The suite adds `flex-adjacent-frame-continuation` and
+  `receiver-native-frame-recovery` to the earlier 51 cases. For live review,
+  compare two snapshots from **View > Reception details**. Waiting chains are
+  not incomplete rows; a frame sequence change is not proof of lost traffic.
+  Never use matching timestamps alone to combine parts.
+
+### Follow-up verification
+
+- Both v143 Release configurations passed 53/53 CTests. A full run exposed a
+  fixture race: discovering the tabs did not mean the body and startup control
+  had finished initialising. The fixture now checks ownership, actual focus and
+  the populated layout before clicking. Four successive x64 dialog runs passed
+  after the correction. Isolated Light and Dark captures on each architecture
+  confirmed the revised labels and timer layout on the tested display.
+- The eight stress cases below plus adjacent-frame continuation passed 15
+  times per architecture (270 invocations). The browser matrix passed on both
+  builds; sampled minima were 8.11:1 in Light and 8.64:1 in Dark. This does not
+  establish WCAG AAA, screen-reader behaviour or every Windows display scale.
+- The follow-up MSVC analysis builds of PDW and the two affected fixture
+  targets reported C6244/C6246 shadowing and C28159 tick-counter advisories.
+  The unused capture-error copy buffer was removed, not the user-facing
+  error messages. Check the clean CI run separately before installation.
+
 ## Native workspace and receiver correction — 12 December 2026
 
 This candidate supersedes the dashboard-only scope at `52e689e`. It includes

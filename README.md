@@ -25,6 +25,20 @@ An upgrade keeps the existing settings, directory, history and receiver
 files. A saved receiver can therefore resume on an upgrade. A missing or
 invalid tuning value does not select a substitute station.
 
+## Configure PDW
+
+Open **File > Settings** (`Ctrl+,`). Settings is an owned dialog, not a
+sidebar. It sizes itself to the selected category and the available screen.
+Use the arrows on the category tabs, `Ctrl+Tab` or `Ctrl+Shift+Tab` to change
+categories and `Ctrl+F` to search. Tab to an action and press Enter or Space.
+Closing its editor returns focus to that action. If a page is taller than
+the screen, scroll it or use Tab to bring the next control into view.
+
+**Apply** saves startup and appearance changes. **Revert** discards those
+unsaved changes. Each editor has its own save controls; closing Settings
+does not undo edits already saved there. In **Filters**, rule details,
+outputs and filter-wide settings share one directory table.
+
 ## Monitor and investigate split messages
 
 Messages appear immediately **at the top** of each destination pane when
@@ -39,6 +53,7 @@ new arrivals. No scroll animation is required.
 | Focus workspace | F6 | Navigate the action strip with Tab or arrow keys. Enter or Space activates a button. Escape returns to the monitor. |
 | Find | Ctrl+Shift+F | Search a snapshot of the current pane without recording anything to disk. Choose Filtered pane or Match case, and Refresh to include new arrivals. |
 | History | Ctrl+H | Search the optional archive. Choose **Last hour** and **Incomplete** to inspect fragments, then **Joined** to review recovered chains. |
+| Reception details | Ctrl+Shift+R | Inspect pending parts, incomplete rows, frame continuity, recovered syncs and audio drops. Refresh for a new snapshot. No archive or message text is required. |
 | Hide text / Show text | Ctrl+Shift+H | Cover the panes and title in this window. Does not lock the computer, stop reception or change logs, notifications, other windows or network outputs. |
 
 **View > Activity summary** shows the age of the last accepted row, joined and
@@ -47,7 +62,7 @@ one minute of activity. These are session counters, not a count of radio frames
 that never arrived. The strip folds into two rows at compact widths; the summary
 steps aside when there is too little room for messages.
 
-To join FLEX headers, open **Settings > View and columns** and enable
+To join FLEX headers, open **Settings > Display > View and columns** and enable
 **Join FLEX alpha/secure parts** with Group Mode off. Numbered text such as
 `Part 1 of 2` is handled independently. A missing part cannot be recreated from
 the other recipient's copy. [Timing, limits and troubleshooting](docs/FLEX_FRAGMENTS.md).
@@ -80,8 +95,14 @@ flowchart LR
     Batch --> Display[Newest-first circular pane storage]
     Display --> Snapshot[In-memory scrollback search]
     Worker --> Metrics[Content-free receiver metrics]
+    Decode --> Metrics
+    Join --> Metrics
     Route --> Metrics
     Metrics --> Workspace[Responsive Win32 workspace]
+    Metrics --> Details[Reception details]
+    Workspace --> Settings[Owned Settings dialog]
+    Settings --> Editors[Native configuration editors]
+    Settings --> Details
     Display --> Workspace
     Route --> Outputs[Optional output workers]
     Route -->|History enabled| Queue[Bounded writer queue]

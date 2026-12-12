@@ -43,6 +43,20 @@ namespace
 
 int main()
 {
+	auto nested = pdw::multipart::MultipartReassembler::ForPaging(5119);
+	Observe(nested, "101", "FLEX-A", "ALPHA", "[2/2] END", 1000);
+	Observe(nested, "102", "POCSAG", "ALPHA", "[2/2] CONTROL", 1000);
+	const auto expired = nested.DrainExpired(181000);
+	Expect(expired.size() == 1 && expired.front().address == "102",
+		"numbered FLEX text must not expire while a header chain can still complete");
+	const auto completed = Observe(nested, "101", "FLEX-B", "ALPHA", "[1/2] START", 241000);
+	Expect(completed.assembled && completed.text == "START END" && completed.evicted.empty(),
+		"a split first part completing at the FLEX deadline must produce a single row");
+	Observe(nested, "103", "FLEX-A", "ALPHA", "[1/2] OLD", 250000);
+	const auto stale = Observe(nested, "103", "FLEX-A", "ALPHA", "[2/2] NEW", 490001);
+	Expect(!stale.assembled && stale.evicted.size() == 1 && stale.evicted.front().text == "[1/2] OLD",
+		"an expired numbered part must never be guessed into a later message");
+
 	pdw::multipart::MultipartReassembler reassembler(4, 100, 128, 8);
 
 	pdw::multipart::MultipartResult result = Observe(reassembler,

@@ -73,7 +73,9 @@ public:
 		std::size_t maximumBytes = 5119,
 		unsigned int maximumParts = 32,
 		std::size_t maximumCompletedChains = 256,
-		std::uint64_t completionTimeoutMs = 0);
+		std::uint64_t completionTimeoutMs = 0,
+		std::uint64_t flexWindowMs = 0);
+	static MultipartReassembler ForPaging(std::size_t maximumBytes);
 
 	MultipartResult Observe(const MultipartObservation& observation);
 	std::vector<MultipartResult> DrainExpired(std::uint64_t nowMs);
@@ -144,6 +146,7 @@ private:
 	std::size_t maximumCompletedChains_;
 	std::uint64_t timeoutMs_;
 	std::uint64_t completionTimeoutMs_;
+	std::uint64_t flexWindowMs_;
 	std::size_t maximumBytes_;
 	unsigned int maximumParts_;
 };

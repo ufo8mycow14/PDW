@@ -1019,7 +1019,6 @@ int PASCAL WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, _
 
 	while (GetMessage(&msg, NULL, 0, 0))
 	{
-		if (SettingsCenterIsDialogMessage(&msg)) continue;
 		if (WorkspaceKey(msg)) continue;
 		if (!TranslateAccelerator(ghWnd, ghAccel, &msg))
 		{
@@ -1474,6 +1473,7 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 					"PDW Channel Worker", MB_ICONINFORMATION);
 				break;
 			}
+			const HWND commandOwner = SettingsCenterWindow() ? SettingsCenterWindow() : hWnd;
 			if (WorkspaceCommand(hWnd, LOWORD(wParam))) return 0;
 			switch (LOWORD(wParam))
 			{
@@ -1837,7 +1837,7 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 				break;
 
 				case IDM_FONT:
-					while (SelectFont(hWnd) != TRUE) continue;
+					while (SelectFont(commandOwner) != TRUE) continue;
 				break;
 
 				case IDM_COLOR: // Change POCSAG/FLEX/ACARS/MOBITEX/ERMES colors.
@@ -1926,7 +1926,7 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 				break;
 
 				case IDM_CONFIG_BACKUP:
-					ShowConfigurationBackupDialog(hWnd);
+					ShowConfigurationBackupDialog(commandOwner);
 				break;
 
 				case IDM_THEME_SYSTEM:
@@ -1957,7 +1957,7 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 				break;
 
 				case IDM_USB_SDR_CATALOG:
-					ShowUsbSdrCatalogDialog(hWnd, Profile.rtlReceiverId, NULL);
+					ShowUsbSdrCatalogDialog(commandOwner, Profile.rtlReceiverId, NULL);
 				break;
 
 				case IDM_PUBLISHING:
@@ -2036,17 +2036,18 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 				break;
 
 				case IDM_UPDATES:
-					ShowUpdatesAndVersions(hWnd);
+					ShowUpdatesAndVersions(commandOwner);
 				break;
 
 				case IDM_KEYBOARD_SHORTCUTS:
-					MessageBoxA(hWnd,
+					MessageBoxA(commandOwner,
 						"Ctrl+1 / 2 / 3  Split, monitor only or filtered only\n"
 						"Ctrl+Shift+F    Find in scrollback without enabling history\n"
 						"Ctrl+H          Review local Message History\n"
 						"Ctrl+Shift+H    Hide or show text without stopping reception\n"
+						"Ctrl+Shift+R    Reception details and incomplete messages\n"
 						"F6              Focus workspace; arrows or Tab to move, Esc to return\n"
-						"Ctrl+,          Open or focus Settings (Ctrl+F inside Settings searches)\n"
+						"Ctrl+,          Settings (Ctrl+F to search, Ctrl+Tab to change tabs)\n"
 						"Ctrl+F          Open Capcode Directory and filters\n"
 						"Ctrl+R          Reload Capcode Directory runtime rules\n"
 						"Ctrl+G          General behaviour options\n"
@@ -2400,7 +2401,7 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 				TerminateProcess(GetCurrentProcess(), ERROR_BUSY);
 				RaiseFailFastException(NULL, NULL, 0);
 			}
-			if (SettingsCenterWindow()) DestroyWindow(SettingsCenterWindow());
+			if (SettingsCenterWindow()) EndDialog(SettingsCenterWindow(), IDCANCEL);
 			flex_fragment_reassembly_service(true);
 			multipart_message_reassembly_service(true);
 
@@ -3452,7 +3453,8 @@ INT_PTR NEAR GoModalDialogBoxParam(HINSTANCE hInstance, LPCSTR lpszTemplate, HWN
 
 	lpProcInstance = (DLGPROC) MakeProcInstance((FARPROC) lpDlgProc,hInstance);
 	PdwThemeBeginDialogHook();
-	const INT_PTR result = DialogBoxParam(hInstance, lpszTemplate, hWnd, lpProcInstance, lParam);
+	const HWND owner = hWnd == ghWnd && SettingsCenterWindow() ? SettingsCenterWindow() : hWnd;
+	const INT_PTR result = DialogBoxParam(hInstance, lpszTemplate, owner, lpProcInstance, lParam);
 	PdwThemeEndDialogHook();
 	FreeProcInstance((FARPROC) lpProcInstance);
 
@@ -3743,10 +3745,6 @@ BOOL FAR PASCAL LogFileDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPara
 
 	switch (uMsg)
 	{
-		case WM_WINDOWPOSCHANGED: // Give focus to the logfile edit control
-			SetFocus(GetDlgItem(hDlg, IDC_LOGFILE));
-		break;
-
 		case WM_INITDIALOG:
 
 		if (!CenterWindow(hDlg)) return (FALSE);
@@ -10322,6 +10320,15 @@ BOOL CenterWindow(HWND hWnd)
 		rWorkArea.bottom = GetSystemMetrics(SM_CYSCREEN);
 	}
 
+	if (w > rWorkArea.right - rWorkArea.left || h > rWorkArea.bottom - rWorkArea.top)
+	{
+		PdwFitFixedDialog(hWnd, rWorkArea);
+		GetWindowRect(hWnd, &rRect);
+		w = rRect.right - rRect.left;
+		h = rRect.bottom - rRect.top;
+		xNew = (wParent - w) / 2 + rParentRect.left;
+		yNew = (hParent - h) / 2 + rParentRect.top;
+	}
 	xNew = max(rWorkArea.left, min(xNew, max(rWorkArea.left, rWorkArea.right - w)));
 	yNew = max(rWorkArea.top, min(yNew, max(rWorkArea.top, rWorkArea.bottom - h)));
 

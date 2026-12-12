@@ -36,7 +36,6 @@ extern char gszERMESColorClass[19];
 
 extern LPCTSTR lpszSourceFileName;
 
-extern TCHAR szDialogErrorMsg[80];
 extern TCHAR szCenterOpenDlgMsg[80];
 
 extern TCHAR szPath[MAX_PATH];          // path where the running application resides

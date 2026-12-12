@@ -43,6 +43,7 @@
 #define UPDATES_DLGBOX 139
 #define USB_SDR_CATALOG_DLGBOX 140
 #define SCROLLBACK_FIND_DLGBOX 141
+#define RECEPTION_DETAILS_DLGBOX 142
 #define IDC_FIND_QUERY             2220
 #define IDC_FIND_FILTERED          2221
 #define IDC_FIND_CASE              2222
@@ -55,6 +56,8 @@
 #define IDC_HISTORY_ASSEMBLY       2229
 #define IDC_HISTORY_PREVIEW_LABEL  2230
 #define IDC_FIND_PREVIEW_LABEL     2231
+#define IDC_RECEPTION_TEXT         2232
+#define IDC_RECEPTION_REFRESH      2233
 #define IDC_UPDATE_VERSION 1800
 #define IDC_UPDATE_FOLDER 1801
 #define IDC_UPDATE_LATEST 1802
@@ -146,6 +149,7 @@
 #define IDM_HIDE_MESSAGES          308
 #define IDM_FOCUS_WORKSPACE        309
 #define IDM_VIEW_ACTIVITY          310
+#define IDM_RECEPTION_DETAILS      311
 
 #define IDS_APPNAME                591
 #define IDS_SHORT_APPNAME          592
@@ -529,23 +533,26 @@
 #define IDC_APPRISE_VERSION       1349
 
 #define SETTINGS_HUB_DLGBOX        850
-#define IDC_SETTINGS_THEME        1350
-#define IDC_SETTINGS_THEME_STATUS 1351
-#define IDC_SETTINGS_COLORS       1352
-#define IDC_SETTINGS_FONT         1353
-#define IDC_SETTINGS_VIEW         1354
-#define IDC_SETTINGS_TRAY         1355
-#define IDC_SETTINGS_DECODER      1356
-#define IDC_SETTINGS_GENERAL      1357
-#define IDC_SETTINGS_INPUT        1358
-#define IDC_SETTINGS_VOLUME       1359
-#define IDC_SETTINGS_EMAIL        1360
-#define IDC_SETTINGS_NOTIFY       1361
-#define IDC_SETTINGS_TRANSFER     1362
-#define IDC_SETTINGS_SCROLLBACK   1363
-#define IDC_SETTINGS_START_WINDOWS 1364
-#define IDC_SETTINGS_START_STATUS 1365
-#define IDC_SETTINGS_SIGNAL_SOURCE 1366
+#define IDC_SC_TABS               2100
+#define IDC_SC_TITLE              2101
+#define IDC_SC_SUBTITLE           2102
+#define IDC_SC_SEARCH             2103
+#define IDC_SC_REVERT             2104
+#define IDC_SC_APPLY              2105
+#define IDC_SC_STARTUP            2106
+#define IDC_SC_STARTUP_STATUS     2107
+#define IDC_SC_THEME              2108
+#define IDC_SC_THEME_STATUS       2109
+#define IDC_SC_SIGNAL_PREVIEW     2110
+#define IDC_SC_BODY               2111
+#define IDC_SC_LABEL              2112
+#define IDC_SC_HINT               2113
+#define IDC_DIRECTORY_TABS        2114
+#define IDC_DIRECTORY_RULE        2115
+#define IDC_DIRECTORY_ROUTING     2116
+#define IDC_DIRECTORY_OPTIONS     2117
+#define IDC_SC_THEME_LABEL        2118
+#define IDC_SC_ACTION_FIRST       2200
 
 #define IDC_SIGNAL_SOURCE          1370
 #define IDC_RTL_HOST               1371
@@ -601,7 +608,6 @@
 #define IDC_PUBLISH_TEST           1416
 #define IDC_PUBLISH_STATUS         1417
 #define IDC_PUBLISH_OPEN           1418
-#define IDC_SETTINGS_PUBLISH       1419
 
 #define IDC_OUTPUT_ENABLE          1420
 #define IDC_OUTPUT_ACK             1421
@@ -662,7 +668,6 @@
 #define IDC_OUTPUT_TOAST_NOTE      1487
 #define IDC_OUTPUT_MQTT_CLEAR_PASSWORD 1488
 #define IDC_OUTPUT_MYSQL_CLEAR_PASSWORD 1489
-#define IDC_SETTINGS_DATA_OUTPUTS  1490
 #define IDC_HEALTH_SUMMARY         1500
 #define IDC_HEALTH_LIST            1501
 #define IDC_HEALTH_HISTORY         1502
@@ -671,7 +676,6 @@
 #define IDC_HEALTH_APPLY           1505
 #define IDC_HEALTH_ACKNOWLEDGE     1506
 #define IDC_HEALTH_REFRESH         1507
-#define IDC_SETTINGS_OUTPUT_HEALTH 1508
 #define IDC_OUTPUT_OPEN_HEALTH     1509
 #define IDC_BACKUP_EXPORT          1510
 #define IDC_BACKUP_RESTORE         1511
