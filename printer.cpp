@@ -128,27 +128,27 @@ void PrintBuffer(LPSTR lpBuffer)
 
 
 /* Initialize PRINTDLG structure. */
-void PrintInit(PRINTDLG *printdlg, HWND hwnd)
+void PrintInit(PRINTDLG *dialog, HWND hwnd)
 {
-	printdlg->lStructSize = sizeof(PRINTDLG);
-	printdlg->hwndOwner = hwnd;
-	printdlg->hDevMode = NULL;
-	printdlg->hDevNames = NULL;
-	printdlg->hDC = NULL;
-	printdlg->Flags = PD_RETURNDC | PD_NOSELECTION | PD_NOPAGENUMS | PD_HIDEPRINTTOFILE;
-	printdlg->nFromPage = 0;
-	printdlg->nToPage = 0;
-	printdlg->nMinPage = 0;
-	printdlg->nMaxPage = 0;
-	printdlg->nCopies = 1;
-	printdlg->hInstance = NULL;
-	printdlg->lCustData = 0;
-	printdlg->lpfnPrintHook = NULL;
-	printdlg->lpfnSetupHook = NULL;
-	printdlg->lpPrintTemplateName = NULL;
-	printdlg->lpSetupTemplateName = NULL;
-	printdlg->hPrintTemplate = NULL;
-	printdlg->hSetupTemplate = NULL;
+	dialog->lStructSize = sizeof(PRINTDLG);
+	dialog->hwndOwner = hwnd;
+	dialog->hDevMode = NULL;
+	dialog->hDevNames = NULL;
+	dialog->hDC = NULL;
+	dialog->Flags = PD_RETURNDC | PD_NOSELECTION | PD_NOPAGENUMS | PD_HIDEPRINTTOFILE;
+	dialog->nFromPage = 0;
+	dialog->nToPage = 0;
+	dialog->nMinPage = 0;
+	dialog->nMaxPage = 0;
+	dialog->nCopies = 1;
+	dialog->hInstance = NULL;
+	dialog->lCustData = 0;
+	dialog->lpfnPrintHook = NULL;
+	dialog->lpfnSetupHook = NULL;
+	dialog->lpPrintTemplateName = NULL;
+	dialog->lpSetupTemplateName = NULL;
+	dialog->hPrintTemplate = NULL;
+	dialog->hSetupTemplate = NULL;
 }
  
 

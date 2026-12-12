@@ -32,7 +32,7 @@ typedef struct PdwLiveSignalSnapshot
 	int configuredSource; // persisted AUDIO_SOURCE_* selection
 	int receiverState; // RtlTcpState value for configured radio source
 	int captureActive;
-	unsigned long lastIqCallbackTick;
+	unsigned long long lastIqCallbackTick;
 	unsigned long lastIqAgeMs;
 	unsigned long retryInMs;
 	unsigned int decodeQueueDepth;
@@ -61,7 +61,7 @@ typedef struct PdwLiveSignalSnapshot
 	unsigned long flexPrefixes;
 	unsigned long unmatchedContinuations;
 	unsigned long numberedParts;
-	unsigned long lastAcceptedDecodeTick;
+	unsigned long long lastAcceptedDecodeTick;
 	unsigned long lastAcceptedDecodeAgeMs;
 	unsigned long processHandleCount;
 	unsigned long processGdiObjectCount;

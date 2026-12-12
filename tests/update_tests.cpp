@@ -5,6 +5,7 @@
 #include <iostream>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -169,15 +170,16 @@ void TestBackup()
 
 void TestWorkerResource(const wchar_t* program, const wchar_t* worker)
 {
-	const auto module = LoadLibraryExW(program, nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
-	Expect(module != nullptr, "open PDW resource image");
+	const std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)> image(
+		LoadLibraryExW(program, nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE), FreeLibrary);
+	const auto module = image.get();
+	if (!module) throw std::runtime_error("open PDW resource image");
 	const auto resource = FindResourceW(module, MAKEINTRESOURCEW(workerResource), RT_RCDATA);
-	Expect(resource != nullptr, "embedded worker resource");
+	if (!resource) throw std::runtime_error("embedded worker resource");
 	const auto loaded = LoadResource(module, resource);
-	Expect(loaded != nullptr, "load worker bytes");
+	if (!loaded) throw std::runtime_error("load worker bytes");
 	const auto bytes = static_cast<const char*>(LockResource(loaded));
 	Expect(bytes && Hash({bytes, SizeofResource(module, resource)}) == HashFile(worker), "embedded worker matches the built binary");
-	FreeLibrary(module);
 }
 
 void TestPolicy(const std::string& workflow)

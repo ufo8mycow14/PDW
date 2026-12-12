@@ -1,5 +1,20 @@
 # PDW v6.0.0 2026 Release handover
 
+## Receiver clock and logging — 13 December 2026
+
+Run `rtl-tcp-core`, `receiver-restart-and-crash-decoding`, `legacy-message-safety`
+and `configuration-backup-core` on both targets. Check that a callback newer
+than the observation does not create a stale indication. The 5 s quiet-feed,
+8 s missing-IQ and 2 s retry limits have not changed. The short-duration clock
+test does not replace the [physical gate](docs/DIRECT_RTL_SDR_SOAK_ACCEPTANCE.md).
+
+Run `dashboard-window` in both themes to check a saved monitor filename,
+an oversized entry, an existing file and disabling logging. Separate log
+validation no longer borrows the date buffer or deletes a file by name.
+Check the operator-selected folder, multi-edit preservation, a long
+absolute name and an existing destination in a disposable profile. Never use
+live logs for acceptance. [Audit](docs/REPOSITORY_AUDIT.md#receiver-timing-and-log-destinations).
+
 ## File transfer — 13 December 2026
 
 `file-transfer-snapshot` must pass on both architectures. Run the separate
@@ -20,6 +35,9 @@ two of them four-bit, one `signaturePairs`, no conflicts and one untouched
 POCSAG control row. See [paired results](docs/REPOSITORY_AUDIT.md#two-damaged-text-words).
 The separate two-checksum tie must stay incomplete. These are synthetic
 conditions, not an estimate of the percentage of transmissions received.
+The full pair matrix within `flex-fragment-integrity` should print three
+`Cartesian pair` lines. Do not add the smaller signed-pair sample to this
+total: it reuses a subset to check frame-level permissions and counters.
 
 On both targets run `flex-fragment-integrity`, `multipart-message-reassembly`,
 `receiver-native-frame-recovery`, `receiver-native-signature-recovery` and `receiver-native-filtered-feed` before

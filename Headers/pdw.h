@@ -600,7 +600,7 @@ void UnloadDriver(void);
 
 void WriteStatFileHourly(FILE *fp);
 void WriteStatFileDaily(FILE *fp);
-void CreateDateFilename(char *ext, SYSTEMTIME *yesterday);
+void CreateDateFilename(char (&destination)[16], const char* extension, const SYSTEMTIME* previous = nullptr);
 void GetFileName(const char*, char*, int);
 void SetWindowPaneSize(int param);
 void BuildPdwWindowTitle(char *buffer, size_t bufferSize);

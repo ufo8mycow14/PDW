@@ -18,7 +18,7 @@ bool g_limitRecordingAllocations = false;
 bool g_blockedRecordingAllocation = false;
 }
 
-void* operator new(std::size_t size)
+_Use_decl_annotations_ void* operator new(std::size_t size)
 {
 	if (g_limitRecordingAllocations && size > 1024 * 1024)
 	{
@@ -29,7 +29,7 @@ void* operator new(std::size_t size)
 	throw std::bad_alloc();
 }
 
-void* operator new[](std::size_t size) { return ::operator new(size); }
+_Use_decl_annotations_ void* operator new[](std::size_t size) { return ::operator new(size); }
 void operator delete(void* memory) noexcept { std::free(memory); }
 void operator delete[](void* memory) noexcept { std::free(memory); }
 void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }

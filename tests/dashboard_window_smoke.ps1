@@ -73,6 +73,9 @@ public static class DashboardFixture {
     public static void SetFrequency(IntPtr dialog, string text) {
         SendMessageW(GetDlgItem(dialog, 1373), 12, IntPtr.Zero, text);
     }
+    public static void SetLogName(IntPtr dialog, string text) {
+        SendMessageW(GetDlgItem(dialog, 611), 12, IntPtr.Zero, text);
+    }
     public static void Select(IntPtr dialog, int control, int selection) {
         IntPtr combo = GetDlgItem(dialog, control);
         if (SendMessageW(combo, 0x14E, new IntPtr(selection), IntPtr.Zero).ToInt32() != selection)
@@ -149,6 +152,10 @@ public static class DashboardFixture {
     }
 
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, int command);
+    public static IntPtr Popup(IntPtr owner) {
+        IntPtr popup = GetWindow(owner,6);
+        return popup != owner && GetWindow(popup,4) == owner ? popup : IntPtr.Zero;
+    }
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window, out Bounds rect);
     [DllImport("user32.dll")] static extern int MapWindowPoints(IntPtr from, IntPtr to, ref Bounds rect, int count);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, int flags);
@@ -507,7 +514,32 @@ foreach ($page in 0..8) {
         Save-SyntheticWindow $editor 'settings-general'
         [DashboardFixture]::Click($editor,2)
         $null = Wait-For 'general action focus restored' { [DashboardFixture]::HasFocus($body,2200) }
-        Check-SettingsEditor 2201 610 'logging'
+        [DashboardFixture]::Click($body,2201)
+        $logging = Wait-For 'monitor log editor' { Find-Window 610 }
+        $null = Wait-For 'log editor ready' { [DashboardFixture]::Modal($settings,$logging) -and [DashboardFixture]::Enabled($logging,611) }
+        if ([DashboardFixture]::Text($logging,611) -cne 'fixture-existing.log') { throw 'Monitor log editor lost the saved name.' }
+        Save-SyntheticWindow $logging 'settings-logging'
+        [DashboardFixture]::SetLogName($logging,('a' * 257))
+        [DashboardFixture]::Click($logging,1)
+        $warning = Wait-For 'oversized log name rejected' {
+            $popup = [DashboardFixture]::Popup($logging)
+            if ($popup -ne [IntPtr]::Zero -and [DashboardFixture]::Text($popup,0) -ceq 'PDW Logging') { $popup }
+        }
+        $dismiss = Wait-For 'log warning button' {
+            if ([DashboardFixture]::Enabled($warning,2)) { 2 } elseif ([DashboardFixture]::Enabled($warning,1)) { 1 }
+        }
+        [DashboardFixture]::Click($warning,$dismiss)
+        $null = Wait-For 'log validation returns to the editor' { [DashboardFixture]::Modal($settings,$logging) }
+        [DashboardFixture]::SetLogName($logging,'fixture-existing.log')
+        [DashboardFixture]::Click($logging,1)
+        $null = Wait-For 'log destination accepted' { -not (Find-Window 610) -and [DashboardFixture]::HasFocus($body,2201) }
+        [DashboardFixture]::Click($body,2201)
+        $logging = Wait-For 'saved log editor' { Find-Window 610 }
+        $null = Wait-For 'saved log name restored' { [DashboardFixture]::Text($logging,611) -ceq 'fixture-existing.log' }
+        [DashboardFixture]::Click($logging,610)
+        $null = Wait-For 'log field disabled' { ![DashboardFixture]::Enabled($logging,611) }
+        [DashboardFixture]::Click($logging,1)
+        $null = Wait-For 'logging disabled without opening a file' { -not (Find-Window 610) -and [DashboardFixture]::HasFocus($body,2201) }
     }
     if ($page -eq 1) {
         [DashboardFixture]::Select($body,2108,0)

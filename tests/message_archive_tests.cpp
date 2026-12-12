@@ -40,6 +40,8 @@ namespace
 	};
 }
 
+static void CheckHistory(pdw::archive::MessageArchive& archive, const char* databasePath, std::string& error);
+
 int main(int argc, char** argv)
 {
 	if (argc == 3 && std::string(argv[1]) == "--create-filter-fixture")
@@ -446,6 +448,13 @@ int main(int argc, char** argv)
 		rejectedDirectoryRows, error) && rejectedDirectoryRows == 1 && parsedDirectory.empty(),
 		"overflowing directory numeric fields are rejected safely");
 
+	CheckHistory(archive, databasePath, error);
+	std::cout << "Message archive tests passed\n";
+	return 0;
+}
+
+static void CheckHistory(pdw::archive::MessageArchive& archive, const char* databasePath, std::string& error)
+{
 	pdw::publishing::PublishEvent event;
 	event.id = "archive-test-event";
 	event.timestamp = "2026-08-10T01:02:03.004Z";
@@ -777,6 +786,4 @@ int main(int argc, char** argv)
 	Expect(!archive.Open(databasePath, error), "non-SQLite archive is rejected");
 	Expect(!archive.IsOpen(), "rejected archive remains closed");
 	DeleteFileA(databasePath);
-	std::cout << "Message archive tests passed\n";
-	return 0;
 }

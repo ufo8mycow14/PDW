@@ -84,11 +84,12 @@ function Get-FixtureProcessIds([string]$ImagePath) {
 }
 
 function Assert-FixtureIdleHealth($Application, [int]$ExpectedRows) {
-    $mapping = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew("Local\PDW.ReceiverHealth.$($Application.Id)", 1024)
+    $capacity = 2048
+    $mapping = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew("Local\PDW.ReceiverHealth.$($Application.Id)", $capacity)
     $view = $null
     try {
-        $view = $mapping.CreateViewAccessor(0, 1024, [IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
-        $bytes = [byte[]]::new(1020)
+        $view = $mapping.CreateViewAccessor(0, $capacity, [IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+        $bytes = [byte[]]::new($capacity - 4)
         $first = $last = $null
         $lastStamp = 0
         $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -139,6 +140,9 @@ try {
             $listener.Start()
             try { $port = $listener.LocalEndpoint.Port } finally { $listener.Stop() }
             $theme = if ($scenario -eq 'light') { 1 } else { 2 }
+            $settings += "LogFileEnabled=1`r`nLogFileUseDate=0`r`nLogFile=fixture-existing.log`r`nLogfilePath=$directory`r`n"
+            $existing = Join-Path $directory 'fixture-existing.log'
+            [IO.File]::WriteAllText($existing, 'synthetic sentinel')
             $settings += "Theme=$theme`r`n[MessageArchive]`r`nEnableHistory=1`r`n[LiveDashboard]`r`nPort=$port`r`n"
         }
         if ($FlexFixture) {
@@ -206,6 +210,7 @@ try {
             }
             if ($Dashboard) {
                 & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port $port
+                if ([IO.File]::ReadAllText($existing) -cne 'synthetic sentinel') { throw 'Log validation changed an existing file.' }
                 Write-Output "Dashboard window and API passed ($scenario)"
                 continue
             }

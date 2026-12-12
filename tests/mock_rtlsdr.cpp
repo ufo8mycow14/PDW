@@ -2,6 +2,8 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <windows.h>
 
 namespace
@@ -81,7 +83,9 @@ extern "C"
 		void (__cdecl *callback)(unsigned char*, std::uint32_t, void*), void* context,
 		std::uint32_t, std::uint32_t)
 	{
-		unsigned char iq[32768];
+		constexpr std::uint32_t capacity = 32768;
+		std::unique_ptr<unsigned char[]> iq(new (std::nothrow) unsigned char[capacity]);
+		if (!iq) return -1;
 		wchar_t stallFile[MAX_PATH] = {}, closeFile[MAX_PATH] = {}, crashFile[MAX_PATH] = {};
 		const bool lifecycle = GetEnvironmentVariableW(L"PDW_TEST_RTL_CLOSE_REQUEST", closeFile, MAX_PATH) > 0 &&
 			GetEnvironmentVariableW(L"PDW_TEST_RTL_CRASH_REQUEST", crashFile, MAX_PATH) > 0;
@@ -101,8 +105,8 @@ extern "C"
 			wchar_t lateStall[MAX_PATH] = {};
 			if (GetEnvironmentVariableW(L"PDW_TEST_RTL_STALL_AFTER_IQ", lateStall, MAX_PATH) && DeleteFileW(lateStall))
 			{
-				std::memset(iq, 128, sizeof(iq));
-				if (callback) callback(iq, sizeof(iq), context);
+				std::memset(iq.get(), 128, capacity);
+				if (callback) callback(iq.get(), capacity, context);
 				while (!InterlockedCompareExchange(&g_cancelRequested, 0, 0)) Sleep(10);
 				return 0;
 			}
@@ -118,20 +122,20 @@ extern "C"
 			GetEnvironmentVariableW(L"PDW_TEST_RTL_CADENCE", timing, 16);
 			const DWORD callbackDelay = lstrcmpW(timing, L"delayed") == 0 ? 32 : lstrcmpW(timing, L"fast") == 0 ? 4 : 16;
 			while (InterlockedCompareExchange(&g_cancelRequested, 0, 0) == 0 &&
-				ReadFile(fixture, iq, sizeof(iq), &bytes, NULL) && bytes)
+				ReadFile(fixture, iq.get(), capacity, &bytes, NULL) && bytes)
 			{
-				callback(iq, bytes, context);
+				callback(iq.get(), bytes, context);
 				Sleep(callbackDelay);
 			}
 			CloseHandle(fixture);
 		}
-		for (std::size_t index = 0; index < sizeof(iq); index += 2)
+		for (std::size_t index = 0; index < capacity; index += 2)
 		{
 			iq[index] = static_cast<unsigned char>(96 + ((index / 2) % 64));
 			iq[index + 1] = static_cast<unsigned char>(159 - ((index / 2) % 64));
 		}
-		if (lifecycle) std::memset(iq, 128, sizeof(iq));
-		if (callback) callback(iq, static_cast<std::uint32_t>(sizeof(iq)), context);
+		if (lifecycle) std::memset(iq.get(), 128, capacity);
+		if (callback) callback(iq.get(), capacity, context);
 		char markerPath[MAX_PATH] = {};
 		if (GetEnvironmentVariableA("PDW_TEST_RTL_CALLBACK_MARKER", markerPath, MAX_PATH))
 		{
@@ -158,7 +162,7 @@ extern "C"
 			{
 				if (DeleteFileW(crashFile)) TerminateProcess(GetCurrentProcess(), EXCEPTION_ACCESS_VIOLATION);
 				if (DeleteFileW(closeFile)) EnumWindows(CloseOwnFixtureWindow, 0);
-				if (callback) callback(iq, sizeof(iq), context);
+				if (callback) callback(iq.get(), capacity, context);
 			}
 			Sleep(lifecycle ? 16 : 5);
 		}

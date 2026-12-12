@@ -64,6 +64,17 @@ both dark About pages for visible version, platform, label and actions.
 
 ## Settings and configuration
 
+`dashboard-window` exercises **General > Monitor logfile** in both themes
+with a disposable profile. The name must survive reopening. An oversized entry
+must show a validation error, a valid existing file must keep its contents,
+and disabling the log must not require a new path.
+
+In an isolated profile, set a custom log directory and verify that monitor,
+filter and separate log names use that directory. Check a long valid name,
+an oversized combined path and the unchanged entries of a multi-edit.
+Cancelling or validating a separate destination must not change an existing
+file. Use a disposable directory, never the operator's logs.
+
 The Directory tab strip now fits the available client width after the
 dialog is limited to the monitor work area. The 1024 by 768 synthetic desktop
 reproduced the overflow; both native targets now pass keyboard page changes

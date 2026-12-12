@@ -16,6 +16,21 @@ void Expect(bool condition, const char* message)
 int main()
 {
     using namespace pdw::legacy;
+    char path[260]{};
+    const auto resolve = [&](const char* name) {
+        return LogPath("C:\\Synthetic\\Logs", "C:\\Synthetic\\", name, path, sizeof(path));
+    };
+    Expect(resolve("fixture.txt") && std::string(path) == "C:\\Synthetic\\Logs\\fixture.txt",
+        "separate log accepts an ordinary path longer than a date");
+    Expect(resolve("sub\\fixture.txt") && std::string(path) == "C:\\Synthetic\\sub\\fixture.txt",
+        "relative directory uses application base once");
+    for (const char* absolute : {"D:\\logs\\fixture.txt", "\\\\fixture\\share\\sample.csv", "C:/logs/sample.txt"})
+        Expect(resolve(absolute) && std::string(path) == absolute, "absolute log path does not get prefixed");
+    const std::string limit = "C:\\" + std::string(256, 'a');
+    Expect(resolve(limit.c_str()) && path == limit, "last valid path byte survives");
+    Expect(!resolve((limit + "b").c_str()) && !path[0], "oversized path is never partially usable");
+    Expect(!resolve(nullptr) && !resolve("") && !LogPath("", "", "name", path, 0) &&
+        !LogPath("", "", "name", nullptr, sizeof(path)), "invalid log targets fail closed");
     int setting = 3;
     Expect(ReadSettingNumber("0x2F8", 16, 1, 65535, setting) && setting == 760, "serial hex address parses");
     Expect(ReadSettingNumber("ffff", 16, 0, 65535, setting) && setting == 65535, "MOBITEX sync fits exactly");

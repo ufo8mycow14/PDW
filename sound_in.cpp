@@ -49,6 +49,7 @@
 #include "utils\usb_sdr_dialog.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <string>
 #include <vector>
@@ -137,7 +138,7 @@ namespace
 	volatile LONG g_flexPrefixes = 0;
 	volatile LONG g_unmatchedContinuations = 0;
 	volatile LONG g_numberedParts = 0;
-	volatile LONG g_lastAcceptedDecodeTick = 0;
+	std::atomic<ULONGLONG> g_lastAcceptedDecodeTick{0};
 }
 
 void SignalDiagnosticsRecordAcceptedDecodeRow(PdwRowState state)
@@ -151,7 +152,7 @@ void SignalDiagnosticsRecordAcceptedDecodeRow(PdwRowState state)
 		if (state == PdwRowState::NumberedPart) InterlockedIncrement(&g_numberedParts);
 	}
 	InterlockedIncrement(&g_acceptedDecodeRows);
-	InterlockedExchange(&g_lastAcceptedDecodeTick, static_cast<LONG>(GetTickCount()));
+	g_lastAcceptedDecodeTick.store(GetTickCount64());
 }
 
 namespace
@@ -171,9 +172,9 @@ namespace
 	std::string g_receiverStartError;
 	std::string g_lastReceiverError;
 	std::string g_receiverStatus = "Not started";
-	DWORD g_lastModernStartAttempt = 0;
-	DWORD g_directReceiverOpened = 0;
-	DWORD g_lastReceiverStopAttempt = 0;
+	ULONGLONG g_lastModernStartAttempt = 0;
+	ULONGLONG g_directReceiverOpened = 0;
+	ULONGLONG g_lastReceiverStopAttempt = 0;
 	bool g_suppressCaptureError = false;
 	std::size_t g_winmmPreparedHeaderCount = 0;
 	pdw::signal::SignalRecording g_diagnosticRecording;
@@ -747,10 +748,10 @@ void PublishReceiverHealthIfRequested()
 	{
 		const auto worker = g_modernDecodeWorker.Snapshot();
 		const auto signal = g_signalDiagnostics.Snapshot();
-		const DWORD iq = g_rtlSdrSource.lastIqCallbackTick();
+		const auto iq = g_rtlSdrSource.lastIqCallbackTick();
 		const LONG rows = InterlockedCompareExchange(&g_acceptedDecodeRows, 0, 0);
-		const DWORD lastRow = static_cast<DWORD>(InterlockedCompareExchange(&g_lastAcceptedDecodeTick, 0, 0));
-		const DWORD now = GetTickCount();
+		const auto lastRow = g_lastAcceptedDecodeTick.load();
+		const auto now = GetTickCount64();
 		static DWORD sequence = 0;
 		sequence += 2;
 		if (!sequence) sequence = 2;
@@ -775,14 +776,14 @@ void PublishReceiverHealthIfRequested()
 			"\"signatureRepairs\":%lu,\"signaturePairs\":%lu,\"signatureConflicts\":%lu,"
 			"\"kMatched\":%lu,\"kRepaired\":%lu,\"kFailed\":%lu}",
 			GetCurrentProcessId(), g_modernCaptureKind, bCapturing ? 1 : 0, bPauseFlag ? 1 : 0,
-			iq ? 1 : 0, iq ? now - iq : 0, worker.running ? 1 : 0,
+			iq ? 1 : 0, pdw::signal::ReceiverAgeMs(now, iq), worker.running ? 1 : 0,
 			worker.quarantined || g_modernCaptureQuarantined ? 1 : 0,
 			static_cast<unsigned long long>(worker.decodedSamples), worker.queueDepth,
 			static_cast<unsigned long long>(worker.droppedBlocks),
 			static_cast<unsigned long long>(worker.resetDiscardedBlocks),
 			static_cast<unsigned long long>(worker.currentDecoderLagMs),
 			static_cast<unsigned long long>(worker.maximumDecoderLagMs), static_cast<unsigned long>(rows),
-			lastRow ? now - lastRow : 0, static_cast<unsigned long long>(signal.correctedBchWords),
+			pdw::signal::ReceiverAgeMs(now, lastRow), static_cast<unsigned long long>(signal.correctedBchWords),
 			static_cast<unsigned long long>(signal.uncorrectableBchWords),
 			static_cast<double>(signal.signalQuality), ReadDecodeQuality(),
 			static_cast<unsigned long>(InterlockedCompareExchange(&g_joinedRows, 0, 0)),
@@ -823,7 +824,6 @@ bool SignalDiagnosticsGetLiveSnapshot(PdwLiveSignalSnapshot* snapshot)
 	snapshot->configuredSource = Profile.audioSource;
 	snapshot->receiverState = static_cast<int>(ConfiguredReceiverState());
 	snapshot->captureActive = bCapturing ? 1 : 0;
-	const DWORD now = GetTickCount();
 	const pdw::signal::AudioDecodeWorkerMetrics decoder = g_modernDecodeWorker.Snapshot();
 	snapshot->decodeQueueDepth = static_cast<unsigned int>(decoder.queueDepth);
 	snapshot->decodeQueueCapacity = static_cast<unsigned int>(decoder.queueCapacity);
@@ -855,10 +855,6 @@ bool SignalDiagnosticsGetLiveSnapshot(PdwLiveSignalSnapshot* snapshot)
 	snapshot->flexPrefixes = static_cast<unsigned long>(InterlockedCompareExchange(&g_flexPrefixes, 0, 0));
 	snapshot->unmatchedContinuations = static_cast<unsigned long>(InterlockedCompareExchange(&g_unmatchedContinuations, 0, 0));
 	snapshot->numberedParts = static_cast<unsigned long>(InterlockedCompareExchange(&g_numberedParts, 0, 0));
-	snapshot->lastAcceptedDecodeTick = static_cast<unsigned long>(InterlockedCompareExchange(
-		&g_lastAcceptedDecodeTick, 0, 0));
-	if (snapshot->lastAcceptedDecodeTick)
-		snapshot->lastAcceptedDecodeAgeMs = now - snapshot->lastAcceptedDecodeTick;
 	DWORD processHandles = 0;
 	if (GetProcessHandleCount(GetCurrentProcess(), &processHandles))
 		snapshot->processHandleCount = processHandles;
@@ -874,15 +870,15 @@ bool SignalDiagnosticsGetLiveSnapshot(PdwLiveSignalSnapshot* snapshot)
 	snapshot->meterBackbufferDeleteCount = meterTelemetry.backbufferDeleteCount;
 	snapshot->meterActiveBackbufferObjects = meterTelemetry.activeBackbufferObjects;
 	if (Profile.audioSource == AUDIO_SOURCE_RTL_SDR)
-	{
 		snapshot->lastIqCallbackTick = g_rtlSdrSource.lastIqCallbackTick();
-		if (snapshot->lastIqCallbackTick)
-			snapshot->lastIqAgeMs = now - snapshot->lastIqCallbackTick;
-	}
+	snapshot->lastAcceptedDecodeTick = g_lastAcceptedDecodeTick.load();
+	const auto now = GetTickCount64();
+	snapshot->lastIqAgeMs = pdw::signal::ReceiverAgeMs(now, snapshot->lastIqCallbackTick);
+	snapshot->lastAcceptedDecodeAgeMs = pdw::signal::ReceiverAgeMs(now, snapshot->lastAcceptedDecodeTick);
 	if (Profile.audioEnabled && Profile.audioSource != AUDIO_SOURCE_LOCAL && !bCapturing)
 	{
-		const DWORD elapsed = now - g_lastModernStartAttempt;
-		snapshot->retryInMs = elapsed >= 2000 ? 0 : 2000 - elapsed;
+		const auto elapsed = now - g_lastModernStartAttempt;
+		snapshot->retryInMs = elapsed >= 2000 ? 0 : static_cast<DWORD>(2000 - elapsed);
 	}
 	strncpy(snapshot->receiverStatus, g_receiverStatus.c_str(),
 		sizeof(snapshot->receiverStatus) - 1);
@@ -920,13 +916,13 @@ bool SignalDiagnosticToggleRecording(HWND owner)
 	}
 
 	char path[MAX_PATH] = "PDW signal.wav";
-	static const char filter[] =
+	static const char recordingTypes[] =
 		"WAV signal recording (*.wav)\0*.wav\0SigMF recording (*.sigmf-meta)\0*.sigmf-meta\0\0";
 	OPENFILENAMEA dialog;
 	ZeroMemory(&dialog, sizeof(dialog));
 	dialog.lStructSize = sizeof(dialog);
 	dialog.hwndOwner = owner;
-	dialog.lpstrFilter = filter;
+	dialog.lpstrFilter = recordingTypes;
 	dialog.lpstrFile = path;
 	dialog.nMaxFile = sizeof(path);
 	dialog.lpstrDefExt = "wav";
@@ -996,7 +992,7 @@ BOOL Start_Capturing(void)
 	g_activeAudioSampleRate = static_cast<std::uint32_t>(Profile.audioSampleRate);
 	if (Profile.audioSource == AUDIO_SOURCE_RTL_TCP)
 	{
-		g_lastModernStartAttempt = GetTickCount();
+		g_lastModernStartAttempt = GetTickCount64();
 		g_receiverStartError.clear();
 		g_receiverStatus = "Connecting to configured RTL-TCP receiver";
 		if (TryStartRtlTcp())
@@ -1016,11 +1012,11 @@ BOOL Start_Capturing(void)
 	}
 	if (Profile.audioSource == AUDIO_SOURCE_RTL_SDR)
 	{
-		g_lastModernStartAttempt = GetTickCount();
+		g_lastModernStartAttempt = GetTickCount64();
 		g_receiverStatus = "Opening configured RTL-SDR receiver";
 		if (TryStartRtlSdr())
 		{
-			g_directReceiverOpened = GetTickCount();
+			g_directReceiverOpened = GetTickCount64();
 			g_lastReceiverError.clear();
 			g_receiverStatus = "RTL-SDR receiver running";
 			TraceReceiverStartup(true, std::string());
@@ -1261,8 +1257,8 @@ void SignalSourceService(void)
 		if (receiverState == pdw::signal::RTL_TCP_RUNNING && !g_modernCaptureQuarantined)
 		{
 			if (Profile.audioSource != AUDIO_SOURCE_RTL_SDR) return;
-			const DWORD lastIq = g_rtlSdrSource.lastIqCallbackTick();
-			if (GetTickCount() - (lastIq ? lastIq : g_directReceiverOpened) < 8000) return;
+			const auto lastIq = g_rtlSdrSource.lastIqCallbackTick();
+			if (GetTickCount64() - (lastIq ? lastIq : g_directReceiverOpened) < 8000) return;
 			stalled = true;
 		}
 		const std::string error = stalled ? "No USB IQ callbacks for eight seconds." : ConfiguredReceiverError();
@@ -1270,16 +1266,16 @@ void SignalSourceService(void)
 		g_receiverStatus = std::string(ReceiverSourceName()) +
 			" capture stopped; retry scheduled";
 		TraceReceiverStartup(false, g_lastReceiverError);
-		if (g_modernCaptureQuarantined && GetTickCount() - g_lastReceiverStopAttempt < 2000) return;
+		if (g_modernCaptureQuarantined && GetTickCount64() - g_lastReceiverStopAttempt < 2000) return;
 		if (!Stop_Capturing())
 		{
-			g_lastReceiverStopAttempt = GetTickCount();
+			g_lastReceiverStopAttempt = GetTickCount64();
 			return;
 		}
 	}
 
 	if (bCapturing) return;
-	const DWORD now = GetTickCount();
+	const auto now = GetTickCount64();
 	if (now - g_lastModernStartAttempt < 2000) return;
 	g_suppressCaptureError = true;
 	Start_Capturing();
@@ -1434,8 +1430,8 @@ void Process_ReadyBuffers(HWND hwnd)
 			(wasapiState == pdw::signal::WASAPI_CAPTURE_DEVICE_LOST ||
 			wasapiState == pdw::signal::WASAPI_CAPTURE_FAILED))
 		{
-			static DWORD lastRestartAttempt = 0;
-			const DWORD now = GetTickCount();
+			static ULONGLONG lastRestartAttempt = 0;
+			const auto now = GetTickCount64();
 			if (now - lastRestartAttempt >= 2000)
 			{
 				lastRestartAttempt = now;
@@ -2619,7 +2615,7 @@ namespace
 		if (!state) return;
 		state->packages = pdw::signal::EnumerateRtlReceiverPackages();
 		SendDlgItemMessage(dialog, IDC_RTL_RECEIVER_PACKAGE, CB_RESETCONTENT, 0, 0);
-		int selected = -1;
+		int packageIndex = -1;
 		for (std::size_t index = 0; index < state->packages.size(); ++index)
 		{
 			std::string label = state->packages[index].displayName;
@@ -2629,11 +2625,11 @@ namespace
 			if (item == CB_ERR || item == CB_ERRSPACE) continue;
 			SendDlgItemMessage(dialog, IDC_RTL_RECEIVER_PACKAGE, CB_SETITEMDATA,
 				static_cast<WPARAM>(item), static_cast<LPARAM>(index));
-			if (preferredId && state->packages[index].id == preferredId) selected = static_cast<int>(item);
+			if (preferredId && state->packages[index].id == preferredId) packageIndex = static_cast<int>(item);
 		}
-		if (selected < 0 && !state->packages.empty()) selected = 0;
-		if (selected >= 0) SendDlgItemMessage(dialog, IDC_RTL_RECEIVER_PACKAGE,
-			CB_SETCURSEL, static_cast<WPARAM>(selected), 0);
+		if (packageIndex < 0 && !state->packages.empty()) packageIndex = 0;
+		if (packageIndex >= 0) SendDlgItemMessage(dialog, IDC_RTL_RECEIVER_PACKAGE,
+			CB_SETCURSEL, static_cast<WPARAM>(packageIndex), 0);
 		RefreshReceiverDevices(dialog);
 	}
 
@@ -2874,10 +2870,10 @@ namespace
 	{
 		const BOOL rtlTcp = source == AUDIO_SOURCE_RTL_TCP;
 		const BOOL rtlAny = source == AUDIO_SOURCE_RTL_TCP || source == AUDIO_SOURCE_RTL_SDR;
-		const BOOL selected = rtlAny || source == AUDIO_SOURCE_LOCAL;
-		EnableWindow(GetDlgItem(dialog, IDC_RADIO_APPLY), selected);
-		EnableWindow(GetDlgItem(dialog, IDC_RTL_TEST), selected);
-		EnableWindow(GetDlgItem(dialog, IDOK), selected);
+		const BOOL hasSource = rtlAny || source == AUDIO_SOURCE_LOCAL;
+		EnableWindow(GetDlgItem(dialog, IDC_RADIO_APPLY), hasSource);
+		EnableWindow(GetDlgItem(dialog, IDC_RTL_TEST), hasSource);
+		EnableWindow(GetDlgItem(dialog, IDOK), hasSource);
 		EnableWindow(GetDlgItem(dialog, IDC_RTL_HOST), rtlTcp);
 		EnableWindow(GetDlgItem(dialog, IDC_RTL_PORT), rtlTcp);
 		EnableWindow(GetDlgItem(dialog, IDC_RTL_RECEIVER_PACKAGE), source == AUDIO_SOURCE_RTL_SDR);
@@ -2969,20 +2965,20 @@ namespace
 		fileDialog.lpstrDefExt = "wav";
 		fileDialog.Flags = OFN_EXPLORER | OFN_HIDEREADONLY |
 			(save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
-		const BOOL selected = save ? GetSaveFileNameA(&fileDialog) : GetOpenFileNameA(&fileDialog);
-		if (selected) SetDlgItemText(dialog, control, path);
-		return selected != FALSE;
+		const BOOL fileChosen = save ? GetSaveFileNameA(&fileDialog) : GetOpenFileNameA(&fileDialog);
+		if (fileChosen) SetDlgItemText(dialog, control, path);
+		return fileChosen != FALSE;
 	}
 
 	bool AddReceiverPackage(HWND dialog)
 	{
 		char path[MAX_PATH] = {0};
-		static const char filter[] =
+		static const char captureTypes[] =
 			"RTL-SDR receiver DLL (rtlsdr.dll;librtlsdr.dll)\0rtlsdr.dll;librtlsdr.dll\0Windows DLL (*.dll)\0*.dll\0\0";
 		OPENFILENAMEA fileDialog = {0};
 		fileDialog.lStructSize = sizeof(fileDialog);
 		fileDialog.hwndOwner = dialog;
-		fileDialog.lpstrFilter = filter;
+		fileDialog.lpstrFilter = captureTypes;
 		fileDialog.lpstrFile = path;
 		fileDialog.nMaxFile = sizeof(path);
 		fileDialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
@@ -3100,11 +3096,11 @@ namespace
 			{
 				for (std::size_t column = 0; column < columns; ++column)
 				{
-					const float level = (std::max)(0.0f, (std::min)(1.0f,
+					const float intensity = (std::max)(0.0f, (std::min)(1.0f,
 						waterfall[row * columns + column]));
-					const int red = static_cast<int>(255.0f * (std::max)(0.0f, (level - 0.45f) / 0.55f));
-					const int green = static_cast<int>(255.0f * (std::min)(1.0f, level * 1.8f));
-					const int blue = static_cast<int>(190.0f * (1.0f - level));
+					const int red = static_cast<int>(255.0f * (std::max)(0.0f, (intensity - 0.45f) / 0.55f));
+					const int green = static_cast<int>(255.0f * (std::min)(1.0f, intensity * 1.8f));
+					const int blue = static_cast<int>(190.0f * (1.0f - intensity));
 					SetDCBrushColor(item->hDC, RGB(red, green, blue));
 					RECT cell = {
 						bounds.left + static_cast<int>((bounds.right - bounds.left) * column / columns),

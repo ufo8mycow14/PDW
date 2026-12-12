@@ -4,6 +4,11 @@
 
 **13 December 2026 — source candidate, not a signed release**
 
+- `fix(receiver)`: sample the clock after the row and IQ timestamps. Use 64-bit uptime for callback gaps, retries and health so fresh events cannot underflow into the stale range.
+- `fix(logging)`: preserve the monitor filename when reopening or disabling logging. Validate log paths without clipping, keep dates local to each caller and check new separate files with exclusive creation and delete-on-close.
+- `test(flex)`: check the pair matcher against all 73,804,800 combinations of two three-bit masks at three synthetic word pairs. Both architectures withheld 101,934 ambiguous results with no wrong matches in this matrix.
+- `fix(outputs)`: use a 64-bit failure interval for SMTP health and stop copying responses to debug output. Retain the existing optional output controls.
+- `refactor(windows)`: distinguish local filter, colour, printer and receiver variables from shared state, guard unselected colour entries and reject oversized temporary backup paths.
 - `fix(flex)`: resolve two damaged text words together only when one pair satisfies both checks. Exclude conflicting checksum matches from the pass rate. Show two-word repairs and other incomplete rows in Reception details.
 - `test(transfer)`: exercise active FTP and both FTPS modes for exact uploads and refused writes on loopback.
 - `fix(flex)`: use an eligible whole-message checksum to resolve three-bit text repairs that tie on the fragment checksum. Keep a tie on both checks incomplete. Verify the result through the native receiver, logs, panes and counters.

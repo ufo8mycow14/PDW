@@ -7,6 +7,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -100,8 +101,15 @@ bool RtlThreadResourcesMayBeReleased(DWORD waitResult);
 // and decoder framing reset at the loss instead of decoding misaligned
 // data. Arrival timing on the RTL-TCP route proves nothing (TCP retains
 // every byte), so this check is used only by the direct USB source.
-bool RtlUsbCallbackGap(std::uint32_t previousTickMs, std::uint32_t nowTickMs,
+bool RtlUsbCallbackGap(std::uint64_t previousTickMs, std::uint64_t nowTickMs,
 	std::uint32_t bufferBytes, std::uint32_t iqSampleRate);
+
+inline DWORD ReceiverAgeMs(std::uint64_t now, std::uint64_t observed)
+{
+	if (!observed || observed >= now) return 0;
+	const auto elapsed = now - observed;
+	return elapsed > MAXDWORD ? MAXDWORD : static_cast<DWORD>(elapsed);
+}
 
 // Choose a 512-byte-aligned USB async transfer size (~128 ms of IQ) so the
 // RTL2832U 4 KB hardware bulk FIFO does not starve on shared USB host controllers.
@@ -162,7 +170,7 @@ public:
 	void FinalizeForShutdown();
 	RtlTcpState state() const;
 	std::string lastError() const;
-	DWORD lastIqCallbackTick() const;
+	std::uint64_t lastIqCallbackTick() const;
 
 private:
 	RtlSdrSource(const RtlSdrSource&);
@@ -190,7 +198,7 @@ private:
 	std::vector<float> callbackAudio_;
 	RtlTcpState state_;
 	std::string lastError_;
-	volatile LONG lastIqCallbackTick_;
+	std::atomic<std::uint64_t> lastIqCallbackTick_;
 	bool midrailBlock_;
 	bool pendingGap_;
 };

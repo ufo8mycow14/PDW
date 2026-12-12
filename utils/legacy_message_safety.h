@@ -11,6 +11,8 @@ namespace pdw { namespace legacy {
 // These helpers own the legacy output/cache boundaries and are shared by the
 // window timer and decoder paths. No decoded content belongs in status text.
 const char* DuplicateStatus(bool group);
+bool LogPath(const char* logFolder, const char* appFolder, const char* name,
+    char* destination, std::size_t capacity);
 bool ReadSettingNumber(const char* input, int base, int minimum, int maximum, int& destination);
 std::uint32_t DuplicateChecksum(const std::string& message);
 std::uint32_t DuplicateAddress(int function, const std::string& address);

@@ -111,7 +111,6 @@ std::string szLogFileLine;			// PH: Current Logfile line
 char szSepfilenames[MAX_SEPFILES][MAX_PATH];// PH: Buffer for current separate filename and the sepfiles in current groupcall
 FILE* pSepFilterFiles[MAX_SEPFILES];
 extern char szWindowText[6][1000];
-extern char szFilenameDate[16];				// PH: Global buffer for date as filename
 
 BYTE message_color[MAX_STR_LEN+1];			// buffer for filter colors
 BYTE messageitems_colors[7];				// buffer for message items colors
@@ -577,8 +576,6 @@ void ConvertGroupcall(int groupbit, char *vtype, int capcode, int fragmentNumber
 
 			strcpy(Current_MSG[MSG_TYPE], " GROUP ");
 
-			CreateDateFilename("", NULL);		// Get current date to use as filename
-
 			for (int nCapcode=1; nCapcode <= aGroupCodes[groupbit][CAPCODES_INDEX]; nCapcode++)
 			{
 				if (aGroupCodes[groupbit][nCapcode] == 9999999) strcpy(Current_MSG[MSG_CAPCODE], "???????");
@@ -965,18 +962,18 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 			if (Profile.filters[iMatch].directory_id > 0)
 			{
 				unsigned int nextHit = Profile.filters[iMatch].hitcounter;
-				for (FILTERLIST::const_iterator filter = Profile.filters.begin();
-					filter != Profile.filters.end(); ++filter)
-					if (filter->directory_id == Profile.filters[iMatch].directory_id)
-						nextHit = (std::max)(nextHit, filter->hitcounter);
+				for (FILTERLIST::const_iterator entry = Profile.filters.begin();
+					entry != Profile.filters.end(); ++entry)
+					if (entry->directory_id == Profile.filters[iMatch].directory_id)
+						nextHit = (std::max)(nextHit, entry->hitcounter);
 				++nextHit;
-				for (FILTERLIST::iterator filter = Profile.filters.begin();
-					filter != Profile.filters.end(); ++filter)
+				for (FILTERLIST::iterator entry = Profile.filters.begin();
+					entry != Profile.filters.end(); ++entry)
 				{
-					if (filter->directory_id != Profile.filters[iMatch].directory_id) continue;
-					filter->hitcounter = nextHit;
-					memcpy(filter->lasthit_time, Current_MSG[MSG_TIME], 8);
-					memcpy(filter->lasthit_date, Current_MSG[MSG_DATE], 8);
+					if (entry->directory_id != Profile.filters[iMatch].directory_id) continue;
+					entry->hitcounter = nextHit;
+					memcpy(entry->lasthit_time, Current_MSG[MSG_TIME], 8);
+					memcpy(entry->lasthit_date, Current_MSG[MSG_DATE], 8);
 				}
 			}
 			else
@@ -1391,7 +1388,7 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 							display_show_strV2(pPane, szFragment);
 						}
 
-						for (int j=PaneCurrentPosition(pPane); j<iItemPositions[MSG_CAPCODE]; j++)
+						for (int column=PaneCurrentPosition(pPane); column<iItemPositions[MSG_CAPCODE]; column++)
 						{
 							display_show_strV2(pPane, " ");
 						}
@@ -1466,17 +1463,13 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 			}
 		}
 
-		if (!iConvertingGroupcall)
-		{
-			CreateDateFilename("", NULL);	// Get current date to use as filename
-		}
-
 		if (Profile.logfile_enabled && bMONITOR && !pLogFile)
 		{
-			LogFileHandling(MONITOR, szFilename, OPEN_FILE);
-
-			bNewFile = (!FileExists(szFilename)) ? true : false;
-			pLogFile = fopen(szFilename, "a");
+			if (LogFileHandling(MONITOR, szFilename, OPEN_FILE))
+			{
+				bNewFile = !FileExists(szFilename);
+				pLogFile = fopen(szFilename, "a");
+			}
 		}
 
 		if (pLogFile)
@@ -1514,10 +1507,8 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 
 			if (bFILTERED)
 			{
-				if (Profile.filterfile_enabled && !pFilterFile)
+				if (Profile.filterfile_enabled && !pFilterFile && LogFileHandling(FILTER, szFilename, OPEN_FILE))
 				{
-					LogFileHandling(FILTER, szFilename, OPEN_FILE);
-
 					bNewFile = (!FileExists(szFilename)) ? true : false;
 					pFilterFile = fopen(szFilename, "ab");
 					if (pFilterFile && bNewFile) WriteFilterCsvHeader(pFilterFile, Profile.ColFilterfile);
@@ -1527,9 +1518,9 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 
 			if (Profile.filters[iMatch].sep_filterfile_en && Profile.filters[iMatch].sep_filterfiles)
 			{
-				for (int k=0; k<Profile.filters[iMatch].sep_filterfiles; k++)
+				for (int fileIndex=0; fileIndex<Profile.filters[iMatch].sep_filterfiles; fileIndex++)
 				{
-					LogFileHandling(SEPARATE+k, szSepfilenames[CURRENT], OPEN_FILE);
+					if (!LogFileHandling(SEPARATE+fileIndex, szSepfilenames[CURRENT], OPEN_FILE)) continue;
 					const bool separateNewFile = !FileExists(szSepfilenames[CURRENT]);
 
 					for (iSepfile=1; iSepfile<MAX_SEPFILES; iSepfile++)
@@ -1758,12 +1749,10 @@ void multipart_message_reassembly_reset(void)
 
 char LogFileHandling(int file, char *szFileName, int action)
 {
-	int  i=1, UseDate=0;
+	int UseDate=0;
 	char filename[MAX_PATH] = "";	// Temp buffer for setting filenames
 	char ext[8] = "";				// Temp buffer for file extension
 	
-	CreateDateFilename("", NULL);	// TEST/TEMP
-
 	if (action == OPEN_FILE)
 	{
 		switch (file)
@@ -1797,22 +1786,13 @@ char LogFileHandling(int file, char *szFileName, int action)
 
 		if (!FileExists(Profile.LogfilePath)) CreateDirectory(Profile.LogfilePath, NULL);
 
-		const bool hasPrefix = strstr(filename, "\\") == NULL;
 		if (UseDate)
 		{
-			_snprintf_s(szFileName, MAX_PATH, _TRUNCATE, hasPrefix ? "%s\\%s%s" : "%s%s",
-				hasPrefix ? Profile.LogfilePath : szFilenameDate,
-				hasPrefix ? szFilenameDate : ext,
-				hasPrefix ? ext : "");
+			char datedName[16];
+			CreateDateFilename(datedName, ext);
+			return pdw::legacy::LogPath(Profile.LogfilePath, szPath, datedName, szFileName, MAX_PATH);
 		}
-		else
-		{
-			_snprintf_s(szFileName, MAX_PATH, _TRUNCATE, hasPrefix ? "%s\\%s" : "%s",
-				hasPrefix ? Profile.LogfilePath : filename,
-				hasPrefix ? filename : "");
-		}
-
-		return(*szFileName);
+		return pdw::legacy::LogPath(Profile.LogfilePath, szPath, filename, szFileName, MAX_PATH);
 	}
 	else // if (action == CLOSE_FILES)
 	{
@@ -1827,12 +1807,12 @@ char LogFileHandling(int file, char *szFileName, int action)
 			pFilterFile = NULL;
 		}
 
-		for (int i=0; i<MAX_SEPFILES; i++)
+		for (int fileIndex=0; fileIndex<MAX_SEPFILES; fileIndex++)
 		{
-			if (pSepFilterFiles[i])
+			if (pSepFilterFiles[fileIndex])
 			{
-				fclose(pSepFilterFiles[i]);
-				pSepFilterFiles[i] = NULL;
+				fclose(pSepFilterFiles[fileIndex]);
+				pSepFilterFiles[fileIndex] = NULL;
 			}
 		}
 		return(FALSE);
@@ -2279,14 +2259,14 @@ void ActivateCommandFile()
     else strcpy_s(szWindowText[5], "Command action failed to start");
 }
 
-void CollectLogfileLine(char *columns, bool filter)
+void CollectLogfileLine(char *columns, bool filtered)
 {
     extern int FLEX_9;
     std::size_t spacing = 0;
     szLogFileLine = pdw::legacy::LogLine(CurrentMessageFields(), columns,
         Profile.monitor_acars != 0, Profile.monitor_mobitex != 0,
-        Profile.Linefeed != 0, filter, Profile.monitor_paging && FLEX_9 > 25, spacing);
-    iLabelspace_Logfile[filter ? FILTER : MONITOR] = static_cast<int>(spacing);
+        Profile.Linefeed != 0, filtered, Profile.monitor_paging && FLEX_9 > 25, spacing);
+    iLabelspace_Logfile[filtered ? FILTER : MONITOR] = static_cast<int>(spacing);
 }
 
 
@@ -2392,22 +2372,18 @@ void display_showmo(int mode)
 } // end of display_showmo()
 
 
-void CreateDateFilename(char *ext, SYSTEMTIME *yesterday)
+void CreateDateFilename(char (&destination)[16], const char* extension, const SYSTEMTIME* previous)
 {
 	SYSTEMTIME now;
-	char *months[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+	static const char* const months[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
 						"JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
 
-	if (yesterday) now=*yesterday;
+	if (previous) now = *previous;
 	else GetLocalTime(&now);
 
-	if (Profile.MonthNumber)
-	{
-		 sprintf(szFilenameDate, "%02d%02d%02d%s", now.wYear % 100, now.wMonth, now.wDay, ext);
-	}
-	else sprintf(szFilenameDate, "%02d%s%02d%s", now.wYear % 100, months[now.wMonth-1], now.wDay, ext);
-
-	return;
+	if (Profile.MonthNumber || !now.wMonth || now.wMonth > 12)
+		sprintf_s(destination, "%02d%02d%02d%s", now.wYear % 100, now.wMonth, now.wDay, extension);
+	else sprintf_s(destination, "%02d%s%02d%s", now.wYear % 100, months[now.wMonth - 1], now.wDay, extension);
 }
 
 

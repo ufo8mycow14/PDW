@@ -1065,10 +1065,10 @@ namespace
 		browse.lParam = reinterpret_cast<LPARAM>(path);
 		PIDLIST_ABSOLUTE item = SHBrowseForFolderA(&browse);
 		if (!item) return false;
-		char selected[MAX_PATH];
-		const bool ok = SHGetPathFromIDListA(item, selected) != FALSE;
+		char selectedFolder[MAX_PATH];
+		const bool ok = SHGetPathFromIDListA(item, selectedFolder) != FALSE;
 		CoTaskMemFree(item);
-		if (ok) CopyText(path, pathSize, selected);
+		if (ok) CopyText(path, pathSize, selectedFolder);
 		return ok;
 	}
 }

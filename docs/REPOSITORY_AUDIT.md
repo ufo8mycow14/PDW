@@ -1,6 +1,6 @@
 # Repository file audit
 
-## v6.0.0 native candidate — 12 December 2026
+## v6.0.0 native candidate — 13 December 2026
 
 The scope is the maintained source index, not build outputs, unrelated local
 analysis scripts, recordings, installed profiles or historical release trees.
@@ -36,6 +36,50 @@ parity, wrong timing, excess damage, disabled mode, invalid block or reset.
 `dashboard-window` checks ownership and waits for the nested page to be ready
 before using dynamic control handles. Neither change adds an endpoint or
 requires a new service. The release package still requires a clean checkout.
+
+### Receiver timing and log destinations
+
+The live snapshot used to read the clock before reading two worker timestamps.
+Replaying the arithmetic with a worker event 16 ms later reported an age of
+4,294,967,280 ms. That was enough to look idle even when the row was new.
+This reproduces the arithmetic, not a measured on-air loss. Timestamps are
+now atomic 64-bit uptime values; the snapshot samples the clock last. The
+existing age fields clamp at the 32-bit maximum. Both `rtl-tcp-core` targets
+check missing and newer observations, the exact quiet threshold, USB cadence
+across the 32-bit boundary and a long stall across a complete wrap.
+
+A synthetic separate-log path required 30 bytes including its terminator. The
+old dialog reused the 16-byte shared date buffer. Dialogs and the output path
+now share a checked resolver. A bare name uses the configured log folder;
+a relative subdirectory uses the application folder. An absolute or UNC
+path is not prefixed. `legacy-message-safety` checks those cases, a 259-byte
+path, overflow, empty names and missing buffers on both architectures. Failed
+resolution cannot leave a partial path open for output. The validation probe
+can only remove the new file it created, not a replacement at the same path.
+No synthetic test establishes access to an operator's chosen directory.
+
+`dashboard-window` reproduced a second failure: the monitor editor reset
+the saved filename to empty at the end of initialisation. It now restores the
+name and validates only an enabled, fixed log. In both themes the test rejects
+a 257-character entry, accepts a valid one, reopens it, disables logging and
+checks that the existing file is unchanged. Filter log settings are committed
+under the decoder lock only after validation. Date formatting no longer
+writes shared storage or runs on every message when a fixed log is open.
+
+### Windows static checks
+
+The 13 December MSVC v143 `/analyze` pass used fresh x64 and Win32 build
+directories with tests and both optional device smoke targets. The builds
+overlapped fixes and are not immutable release builds. Reanalysis of the
+changed compilation units produced no diagnostics after initialising the date
+buffers, removing shadowed names, changing the SMTP health clock, reducing
+fixture stack use, carrying the declared allocation contracts into the test
+allocator and checking the embedded update resource before each operation.
+The first full builds also reported C28159 on the existing `GetVersionEx`
+call in `utils/Ostype.cpp`. This deprecation advisory remains. The legacy
+classification affects serial slicer configuration. Replacing it needs a
+separate compatibility test, not a suppressed warning. This analysis is
+not a substitute for the clean release builds, CodeQL or hardware testing.
 
 ### Receiver and updater follow-up
 
@@ -88,13 +132,14 @@ Block-header recovery is independent of body repair. Tests reject a corrected
 frame information word, an unreadable address or vector, a bad extent, a
 wrong body checksum, a body requiring another repair and Group Mode. No new
 dependency, destination, record field or incoming endpoint was introduced.
-The diagnostic reader requests 2 KiB to accommodate growing counters. The
-publisher also accepts the older 1 KiB observer used by the idle-IQ test.
+The diagnostic reader and idle-IQ regression request 2 KiB to accommodate
+growing counters. The publisher retains the 1 KiB fallback for older readers
+when the complete response fits.
 
-Both incremental MSVC `/analyze` builds reported 15 C6244, five C6246 and
-11 C28159 diagnostics each, none on the changed lines. These shadowing and
-clock-API advisories remain in the surrounding legacy code. An incremental
-analysis does not establish that unrelated code has become warning-free.
+Both earlier incremental MSVC `/analyze` builds reported 15 C6244, five C6246
+and 11 C28159 diagnostics each. The 13 December receiver, logging, printing
+and backup changes cleared those shadowing and clock advisories on the
+recompiled units. That is not a full-project warning count.
 
 ### Adjacent frame information and clipped bodies
 
@@ -181,6 +226,24 @@ modulated IQ and require the original numbered message exactly once. One
 repaired pair counts as one fragment. A K match withheld on conflict does
 not count as a pass. These measurements do not cover absent transmissions,
 arbitrary error distributions or on-air character accuracy.
+
+The additional matcher test precomputes all 4,960 candidate lists per word
+and tests their full Cartesian product. The synthetic originals are known.
+An independent count grouped the masks by BCH syndrome (992 sets of five),
+then matched their changes in octet sum and printable character sum. The
+native x64 and Win32 `MatchTriples` results agreed with those counts:
+
+| Word pair | K alone exact | Exact after S tie-break | Withheld | Wrong |
+| --- | ---: | ---: | ---: | ---: |
+| Expected final fragment | 21,511,207 | 24,582,429 | 19,171 | 0 |
+| Numbered part 2 | 21,649,995 | 24,564,715 | 36,885 | 0 |
+| Numbered part 1 | 21,457,190 | 24,555,722 | 45,878 | 0 |
+| Total per architecture | 64,618,392 | 73,702,866 | 101,934 | 0 |
+
+That is 9,084,474 additional exact pairs out of 73,804,800 combinations,
+for these positions, payloads and error weights only. The smaller rotated
+sample above also exercises `InspectAlpha`, including its trust and timing
+requirements. The two tests overlap and are not independent transmissions.
 
 ### File-transfer snapshots and transport
 

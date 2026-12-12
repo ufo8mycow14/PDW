@@ -71,6 +71,11 @@ queue service:
 The maintained POCSAG and FLEX regression tests must also pass unchanged in
 both architectures.
 
+`rtl-tcp-core` checks the 64-bit receiver clock across the former 32-bit
+rollover. `iqAgeMs` and `rowAgeMs` remain unsigned millisecond fields and
+saturate at 4,294,967,295. A zero age can mean no observation yet; use
+`iqSeen` and `rows` to distinguish it from a fresh observation.
+
 ## Physical soak procedure
 
 1. Start from an isolated copy approved by the independent reviewer. Warm up

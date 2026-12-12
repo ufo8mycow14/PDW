@@ -414,7 +414,6 @@ char szTEMP[MAX_STR_LEN];			// Global temporary buffer
 
 int iDuplicateFilter=0;
 
-char szFilenameDate[16];			// PH: Global buffer for date as filename
 char szDebugStarted[32];			// PH: Time and date when PDW has been started
 
 char szWindowText[6][1000];			// [0] = PDW version
@@ -3751,6 +3750,19 @@ BOOL FAR PASCAL SystemTrayDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 }
 
 
+static bool ReadLogName(HWND dialog, int control, char* destination, int capacity)
+{
+	const HWND field = GetDlgItem(dialog, control);
+	if (!field || GetWindowTextLengthA(field) >= capacity)
+	{
+		MessageBoxA(dialog, "Choose a shorter filename or set the log folder in General Options.", "PDW Logging", MB_ICONERROR);
+		SetFocus(field);
+		return false;
+	}
+	GetDlgItemTextA(dialog, control, destination, capacity);
+	return true;
+}
+
 // This deals with logfile dialog box options.
 BOOL FAR PASCAL LogFileDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
@@ -3761,9 +3773,8 @@ BOOL FAR PASCAL LogFileDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPara
 	int i, enabled, date;
 	FILE *pFileLog = NULL;
 	char temp_logfile[MAX_PATH]="";
-	char tmp_message[128];				// PH : Buffer for errormessages
 
-	CreateDateFilename(".log", NULL);	// PH: Create date for filename
+	char szFilenameDate[16]{};
 
 	switch (uMsg)
 	{
@@ -3774,6 +3785,10 @@ BOOL FAR PASCAL LogFileDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPara
 		// Check/uncheck the 'use date as filename checkbox'.
 		CheckDlgButton(hDlg, IDC_LOGFILEEN,   Profile.logfile_enabled);
 		CheckDlgButton(hDlg, IDC_LOGFILEDATE, Profile.logfile_use_date);
+		CreateDateFilename(szFilenameDate, ".log");
+		SetDlgItemText(hDlg, IDC_LOGFILE, Profile.logfile_use_date ? szFilenameDate : Profile.logfile);
+		for (i=1; i<=7; i++)
+			CheckDlgButton(hDlg, IDC_LOGCOLUMN+i, strchr(Profile.ColLogfile, '0'+i) != 0);
 
 		if (Profile.monitor_mobitex)
 		{
@@ -3800,22 +3815,8 @@ BOOL FAR PASCAL LogFileDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPara
 		EnableWindow(GetDlgItem(hDlg, IDC_LOGFILE),     enabled && !date);
 		EnableWindow(GetDlgItem(hDlg, IDC_LOGBROWSE),   enabled && !date);
 
-		if (date)
-		{
-			SetDlgItemText(hDlg, IDC_LOGFILE, szFilenameDate);
-		}
-		else if (Profile.logfile[0])
-		{
-			SetDlgItemText(hDlg, IDC_LOGFILE, Profile.logfile);
-		}
-
 		for (i=1; i<=7; i++)
-		{
 			EnableWindow(GetDlgItem(hDlg, IDC_LOGCOLUMN+i), enabled);
-			CheckDlgButton(hDlg, IDC_LOGCOLUMN+i, strchr(Profile.ColLogfile, '0'+i) != 0);
-		}
-
-		SetDlgItemText(hDlg, IDC_LOGFILE, date ? szFilenameDate : "");
 
 		break;
 
@@ -3855,6 +3856,11 @@ BOOL FAR PASCAL LogFileDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPara
 			case IDC_LOGFILEEN:
 			case IDC_LOGFILEDATE:
 
+			if (LOWORD(wParam) == IDC_LOGFILEDATE)
+			{
+				CreateDateFilename(szFilenameDate, ".log");
+				SetDlgItemText(hDlg, IDC_LOGFILE, IsDlgButtonChecked(hDlg, IDC_LOGFILEDATE) ? szFilenameDate : Profile.logfile);
+			}
 			SendMessage(hDlg, WM_WININICHANGE, NULL, 0L);
 
 			break;
@@ -3864,13 +3870,9 @@ BOOL FAR PASCAL LogFileDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPara
 				const int newLogEnabled = IsDlgButtonChecked(hDlg, IDC_LOGFILEEN);
 				const int newLogUseDate = IsDlgButtonChecked(hDlg, IDC_LOGFILEDATE);
 
-				GetDlgItemText(hDlg, IDC_LOGFILE, szFileLog, MAX_FILE_LEN+1);
-
-				if (!FileExists(szLogPathName)) CreateDirectory(szLogPathName, NULL);
-
-				// Check if filename is acceptable
-				if (!newLogUseDate)
+				if (newLogEnabled && !newLogUseDate)
 				{
+					if (!ReadLogName(hDlg, IDC_LOGFILE, szFileLog, sizeof(szFileLog))) return FALSE;
 					if (!szFileLog[0])
 					{
 						MessageBox(hDlg,"You haven't entered a file name!","PDW Logfile",MB_ICONERROR);
@@ -3883,27 +3885,17 @@ BOOL FAR PASCAL LogFileDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPara
 					if (stricmp(szFileLog, Profile.filterfile) == 0)
 					{
 						SetDlgItemText(hDlg, IDC_LOGFILE, "");
-						sprintf(tmp_message, "Logfile can't be same as Filterfile!\n( %s )", szFileLog);
-						MessageBox(hDlg, tmp_message, "PDW Logfile",MB_ICONERROR);
+						MessageBox(hDlg, "Choose a different file from the filter log.", "PDW Logfile", MB_ICONERROR);
 						SendDlgItemMessage(hDlg,  IDC_LOGFILE, EM_SETSEL, 0, -1);
 						SetFocus(GetDlgItem(hDlg, IDC_LOGFILE));
 						return (FALSE);
 					}
 
-					if (strstr(szFileLog, "\\") != 0)
+					if (!FileExists(Profile.LogfilePath)) CreateDirectory(Profile.LogfilePath, NULL);
+					if (!pdw::legacy::LogPath(Profile.LogfilePath, szPath, szFileLog, temp_logfile, sizeof(temp_logfile)) ||
+						!(pFileLog = fopen(temp_logfile, "a")))
 					{
-						if (szFileLog[1] == ':')
-						{
-							strcpy(temp_logfile, szFileLog); // Full path
-						}
-						else _snprintf_s(temp_logfile, sizeof(temp_logfile), _TRUNCATE, "%s\\%s", szPath, szFileLog);
-					}
-					else _snprintf_s(temp_logfile, sizeof(temp_logfile), _TRUNCATE, "%s\\%s", szLogPathName, szFileLog);
-
-					if (!(pFileLog = fopen(temp_logfile, "a")))
-					{
-						sprintf(tmp_message, "Error opening logfile!\n( %s )", szFileLog);
-						MessageBox(hDlg, tmp_message, "PDW Logfile",MB_ICONERROR);
+						MessageBox(hDlg, "Cannot open the log. Check the path length and folder permissions.", "PDW Logfile", MB_ICONERROR);
 						SetFocus(GetDlgItem(hDlg, IDC_LOGFILE));
 						return (FALSE);
 					}
@@ -3919,7 +3911,7 @@ BOOL FAR PASCAL LogFileDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPara
 					}
 					Profile.logfile_enabled = newLogEnabled;
 					Profile.logfile_use_date = newLogUseDate;
-					strcpy(Profile.logfile, newLogUseDate ? "" : szFileLog);
+					if (newLogEnabled && !newLogUseDate) strcpy_s(Profile.logfile, szFileLog);
 					strcpy(Profile.ColLogfile, "");
 					if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+1)) strcat(Profile.ColLogfile, "1");
 					if (IsDlgButtonChecked(hDlg, IDC_LOGCOLUMN+2)) strcat(Profile.ColLogfile, "2");
@@ -7235,39 +7227,39 @@ void Copy_Filter_Fields(FILTER *out_filter, const FILTER& in_filter)
 } // end of Copy_Filter_Fields()
 
 
-void BuildFilterString(char *temp_str, const FILTER& filter)
+void BuildFilterString(char *temp_str, const FILTER& rule)
 {
 	PdwSignalDecoderStateGuard filterSnapshot;
 	char *filter_types[7] = {"UNUSED", "FLEX","POCSAG","TEXT","ERMES ","ACARS ", "MOBITX"};
 	char *wave_names[11]  = {"Default","Sound-0","Sound-1","Sound-2","Sound-3","Sound-4",
 									   "Sound-5","Sound-6","Sound-7","Sound-8","Sound-9"};
 
-	strcpy(temp_str, filter_types[filter.type]);
+	strcpy(temp_str, filter_types[rule.type]);
 
-	if (filter.type == ACARS_FILTER) strcat(temp_str, " ");
+	if (rule.type == ACARS_FILTER) strcat(temp_str, " ");
 	
 	strcat(temp_str, " ");
-	strcat(temp_str, filter.capcode[0] ? filter.capcode : "         ");
+	strcat(temp_str, rule.capcode[0] ? rule.capcode : "         ");
 
-	const size_t filterCapcodeLength = strlen(filter.capcode);
-	if ((filter.type == MOBITEX_FILTER) && filterCapcodeLength >= 1 &&
-		filter.capcode[filterCapcodeLength-1] == 'X')
+	const size_t filterCapcodeLength = strlen(rule.capcode);
+	if ((rule.type == MOBITEX_FILTER) && filterCapcodeLength >= 1 &&
+		rule.capcode[filterCapcodeLength-1] == 'X')
 	{
 		temp_str[strlen(temp_str)-2] = '\0';
 	}
-	else if ((filter.type == POCSAG_FILTER) && filterCapcodeLength >= 2 &&
-		filter.capcode[filterCapcodeLength-2] == '-')
+	else if ((rule.type == POCSAG_FILTER) && filterCapcodeLength >= 2 &&
+		rule.capcode[filterCapcodeLength-2] == '-')
 	{
 		temp_str[strlen(temp_str)-2] = '\0';
 	}
 
-	if (filter.reject)
+	if (rule.reject)
 	{
 		strcat(temp_str, " | REJECT");
-		if (filter.text[0] && !filter.capcode[0])
+		if (rule.text[0] && !rule.capcode[0])
 		{
 			strcat(temp_str, " | \"");
-			strcat(temp_str, filter.text);
+			strcat(temp_str, rule.text);
 			strcat(temp_str, "\"");
 		}
 		return;
@@ -7276,34 +7268,34 @@ void BuildFilterString(char *temp_str, const FILTER& filter)
 	if (Profile.FilterWindowExtra)
 	{
 		strcat(temp_str, " | ");
-		strcat(temp_str, filter.cmd_enabled ? "CMD" : "cmd");
+		strcat(temp_str, rule.cmd_enabled ? "CMD" : "cmd");
 		strcat(temp_str, " | ");
-		strcat(temp_str, filter.label_enabled ? "LAB" : "lab");
+		strcat(temp_str, rule.label_enabled ? "LAB" : "lab");
 		strcat(temp_str, " | ");
-		strcat(temp_str, filter.sep_filterfile_en ? "SEP" : "sep");
+		strcat(temp_str, rule.sep_filterfile_en ? "SEP" : "sep");
 		strcat(temp_str, " | ");
 
-		if (filter.monitor_only)
+		if (rule.monitor_only)
 		{
-			strcat(temp_str, filter.wave_number ? "M-ONLY " : "NoSound");
+			strcat(temp_str, rule.wave_number ? "M-ONLY " : "NoSound");
 		}
 		else
 		{
-			strcat(temp_str, (filter.wave_number < 0 || filter.wave_number > 10) ?
-				"NoSound" : wave_names[filter.wave_number]);
+			strcat(temp_str, (rule.wave_number < 0 || rule.wave_number > 10) ?
+				"NoSound" : wave_names[rule.wave_number]);
 		}
 	}
 
-	if (filter.label[0])
+	if (rule.label[0])
 	{
 		strcat(temp_str, " | ");
-		strcat(temp_str, filter.label);
+		strcat(temp_str, rule.label);
 	}
 
-	if (filter.text[0])
+	if (rule.text[0])
 	{
 		strcat(temp_str, " | \"");
-		strcat(temp_str, filter.text);
+		strcat(temp_str, rule.text);
 		strcat(temp_str, "\"");
 	}
 	return;
@@ -7899,14 +7891,14 @@ BOOL FAR PASCAL FilterOptionsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 	OPENFILENAME ofn = {0};
 	char szFileFilter[FILTER_FILE_LEN+1], szFileTitle[256], szFileFilterExt[5]="flt";
 	char szFileCmd[MAX_FILE_LEN+1], szCmdArgs[MAX_FILE_LEN+1];
-	char tmp_message[256];			// PH: Buffer for error messages
 	char temp_filename[MAX_PATH]="";
 	char temp[MAX_FILE_LEN+1];
 	int  i, state, date_state, cmd_state, index;
 
 	FILE *pFileFilter = NULL;
 
-	CreateDateFilename(".flt", NULL);		// PH: Create date for filename
+	char szFilenameDate[16]{};
+	CreateDateFilename(szFilenameDate, ".csv");
 
 	switch (uMsg)
 	{
@@ -8031,7 +8023,7 @@ BOOL FAR PASCAL FilterOptionsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 
 			EnableWindow(GetDlgItem(hDlg, IDC_FILTERFILEDATE), state);
 
-			SetDlgItemText(hDlg, IDC_FILTERFILE, (state && date_state) ? szFilenameDate : "");
+			SetDlgItemText(hDlg, IDC_FILTERFILE, date_state ? szFilenameDate : Profile.filterfile);
 
 			if (state)
 			{
@@ -8084,7 +8076,7 @@ BOOL FAR PASCAL FilterOptionsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 			EnableWindow(GetDlgItem(hDlg, IDC_FILTERFILE),   !state);
 			EnableWindow(GetDlgItem(hDlg, IDC_FILTERBROWSE), !state);
 
-			SetDlgItemText(hDlg, IDC_FILTERFILE, state ? szFilenameDate : "");
+			SetDlgItemText(hDlg, IDC_FILTERFILE, state ? szFilenameDate : Profile.filterfile);
 
 			break;
 
@@ -8094,17 +8086,8 @@ BOOL FAR PASCAL FilterOptionsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 
 			if (state)
 			{
-				strcpy(tmp_message, "Syntax :\n\n");
-				strcat(tmp_message, "%1 : Capcode\n");
-				strcat(tmp_message, "%2 : Time\n");
-				strcat(tmp_message, "%3 : Date\n");
-				strcat(tmp_message, "%4 : Mode\n");
-				strcat(tmp_message, "%5 : Type\n");
-				strcat(tmp_message, "%6 : Bitrate\n");
-				strcat(tmp_message, "%7 : Message\n");
-				strcat(tmp_message, "%8 : Label");
-
-				MessageBox(hDlg, tmp_message, "PDW Command file arguments", MB_ICONINFORMATION);
+				MessageBox(hDlg, "Syntax :\n\n%1 : Capcode\n%2 : Time\n%3 : Date\n%4 : Mode\n"
+					"%5 : Type\n%6 : Bitrate\n%7 : Message\n%8 : Label", "PDW Command file arguments", MB_ICONINFORMATION);
 			}
 
 			EnableWindow(GetDlgItem(hDlg, IDC_FILTERCMDBROWSE), state);
@@ -8160,13 +8143,12 @@ BOOL FAR PASCAL FilterOptionsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 
 			case IDOK:
 
-			GetDlgItemText(hDlg, IDC_FILTERFILE, szFileFilter, FILTER_FILE_LEN+1);
-
 			state = IsDlgButtonChecked(hDlg, IDC_FILTERFILEEN);
 			date_state = IsDlgButtonChecked(hDlg, IDC_FILTERFILEDATE);
 
 			if (state && !date_state)
 			{
+				if (!ReadLogName(hDlg, IDC_FILTERFILE, szFileFilter, FILTER_FILE_LEN+1)) return FALSE;
 				if (!szFileFilter[0])
 				{
 					MessageBox(hDlg,"You haven't entered a file name!","PDW Filterfile",MB_ICONERROR);
@@ -8177,42 +8159,26 @@ BOOL FAR PASCAL FilterOptionsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 				{
 					if (Need_Ext(szFileFilter) && strlen(szFileFilter) + 4 < sizeof(szFileFilter))
 						strcat(szFileFilter,".flt");
-					if (!FileExists(szLogPathName)) CreateDirectory(szLogPathName, NULL);
+					if (!FileExists(Profile.LogfilePath)) CreateDirectory(Profile.LogfilePath, NULL);
 				}
 
-				if (strcmp(szFileFilter, Profile.logfile) == 0)
+				if (stricmp(szFileFilter, Profile.logfile) == 0)
 				{
-					sprintf(tmp_message, "Filterfile can't be same as Logfile!\n( %s )", szFileFilter);
-					MessageBox(hDlg, tmp_message, "PDW Filterfile",MB_ICONERROR);
+					MessageBox(hDlg, "Choose a different file from the monitor log.", "PDW Filterfile", MB_ICONERROR);
 					SendDlgItemMessage(hDlg,  IDC_FILTERFILE, EM_SETSEL, 0, -1);
 					SetFocus(GetDlgItem(hDlg, IDC_FILTERFILE));
 					return (FALSE);
 				}
 
-				if (strstr(szFileFilter, "\\") != 0)
+				if (!pdw::legacy::LogPath(Profile.LogfilePath, szPath, szFileFilter, temp_filename, sizeof(temp_filename)) ||
+					!(pFileFilter = fopen(temp_filename, "a")))
 				{
-					if (szFileFilter[1] == ':')
-					{
-						strcpy(temp_filename, szFileFilter); // Full path
-					}
-					else sprintf(temp_filename, "%s\\%s", szPath, szFileFilter);
-				}
-				else sprintf(temp_filename, "%s\\%s", szLogPathName, szFileFilter);
-
-				if ((pFileFilter = fopen(temp_filename, "a")) == NULL)
-				{
-					sprintf(tmp_message, "Error opening filterfile!\n( %s )", szFileFilter);
-					MessageBox(hDlg, tmp_message, "PDW Filterfile",MB_ICONERROR);
+					MessageBox(hDlg, "Cannot open the filter log. Check the path length and folder permissions.", "PDW Filterfile", MB_ICONERROR);
 					SetFocus(GetDlgItem(hDlg, IDC_FILTERFILE));
 					return (FALSE);
 				}
-				else
-				{
-					strcpy(Profile.filterfile, szFileFilter);
-					fclose(pFileFilter);
-				}
+				fclose(pFileFilter);
 			}
-			else strcpy(Profile.filterfile, "");
 
 			// Command file stuff
 			GetDlgItemText(hDlg, IDC_FILTERCMDFILE, szFileCmd, MAX_FILE_LEN+1);
@@ -8245,6 +8211,7 @@ BOOL FAR PASCAL FilterOptionsDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 				if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+6)) strcat(Profile.ColFilterfile, "6");
 				if (IsDlgButtonChecked(hDlg, IDC_FILTERLOGCOLUMN+7)) strcat(Profile.ColFilterfile, "7");
 
+				if (state && !date_state) strcpy_s(Profile.filterfile, szFileFilter);
 				Profile.filterfile_enabled  = state;
 				Profile.filterfile_use_date = date_state;
 
@@ -8291,7 +8258,7 @@ BOOL FAR PASCAL FilterEditDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 	static char *types[6] = { "FLEX Capcode", "POCSAG Riccode", "TEXT",
 							  "ERMES Address","ACARS Reg.no", "Mobitex MAN" };
 
-	static char *label_colors[18] = { "Default",   "Yellow",   "Red",     "Orange",    "Light Blue",
+	static char *labelColorNames[18] = { "Default",   "Yellow",   "Red",     "Orange",    "Light Blue",
 									  "Cyan",      "White",    "Green",   "Gray",      "Brown",
 									  "Light Cyan","Blue",     "Magenta", "Sea Green", "Pink",
 									  "Ice Blue",  "Turqoise", "Don't Change"};
@@ -8323,8 +8290,6 @@ BOOL FAR PASCAL FilterEditDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 		 szFileTitle[256],
 		 szFileFilterExt[5]="txt",
 		 szFilterEditHelpText[128];
-
-	FILE *pSepFile = NULL;
 
 	OPENFILENAME ofn = {0};
 
@@ -8531,30 +8496,31 @@ BOOL FAR PASCAL FilterEditDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 		{
 			LPDRAWITEMSTRUCT lpdis = (LPDRAWITEMSTRUCT) lParam;		// item-drawing information 
 			UINT idCtl = (UINT) wParam;								// control identifier 
-			RECT rect  = lpdis->rcItem ;
+			RECT itemBounds  = lpdis->rcItem ;
 
 			if (idCtl != IDC_FILTERLABELCOLOR) break;
+			if (lpdis->itemID >= _countof(labelColorNames)) return TRUE;
 
 			if (lpdis->itemAction == ODA_DRAWENTIRE)
 			{
-				FillRect(lpdis->hDC, &rect, hb = CreateSolidBrush(Profile.color_background)) ;
+				FillRect(lpdis->hDC, &itemBounds, hb = CreateSolidBrush(Profile.color_background)) ;
 				DeleteObject(hb) ;
 				SetBkColor(lpdis->hDC, Profile.color_background) ;
 				SetTextColor(lpdis->hDC, GetColorRGB(COLOR_FILTERLABEL+lpdis->itemID));
-				DrawText(lpdis->hDC,label_colors[lpdis->itemID], strlen(label_colors[lpdis->itemID]), &rect, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+				DrawText(lpdis->hDC,labelColorNames[lpdis->itemID], strlen(labelColorNames[lpdis->itemID]), &itemBounds, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
 				if (lpdis->itemState == ODS_SELECTED)
 				{
-					DrawFocusRect(lpdis->hDC, &rect) ;
+					DrawFocusRect(lpdis->hDC, &itemBounds) ;
 				}
 				if (lpdis->itemState == ODS_FOCUS)
 				{
-					DrawFocusRect(lpdis->hDC, &rect) ;
+					DrawFocusRect(lpdis->hDC, &itemBounds) ;
 				}
 			}
 			if (lpdis->itemAction == ODA_SELECT)
 			{
-				DrawFocusRect(lpdis->hDC, &rect) ;
+				DrawFocusRect(lpdis->hDC, &itemBounds) ;
 			}
 			return(TRUE);
 		}
@@ -8583,7 +8549,7 @@ BOOL FAR PASCAL FilterEditDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 
 			for (i=0; i< (multiple_edit ? 18 : 17); i++)	// Add/show list of colors.
 			{
-				SendDlgItemMessage(hDlg, IDC_FILTERLABELCOLOR, CB_ADDSTRING, 0, (LPARAM) (LPSTR) label_colors[i]);
+				SendDlgItemMessage(hDlg, IDC_FILTERLABELCOLOR, CB_ADDSTRING, 0, (LPARAM) (LPSTR) labelColorNames[i]);
 			}
 		}
 		else
@@ -9256,7 +9222,12 @@ BOOL FAR PASCAL FilterEditDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 						continue;
 					}
 
-					GetDlgItemText(hDlg, IDC_SEPFILTERFILE1+j, szFileFilter, FILTER_FILE_LEN+1);
+					if (!ReadLogName(hDlg, IDC_SEPFILTERFILE1+j, szFileFilter, FILTER_FILE_LEN+1)) return FALSE;
+					if (!szFileFilter[0] || (multiple_edit && !strcmp(szFileFilter, "Don't change")))
+					{
+						strcpy_s(tmp_sepfile[j], szFileFilter);
+						continue;
+					}
 
 					if (strstr(szFileFilter, ";") != 0)
 					{
@@ -9266,39 +9237,29 @@ BOOL FAR PASCAL FilterEditDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 						SendDlgItemMessage(hDlg, (IDC_SEPFILTERFILE1+j), EM_SETSEL, pos, pos+1);
 						return (FALSE);
 					}
-					else
+					if (Need_Ext(szFileFilter) && strlen(szFileFilter) + 4 <= FILTER_FILE_LEN)
+						strcat_s(szFileFilter, ".txt");
+					char destination[MAX_PATH]{};
+					if (!pdw::legacy::LogPath(Profile.LogfilePath, szPath, szFileFilter, destination, sizeof(destination)))
 					{
-						strcpy(szFilenameDate, "");
-
-						if (strstr(szFileFilter, "\\") != 0)
-						{
-							if (szFileFilter[1] == ':')
-							{
-								strcpy(szFilenameDate, szFileFilter); // Full path
-							}
-							else sprintf(szFilenameDate, "%s\\%s", szPath, szFileFilter);
-						}
-						else sprintf(szFilenameDate, "%s\\%s", szLogPathName, szFileFilter);
-
-						if (!FileExists(szLogPathName)) CreateDirectory(szLogPathName, NULL);
-
-						if (!FileExists(szFilenameDate))
-						{
-							if ((pSepFile = fopen(szFilenameDate, "a")) == NULL)
-							{
-								MessageBox(hDlg,"Error opening separate filter file!","PDW Separate Filterfile",MB_ICONERROR);
-								filter.sep_filterfile_en = 0;
-								SetFocus(GetDlgItem(hDlg, IDC_SEPFILTERFILE1));
-								return (FALSE);
-							}
-							else
-							{
-								fclose(pSepFile);
-								DeleteFile(szFilenameDate);
-							}
-						}
+						MessageBox(hDlg, "The separate log path is too long.", "PDW Separate Filterfile", MB_ICONERROR);
+						SetFocus(GetDlgItem(hDlg, IDC_SEPFILTERFILE1+j));
+						return FALSE;
 					}
-					strcpy(tmp_sepfile[j], szFileFilter);
+					if (!FileExists(Profile.LogfilePath)) CreateDirectory(Profile.LogfilePath, NULL);
+					if (!FileExists(destination))
+					{
+						const HANDLE probe = CreateFileA(destination, GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW,
+							FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+						if (probe == INVALID_HANDLE_VALUE)
+						{
+							MessageBox(hDlg, "Cannot create the separate log. Check the folder permissions.", "PDW Separate Filterfile", MB_ICONERROR);
+							SetFocus(GetDlgItem(hDlg, IDC_SEPFILTERFILE1+j));
+							return FALSE;
+						}
+						CloseHandle(probe);
+					}
+					strcpy_s(tmp_sepfile[j], szFileFilter);
 
 					if (j == 1)			// If we have 2 sepfiles
 					{
@@ -9426,10 +9387,7 @@ BOOL FAR PASCAL FilterEditDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 								{
 									if (strcmp(tmp_sepfile[j], "Don't change"))
 									{
-										if (Need_Ext(tmp_sepfile[j]) && tmp_sepfile[j][0] &&
-											strlen(tmp_sepfile[j]) + 4 <= FILTER_FILE_LEN)
-											strcat(tmp_sepfile[j],".txt");
-										strcpy(Profile.filters[index].sep_filterfile[j], tmp_sepfile[j]);
+										strcpy_s(Profile.filters[index].sep_filterfile[j], tmp_sepfile[j]);
 									}
 								}
 							}
@@ -10098,7 +10056,8 @@ BOOL FAR PASCAL MonStatDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPara
 	int state, date_state;
 	FILE *pFileLog = NULL;
 
-	CreateDateFilename(".st", NULL);
+	char szFilenameDate[16]{};
+	CreateDateFilename(szFilenameDate, ".st");
 
 	switch (uMsg)
 	{
@@ -10601,7 +10560,7 @@ BOOL GetPrivateProfileSettings(LPCTSTR lpszAppTitle, LPCTSTR lpszIniPathName, PP
 	GetPrivateProfileString(lpszAppTitle, TEXT("Color.MbSender"), "", color_str, 13, lpszIniPathName);
 	if (sscanf(color_str, "%d,%d,%d", &red, &green, &blue) == 3) pProfile->color_mb_sender = RGB(red, green, blue);
 
-	GetPrivateProfileString(lpszAppTitle, TEXT("LogFile"), "", pProfile->logfile, MAX_FILE_LEN, lpszIniPathName);
+	GetPrivateProfileString(lpszAppTitle, TEXT("LogFile"), "", pProfile->logfile, sizeof(pProfile->logfile), lpszIniPathName);
 	pProfile->logfile_enabled = (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("LogFileEnabled"), pProfile->logfile_enabled, lpszIniPathName);
 	pProfile->logfile_use_date = (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("LogFileUseDate"), pProfile->logfile_use_date, lpszIniPathName);
 
@@ -10873,7 +10832,7 @@ BOOL GetPrivateProfileSettings(LPCTSTR lpszAppTitle, LPCTSTR lpszIniPathName, PP
 	/***** Get Filter settings *****/
 
 	pProfile->filterfile_enabled = (INT) GetPrivateProfileInt("Filter", TEXT("FilterFileEnabled"), pProfile->filterfile_enabled, lpszIniPathName);
-	GetPrivateProfileString("Filter", TEXT("FilterFile"), "", pProfile->filterfile, FILTER_FILE_LEN, lpszIniPathName);
+	GetPrivateProfileString("Filter", TEXT("FilterFile"), "", pProfile->filterfile, FILTER_FILE_LEN+1, lpszIniPathName);
 	pProfile->filterfile_use_date = (INT) GetPrivateProfileInt("Filter", TEXT("FilterFileUseDate"), pProfile->filterfile_use_date, lpszIniPathName);
 	pProfile->filter_cmd_file_enabled = (INT) GetPrivateProfileInt("Filter", TEXT("FilterCmdFileEnabled"), pProfile->filter_cmd_file_enabled, lpszIniPathName);
 	GetPrivateProfileString("Filter", TEXT("FilterCmdFile"), "", pProfile->filter_cmd, MAX_FILE_LEN, lpszIniPathName);
@@ -10895,7 +10854,7 @@ bool ReadFilters(char *szFilters, PPROFILE pProfile, bool bNew)
 	bool bError=false;
 	int  i=0, pos, nLines=0, iFilterCount=0, iFilter=0;
 
-	FILTER filter = {};
+	FILTER importedRule = {};
 	auto copyQuotedField = [&szLine](int& position, char* destination,
 		size_t destinationSize) -> bool
 	{
@@ -10981,7 +10940,7 @@ bool ReadFilters(char *szFilters, PPROFILE pProfile, bool bNew)
 				}
 				else
 				{
-					ZeroMemory(&filter, sizeof(filter));
+					ZeroMemory(&importedRule, sizeof(importedRule));
 
 					for (int item=1; item<=FILTER_HITCOUNTER; item++, i=0)	// Loop trough items
 					{
@@ -10991,43 +10950,43 @@ bool ReadFilters(char *szFilters, PPROFILE pProfile, bool bNew)
 
 							switch (szLine[pos])
 							{
-								case '1': filter.type = FLEX_FILTER;	break;
-								case '2': filter.type = POCSAG_FILTER;	break;
-								case '3': filter.type = TEXT_FILTER;	break;
-								case '4': filter.type = ERMES_FILTER;	break;
-								case '5': filter.type = ACARS_FILTER;	break;
-								case '6': filter.type = MOBITEX_FILTER;	break;
-								default : filter.type = UNUSED_FILTER;	break;
+								case '1': importedRule.type = FLEX_FILTER;	break;
+								case '2': importedRule.type = POCSAG_FILTER;	break;
+								case '3': importedRule.type = TEXT_FILTER;	break;
+								case '4': importedRule.type = ERMES_FILTER;	break;
+								case '5': importedRule.type = ACARS_FILTER;	break;
+								case '6': importedRule.type = MOBITEX_FILTER;	break;
+								default : importedRule.type = UNUSED_FILTER;	break;
 							}
 							break;
 
 							case FILTER_CAPCODE:		// Get capcode
 
-							if (!copyQuotedField(pos, filter.capcode, sizeof(filter.capcode)))
+							if (!copyQuotedField(pos, importedRule.capcode, sizeof(importedRule.capcode)))
 							{
 								bError = true;
 								break;
 							}
 
 							// Convert 9-digit short addresses to 7-digits
-							if ((strlen(filter.capcode) == 9) && memcmp(filter.capcode, "00", 2) == 0)
+							if ((strlen(importedRule.capcode) == 9) && memcmp(importedRule.capcode, "00", 2) == 0)
 							{
-								if (CompareCapcodes(filter.capcode, "002101249") < 0)
-									memmove(filter.capcode, &filter.capcode[2], strlen(filter.capcode)-1);
+								if (CompareCapcodes(importedRule.capcode, "002101249") < 0)
+									memmove(importedRule.capcode, &importedRule.capcode[2], strlen(importedRule.capcode)-1);
 							}
 
 							break;
 
 							case FILTER_LABEL:			// Get label
 
-							if (!copyQuotedField(pos, filter.label, sizeof(filter.label)))
+							if (!copyQuotedField(pos, importedRule.label, sizeof(importedRule.label)))
 								bError = true;
 
 							break;
 
 							case FILTER_TEXT:			// Get text
 
-							if (!copyQuotedField(pos, filter.text, sizeof(filter.text)))
+							if (!copyQuotedField(pos, importedRule.text, sizeof(importedRule.text)))
 								bError = true;
 
 							break;
@@ -11036,8 +10995,8 @@ bool ReadFilters(char *szFilters, PPROFILE pProfile, bool bNew)
 
 							iTEMP = szLine[pos] - '0';
 
-							filter.reject		= (iTEMP & 0x01) != 0;
-							filter.monitor_only	= (iTEMP & 0x02) != 0;
+							importedRule.reject		= (iTEMP & 0x01) != 0;
+							importedRule.monitor_only	= (iTEMP & 0x02) != 0;
 
 							break;
 
@@ -11050,15 +11009,15 @@ bool ReadFilters(char *szFilters, PPROFILE pProfile, bool bNew)
 							}
 
 							szTEMP[i] = 0;
-							filter.wave_number = atoi(szTEMP);
-							if (filter.wave_number < -1 || filter.wave_number > 10)
-								filter.wave_number = -1;
+							importedRule.wave_number = atoi(szTEMP);
+							if (importedRule.wave_number < -1 || importedRule.wave_number > 10)
+								importedRule.wave_number = -1;
 
 							break;
 
 							case FILTER_CMD:		// Get cmd_enabled
 
-							filter.cmd_enabled = szLine[pos] - '0';
+							importedRule.cmd_enabled = szLine[pos] - '0';
 
 							break;
 
@@ -11073,10 +11032,10 @@ bool ReadFilters(char *szFilters, PPROFILE pProfile, bool bNew)
 							szTEMP[i] = 0;
 							iTEMP = atoi(szTEMP);
 
-							filter.label_enabled = iTEMP ? 1 : 0;
-							filter.label_color   = iTEMP ? iTEMP-1 : 0;
-							if (filter.label_color < 0 || filter.label_color > 16)
-								filter.label_color = 0;
+							importedRule.label_enabled = iTEMP ? 1 : 0;
+							importedRule.label_color   = iTEMP ? iTEMP-1 : 0;
+							if (importedRule.label_color < 0 || importedRule.label_color > 16)
+								importedRule.label_color = 0;
 
 							break;
 
@@ -11091,9 +11050,9 @@ bool ReadFilters(char *szFilters, PPROFILE pProfile, bool bNew)
 							szTEMP[i] = 0;
 							iTEMP = atoi(szTEMP);
 
-							filter.sep_filterfile_en   = (iTEMP & 0x01) != 0;
-							filter.smtp                = (iTEMP & 0x08) != 0;
-							filter.match_exact_msg     = (iTEMP & 0x10) != 0;
+							importedRule.sep_filterfile_en   = (iTEMP & 0x01) != 0;
+							importedRule.smtp                = (iTEMP & 0x08) != 0;
+							importedRule.match_exact_msg     = (iTEMP & 0x10) != 0;
 
 							break;
 							
@@ -11108,12 +11067,12 @@ bool ReadFilters(char *szFilters, PPROFILE pProfile, bool bNew)
 							{
 								char* separatorContext = NULL;
 								token = strtok_s(szSepfiles, ";", &separatorContext);
-								while (token && filter.sep_filterfiles < 3)
+								while (token && importedRule.sep_filterfiles < 3)
 								{
-									strncpy(filter.sep_filterfile[filter.sep_filterfiles], token,
-										sizeof(filter.sep_filterfile[0])-1);
-									filter.sep_filterfile[filter.sep_filterfiles][sizeof(filter.sep_filterfile[0])-1] = '\0';
-									filter.sep_filterfiles++;
+									strncpy(importedRule.sep_filterfile[importedRule.sep_filterfiles], token,
+										sizeof(importedRule.sep_filterfile[0])-1);
+									importedRule.sep_filterfile[importedRule.sep_filterfiles][sizeof(importedRule.sep_filterfile[0])-1] = '\0';
+									importedRule.sep_filterfiles++;
 									token = strtok_s(NULL, ";", &separatorContext);
 								}
 							}
@@ -11123,16 +11082,16 @@ bool ReadFilters(char *szFilters, PPROFILE pProfile, bool bNew)
 
 							{
 								char* hitContext = NULL;
-								if (token = strtok_s(&szLine[pos], ",", &hitContext)) filter.hitcounter = atoi(token);
+								if (token = strtok_s(&szLine[pos], ",", &hitContext)) importedRule.hitcounter = atoi(token);
 								if (token = strtok_s(NULL, ",", &hitContext))
 								{
-									strncpy(filter.lasthit_date, token, sizeof(filter.lasthit_date)-1);
-									filter.lasthit_date[sizeof(filter.lasthit_date)-1] = '\0';
+									strncpy(importedRule.lasthit_date, token, sizeof(importedRule.lasthit_date)-1);
+									importedRule.lasthit_date[sizeof(importedRule.lasthit_date)-1] = '\0';
 								}
 								if (token = strtok_s(NULL, ",", &hitContext))
 								{
-									strncpy(filter.lasthit_time, token, sizeof(filter.lasthit_time)-1);
-									filter.lasthit_time[sizeof(filter.lasthit_time)-1] = '\0';
+									strncpy(importedRule.lasthit_time, token, sizeof(importedRule.lasthit_time)-1);
+									importedRule.lasthit_time[sizeof(importedRule.lasthit_time)-1] = '\0';
 								}
 							}
 
@@ -11150,7 +11109,7 @@ bool ReadFilters(char *szFilters, PPROFILE pProfile, bool bNew)
 					}
 					if (!bError)
 					{
-						pProfile->filters.insert(pProfile->filters.begin() + iFilter, filter);
+						pProfile->filters.insert(pProfile->filters.begin() + iFilter, importedRule);
 						iFilter++;
 					}
 				}
@@ -12052,12 +12011,12 @@ void OnMouseMove(UINT nFlags, int x, int y)
 	// If we are hovering over a ListView we need to adjust the highlights
 
 	// Get the item that is below cursor
-	LVHITTESTINFO lvhti ;
-	lvhti.pt.x = x;
-	lvhti.pt.y = y;
-	ClientToScreen(hFilterDlg, &lvhti.pt);
-	ScreenToClient(hListView, &lvhti.pt);
-	nIndex = ListView_HitTest(hListView, &lvhti);
+	LVHITTESTINFO hitTest ;
+	hitTest.pt.x = x;
+	hitTest.pt.y = y;
+	ClientToScreen(hFilterDlg, &hitTest.pt);
+	ScreenToClient(hListView, &hitTest.pt);
+	nIndex = ListView_HitTest(hListView, &hitTest);
 
 	if (m_nDropIndex != LB_ERR)
 	{
@@ -12511,12 +12470,12 @@ void ResetHitcounters(bool bAll)
 
 	if (bAll)
 	{
-		for (int index=0; index<Profile.filters.size(); index++)
+		for (int ruleIndex=0; ruleIndex<Profile.filters.size(); ruleIndex++)
 		{
 			PdwSignalDecoderStateGuard counterMutation;
-			Profile.filters[index].hitcounter = 0 ;
-			Profile.filters[index].lasthit_date[0] = '\0' ;
-			Profile.filters[index].lasthit_time[0] = '\0' ;
+			Profile.filters[ruleIndex].hitcounter = 0 ;
+			Profile.filters[ruleIndex].lasthit_date[0] = '\0' ;
+			Profile.filters[ruleIndex].lasthit_time[0] = '\0' ;
 		}
 		std::string error;
 		if (!MessageArchivePersistRuntimeFilterState(error))
@@ -12724,7 +12683,8 @@ void AutoRecording()
 			MoveFileA(szTMPfile, szFilename);
 	}
 
-	CreateDateFilename("", NULL);
+	char szFilenameDate[16]{};
+	CreateDateFilename(szFilenameDate, "");
 
 	if (_snprintf_s(szTMPfile, sizeof(szTMPfile), _TRUNCATE,
 		"%s\\%s [%.2s%.2s%.2s].rec", szPathname, szFilenameDate, szCurrentTime,

@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -133,10 +134,10 @@ namespace
 			JoinPath(fixtureDirectory, (baseName + ".expected").c_str()));
 
 		pdw_test::ResetPocsagEnvironment();
-		POCSAG decoder;
-		decoder.frame(-1);
+		const auto decoder = std::make_unique<POCSAG>();
+		decoder->frame(-1);
 		for (std::vector<int>::const_iterator bit = bits.begin(); bit != bits.end(); ++bit)
-			decoder.frame(*bit);
+			decoder->frame(*bit);
 
 		Expect(!pdw_test::PocsagFixtureHadInvalidCodeword(),
 			baseName + " failed clean BCH/parity validation");
@@ -161,7 +162,7 @@ namespace
 
 		// frame() owns legacy static sync/framing state. Reset at both fixture
 		// boundaries so one batch cannot influence the next case.
-		decoder.frame(-1);
+		decoder->frame(-1);
 		// Sample the same synthetic codewords at every supported reference case.
 		for (const unsigned rate : {8000u, 44100u, 48000u, 96000u, 192000u})
 		{
@@ -177,17 +178,17 @@ namespace
 				reference.insert(reference.end(), part.begin(), part.end());
 			}
 			adapter.Flush(part); reference.insert(reference.end(), part.begin(), part.end());
-			pdw_test::ResetPocsagEnvironment(); decoder.frame(-1);
+			pdw_test::ResetPocsagEnvironment(); decoder->frame(-1);
 			for (std::size_t i = 0; i < bits.size(); ++i)
 			{
 				const std::size_t centre = static_cast<std::size_t>((i + 0.5) * 44100 / 1200);
 				Expect(centre < reference.size(), "finite audio includes final codeword");
-				decoder.frame(reference[centre] > 0 ? 1 : 0);
+				decoder->frame(reference[centre] > 0 ? 1 : 0);
 			}
 			const auto& adapted = pdw_test::CapturedPocsagMessages();
 			Expect(adapted.size() == 1 && adapted[0].payload == expected.payload && adapted[0].address == expected.address,
 				"rate-adapted synthetic recording retains exact decoded identity and text");
-			decoder.frame(-1);
+			decoder->frame(-1);
 		}
 		for (unsigned baud : {512u, 1200u, 2400u}) for (bool reversed : {false, true})
 		{

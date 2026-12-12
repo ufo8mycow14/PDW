@@ -378,6 +378,17 @@ int main(int argc, char** argv)
 	Expect(!RtlThreadResourcesMayBeReleased(WAIT_FAILED),
 		"a failed RTL source wait must remain quarantined");
 	ExerciseRtlTcpStopQuarantine();
+	constexpr std::uint64_t wrap = 1ULL << 32;
+	Expect(ReceiverAgeMs(100000, 100016) == 0 && ReceiverAgeMs(100016, 100016) == 0 &&
+		ReceiverAgeMs(100016, 0) == 0, "new or absent callbacks cannot underflow into a stale reading");
+	Expect(ReceiverAgeMs(wrap + 16, wrap - 16) == 32 && ReceiverAgeMs(wrap + 16, wrap) == 16 &&
+		ReceiverAgeMs(wrap + 100016, 100000) == MAXDWORD, "receiver age must not wrap or lose its timestamp");
+	Expect(ReceiverAgeMs(wrap + 4999, wrap) < 5000 && ReceiverAgeMs(wrap + 5000, wrap) == 5000,
+		"quiet receiver threshold changed at rollover");
+	Expect(!RtlUsbCallbackGap(wrap - 16, wrap, 32768, 1024000) &&
+		!RtlUsbCallbackGap(0xFFFFFFF0u, 0, 32768, 1024000) &&
+		RtlUsbCallbackGap(wrap, wrap + 300, 32768, 1024000) &&
+		RtlUsbCallbackGap(1000, wrap + 1016, 32768, 1024000), "long-running USB cadence lost a discontinuity");
 	// One 32768-byte USB buffer at 1.024 Msps spans 16 ms.
 	Expect(!RtlUsbCallbackGap(0, 1000, 32768, 1024000),
 		"first USB callback has no cadence history");

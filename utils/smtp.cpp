@@ -43,13 +43,13 @@ static int  nBufferdMailEnd ;
 static int  nBufferedMailCount ;
 static unsigned int nDroppedMailCount ;
 static SRWLOCK MailQueueLock = SRWLOCK_INIT;
-static std::atomic<DWORD> lastHealthFailureTick(0);
+static std::atomic<ULONGLONG> lastHealthFailureTick(0);
 
 static void RecordSmtpFailureRateLimited(const char *summary)
 {
-	const DWORD now = GetTickCount();
-	DWORD last = lastHealthFailureTick.load();
-	if (last != 0 && (DWORD)(now-last) < 30000UL)
+	auto last = lastHealthFailureTick.load();
+	const auto now = GetTickCount64();
+	if (last != 0 && now - last < 30000ULL)
 		return;
 	if (lastHealthFailureTick.compare_exchange_strong(last, now))
 		OutputHealthRecord(OUTPUT_HEALTH_SMTP, OUTPUT_HEALTH_FAILURE, summary);
@@ -447,12 +447,12 @@ static int receiveData_SSL(SSL* ssl, char* destination, int& length)
 	return CSMTP_NO_ERROR;
 }
 
-int sendData_SSL(SSL* ssl, char *buf)
+int sendData_SSL(SSL* ssl, char *payload)
 {
-	if(buf == NULL)
+	if(payload == NULL)
 		return SENDBUF_IS_EMPTY;
 
-	int offset = 0,res,nLeft = (int)strlen(buf);
+	int offset = 0,res,nLeft = (int)strlen(payload);
 	fd_set fdwrite;
 	fd_set fdread;
 
@@ -493,7 +493,7 @@ int sendData_SSL(SSL* ssl, char *buf)
 			write_blocked_on_read=0;
 
 			/* Try to write */
-			res = SSL_write(ssl, buf+offset, nLeft);
+			res = SSL_write(ssl, payload+offset, nLeft);
 	          
 			switch(SSL_get_error(ssl,res))
 			{
@@ -593,9 +593,9 @@ char *EncodeBase64(char *szIn, char *szOut)
 }
 
 
-void AddResponse(char *buf) 
+void AddResponse(char *response)
 {
-	if (!buf)
+	if (!response)
 		return;
 
 	HWND hResponse = responseWindow.load();
@@ -603,7 +603,7 @@ void AddResponse(char *buf)
 	{
 		// The mail worker must not synchronously deadlock the UI during shutdown.
 		// SendMessageTimeout retains the legacy live response list while bounding it.
-		const int estimatedWidth = (int)strlen(buf) * 8;
+		const int estimatedWidth = (int)strlen(response) * 8;
 		DWORD_PTR ignored = 0;
 		if(estimatedWidth > nMaxLen)
 		{
@@ -611,9 +611,8 @@ void AddResponse(char *buf)
 			SendMessageTimeoutA(hResponse, LB_SETHORIZONTALEXTENT,
 				estimatedWidth, 0, SMTO_ABORTIFHUNG, 250, &ignored);
 		}
-		SendMessageTimeoutA(hResponse, LB_ADDSTRING, 0, (LPARAM)buf,
+		SendMessageTimeoutA(hResponse, LB_ADDSTRING, 0, (LPARAM)response,
 			SMTO_ABORTIFHUNG, 250, &ignored);
-		OUTPUTDEBUGMSG((("AddResponse() : >>> %s"),buf));
 	}
 }
 
@@ -715,10 +714,10 @@ SOCKET clientSocket(char *address,int port)
 		timeval timeout;
 		timeout.tv_sec = 10;
 		timeout.tv_usec = 0;
-		const int selected = select((int)s + 1, NULL, &writable, &exceptional, &timeout);
+		const int readySockets = select((int)s + 1, NULL, &writable, &exceptional, &timeout);
 		int socketError = 0;
 		int socketErrorLength = sizeof(socketError);
-		if (selected <= 0 || FD_ISSET(s, &exceptional) ||
+		if (readySockets <= 0 || FD_ISSET(s, &exceptional) ||
 			getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&socketError, &socketErrorLength) == SOCKET_ERROR ||
 			socketError != 0)
 		{

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 namespace pdw { namespace legacy {
 namespace {
@@ -21,6 +22,23 @@ const char* const LogOversize = "[Log entry exceeds formatting limit]";
 const char* DuplicateStatus(bool group)
 {
     return group ? "Blocked Duplicate GroupMessage" : "Blocked Duplicate Message";
+}
+
+bool LogPath(const char* logFolder, const char* appFolder, const char* name,
+    char* destination, std::size_t capacity)
+{
+    if (!destination || !capacity) return false;
+    destination[0] = '\0';
+    if (!name || !*name || !logFolder || !appFolder) return false;
+    const auto separator = [](char value) { return value == '\\' || value == '/'; };
+    const bool absolute = separator(name[0]) || (name[1] == ':' && separator(name[2]));
+    const char* folder = absolute ? "" : (std::strpbrk(name, "\\/") ? appFolder : logFolder);
+    const std::size_t length = std::strlen(folder);
+    const char* join = length && !separator(folder[length - 1]) ? "\\" : "";
+    const int written = std::snprintf(destination, capacity, "%s%s%s", folder, join, name);
+    if (written > 0 && static_cast<std::size_t>(written) < capacity) return true;
+    destination[0] = '\0';
+    return false;
 }
 
 bool ReadSettingNumber(const char* input, int base, int minimum, int maximum, int& destination)

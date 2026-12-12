@@ -710,7 +710,6 @@ void check_save_data(void)
 {
 	unsigned int index;
 	char filename[1024];
-	extern char szFilenameDate[16];		// Global buffer for date as filename
 	bool bDaily=false;
 
 	/*** Statistics output and statfile updates ***/
@@ -729,10 +728,11 @@ void check_save_data(void)
 			{
 				if (Profile.stat_file_use_date)
 				{
-					CreateDateFilename(".st", bDaily ? &prev_statTime : NULL);
-					sprintf(filename, "%s\\%s", szLogPathName, szFilenameDate);
+					char datedName[16];
+					CreateDateFilename(datedName, ".st", bDaily ? &prev_statTime : NULL);
+					sprintf_s(filename, "%s\\%s", szLogPathName, datedName);
 				}
-				else sprintf(filename, "%s\\%s.st", szLogPathName, Profile.stat_file);
+				else sprintf_s(filename, "%s\\%s.st", szLogPathName, Profile.stat_file);
 
 				if ((pStatFile = fopen(filename, "a")) != NULL)
 				{

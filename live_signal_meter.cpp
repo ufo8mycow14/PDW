@@ -272,21 +272,21 @@ namespace
 		strncpy(state.sourceText, SourceName(state), sizeof(state.sourceText) - 1);
 		state.sourceText[sizeof(state.sourceText) - 1] = '\0';
 
-		float level = DbNormalized(state.snapshot.rmsLevel);
+		float signalLevel = DbNormalized(state.snapshot.rmsLevel);
 		float peak = DbNormalized(state.snapshot.peakLevel);
 		if (legacyAdvanced && !state.snapshot.captureActive)
 		{
-			level = InterlockedCompareExchange(&g_legacyDirection, 0, 0) ? 0.72f : 0.52f;
-			peak = level;
+			signalLevel = InterlockedCompareExchange(&g_legacyDirection, 0, 0) ? 0.72f : 0.52f;
+			peak = signalLevel;
 		}
 		if (bPauseFlag || strcmp(state.stateText, "No input") == 0)
-			level = 0.0f;
+			signalLevel = 0.0f;
 
 		if (!state.animationsEnabled)
-			state.displayedLevel = level;
+			state.displayedLevel = signalLevel;
 		else
-			state.displayedLevel += (level - state.displayedLevel) *
-				(level > state.displayedLevel ? 0.42f : 0.13f);
+			state.displayedLevel += (signalLevel - state.displayedLevel) *
+				(signalLevel > state.displayedLevel ? 0.42f : 0.13f);
 		if (peak >= state.peakHold)
 		{
 			state.peakHold = peak;
