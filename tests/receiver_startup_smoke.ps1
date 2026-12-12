@@ -29,6 +29,18 @@ foreach ($name in $controlVariables) {
     [Environment]::SetEnvironmentVariable($name,$null,'Process')
 }
 
+function Read-FixtureCallbackId([string]$MarkerPath) {
+    $stream = [IO.File]::Open($MarkerPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try {
+        $reader = [IO.StreamReader]::new($stream)
+        try {
+            $observedId = 0
+            [void][int]::TryParse($reader.ReadToEnd(), [ref]$observedId)
+            return $observedId
+        } finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
 function Wait-FixtureRows($MarkerPath, $LogPath, $ExpectedRows, [int]$PreviousId) {
     $deadline = [DateTime]::UtcNow.AddSeconds(25)
     do {
@@ -36,7 +48,7 @@ function Wait-FixtureRows($MarkerPath, $LogPath, $ExpectedRows, [int]$PreviousId
         $observedId = 0
         $rows = @()
         if ((Test-Path -LiteralPath $MarkerPath) -and (Test-Path -LiteralPath $LogPath)) {
-            [void][int]::TryParse(([IO.File]::ReadAllText($MarkerPath)),[ref]$observedId)
+            $observedId = Read-FixtureCallbackId $MarkerPath
             $rows = @(Get-Content -LiteralPath $LogPath | Where-Object { $_.Length -ne 0 })
         }
         if ($observedId -gt 0 -and $observedId -ne $PreviousId -and ($ExpectedRows -join "`n") -ceq ($rows -join "`n")) { return $observedId }
@@ -268,6 +280,13 @@ try {
             }
             Write-Output "$scenario recovered automatically at zero PPM"
         } finally {
+            if ($RecoveryCycle -and $FlexFixture -and @(Get-FixtureProcessIds $program).Count) {
+                [IO.File]::WriteAllText($closePath,'close synthetic receiver normally')
+                $closeDeadline = [DateTime]::UtcNow.AddSeconds(6)
+                while ([DateTime]::UtcNow -lt $closeDeadline -and @(Get-FixtureProcessIds $program).Count) {
+                    Start-Sleep -Milliseconds 200
+                }
+            }
             $process.Refresh()
             if (-not $process.HasExited) { Stop-Process -Id $process.Id -ErrorAction Stop }
             $process.Dispose()
