@@ -351,6 +351,7 @@ set_source_files_properties(
   utils/flex_fragment_reassembly_core.cpp
 	utils/assembled_message_visibility_core.cpp
   utils/filter_match_core.cpp
+  utils/file_transfer_core.cpp
   utils/local_dashboard_server.cpp
   utils/local_audio_profile.cpp
   utils/local_audio_profile_core.cpp
@@ -442,6 +443,15 @@ endif()
 include(CTest)
 
 if(BUILD_TESTING)
+	add_executable(PDWFileTransferTests tests/file_transfer_tests.cpp utils/curl_runtime.cpp utils/file_transfer_core.cpp)
+	target_include_directories(PDWFileTransferTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/utils"
+		"${PDW_DEPENDENCY_ROOT}/include")
+	target_compile_definitions(PDWFileTransferTests PRIVATE CURL_STATICLIB _CRT_SECURE_NO_WARNINGS)
+	target_compile_features(PDWFileTransferTests PRIVATE cxx_std_17)
+	target_link_libraries(PDWFileTransferTests PRIVATE CURL::libcurl "${PDW_OPENSSL_SSL_LIBRARY}"
+		"${PDW_OPENSSL_CRYPTO_LIBRARY}" Crypt32.lib Ws2_32.lib Bcrypt.lib)
+	add_test(NAME file-transfer-snapshot COMMAND PDWFileTransferTests)
+
 	add_executable(PDWUpdateTests tests/update_tests.cpp)
 	target_link_libraries(PDWUpdateTests PRIVATE PDWUpdateCore)
 	set_property(TARGET PDWUpdateTests PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

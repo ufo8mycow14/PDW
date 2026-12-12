@@ -130,6 +130,37 @@ payloads, higher error weights, damaged identifiers, multiple simultaneous
 errors and entirely missed frames are outside that result. K and S are short
 checksums, not independent ground truth. No new libraries or endpoints.
 
+### File-transfer snapshots and transport
+
+On `f239e41` a synthetic read-only file and rejected destination left a
+temporary copy and disclosed its name in `FileTransfer.log`. The native
+regression failed both assertions. The new shared transfer core owns the
+snapshot and curl handles for a single iteration and reports a position in
+the submitted list. Credential buffers are cleared on release, including
+worker startup failure. Windows deletes the temporary file on handle close.
+
+Both targets passed `file-transfer-snapshot`, including zero bytes, both
+sides of the 64 KiB boundary, multiple chunks, appends after copying,
+exclusive access, cancellation before copying, missing source and the original
+failure. The same test checks a deadline crossing 32-bit rollover, a busy
+worker, stale completion after settings change and interval limits. After
+moving the bounded copy buffer off the stack and updating the clock and
+variable names, incremental MSVC analysis reported no warnings in the
+recompiled units. This is not a whole-tree warning count.
+The optional [protocol fixture](FTP_UPLOAD.md#isolated-verification)
+also passed these twelve cases per target:
+
+| Local service | Exact success | Rejections |
+| --- | --- | --- |
+| Passive FTP | 131,329 bytes | Server refuses the upload |
+| Explicit FTPS | Same bytes over TLS | Unknown CA, revoked certificate, wrong host |
+| Implicit FTPS | Same bytes over TLS | Unknown CA, revoked certificate, wrong host |
+| SFTP | Same bytes with the expected SHA-256 key | Wrong host key before password authentication |
+
+Each case checks for a leftover snapshot and for identifying text in the log.
+These tests do not contact an operator service. No production listener,
+trust-store update or new output default was added.
+
 ### Defensive review by OWASP Top 10:2025 category
 
 The [OWASP categories](https://owasp.org/Top10/2025/) organise the review;

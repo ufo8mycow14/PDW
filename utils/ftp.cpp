@@ -11,7 +11,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <string.h>
-#include <new>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -23,35 +23,22 @@
 #include "headers\initapp.h"
 #include "headers\output_health.h"
 #include "curl_runtime.h"
+#include "file_transfer_core.h"
 
 using namespace std;
 
 namespace
 {
-	const long FTP_CONNECT_TIMEOUT_MS = 15000L;
-	const long FTP_LOW_SPEED_SECONDS = 30L;
+	using namespace pdw::transfer;
 	const UINT_PTR FTP_DIALOG_TIMER = 1;
 	const size_t FTP_STATUS_LEN = 511;
 	const size_t FTP_PASSWORD_LEN = 511;
 	const char FTP_PASSWORD_PLACEHOLDER[] = "********";
 
-	struct FtpUploadTask
-	{
-		int protocol;
-		string server;
-		unsigned int port;
-		string username;
-		string password;
-		string remoteDirectory;
-		string sshHostKeySha256;
-		bool passive;
-		unsigned int intervalSeconds;
-		LONG settingsGeneration;
-		vector<string> files;
-	};
-
 	struct FtpDialogValues
 	{
+		~FtpDialogValues() { SecureZeroMemory(password, sizeof(password)); }
+
 		int enabled;
 		int protocol;
 		char server[FTP_SERVER_LEN+1];
@@ -81,8 +68,7 @@ namespace
 	bool g_curlInitialized = false;
 	volatile LONG g_uploadInProgress = 0;
 	volatile LONG g_shuttingDown = 0;
-	volatile LONG g_nextUploadTick = 0;
-	volatile LONG g_settingsGeneration = 0;
+	UploadSchedule g_uploadSchedule;
 	HANDLE g_workerThread = NULL;
 	char g_ftpStatus[FTP_STATUS_LEN+1] = "File-transfer uploader has not been initialized.";
 	vector<string> g_dialogFiles;
@@ -141,30 +127,6 @@ namespace
 		LeaveCriticalSection(&g_ftpStateLock);
 	}
 
-	void AppendFtpLog(const char *format, ...)
-	{
-		char logPath[MAX_PATH];
-		snprintf(logPath, sizeof(logPath), "%s\\FileTransfer.log", szPath);
-		logPath[sizeof(logPath)-1] = '\0';
-
-		FILE *logFile = fopen(logPath, "a");
-		if (logFile == NULL) return;
-
-		SYSTEMTIME now;
-		GetLocalTime(&now);
-		fprintf(logFile, "%04u-%02u-%02u %02u:%02u:%02u  ",
-			(unsigned int) now.wYear, (unsigned int) now.wMonth, (unsigned int) now.wDay,
-			(unsigned int) now.wHour, (unsigned int) now.wMinute, (unsigned int) now.wSecond);
-
-		va_list arguments;
-		va_start(arguments, format);
-		vfprintf(logFile, format, arguments);
-		va_end(arguments);
-
-		fprintf(logFile, "\n");
-		fclose(logFile);
-	}
-
 	string CredentialTargetName(void)
 	{
 		return string("PDW File Transfer: ") + szIniPathName;
@@ -177,17 +139,21 @@ namespace
 
 	bool ReadPasswordFromTarget(const string &target, string &password)
 	{
-		password.clear();
+		WipeString(password);
 		PCREDENTIALA credential = NULL;
 
 		if (!CredReadA(target.c_str(), CRED_TYPE_GENERIC, 0, &credential)) return false;
+		const auto release = [](PCREDENTIALA entry) {
+			if (entry->CredentialBlob) SecureZeroMemory(entry->CredentialBlob, entry->CredentialBlobSize);
+			CredFree(entry);
+		};
+		unique_ptr<CREDENTIALA, decltype(release)> saved(credential, release);
 
 		if (credential->CredentialBlob != NULL && credential->CredentialBlobSize > 0 &&
 			credential->CredentialBlobSize <= FTP_PASSWORD_LEN)
 		{
 			password.assign((const char *) credential->CredentialBlob, credential->CredentialBlobSize);
 		}
-		CredFree(credential);
 		return !password.empty();
 	}
 
@@ -247,37 +213,11 @@ namespace
 		return true;
 	}
 
-	const char *ProtocolName(int protocol)
-	{
-		switch (protocol)
-		{
-			case FTP_PROTOCOL_FTP: return "FTP";
-			case FTP_PROTOCOL_FTPS_EXPLICIT: return "FTPS (explicit TLS)";
-			case FTP_PROTOCOL_FTPS_IMPLICIT: return "FTPS (implicit TLS)";
-			case FTP_PROTOCOL_SFTP: return "SFTP";
-		}
-		return "Unknown protocol";
-	}
-
-	const char *ProtocolScheme(int protocol)
-	{
-		if (protocol == FTP_PROTOCOL_FTPS_IMPLICIT) return "ftps";
-		if (protocol == FTP_PROTOCOL_SFTP) return "sftp";
-		return "ftp";
-	}
-
 	unsigned int DefaultProtocolPort(int protocol)
 	{
 		if (protocol == FTP_PROTOCOL_FTPS_IMPLICIT) return 990;
 		if (protocol == FTP_PROTOCOL_SFTP) return 22;
 		return 21;
-	}
-
-	bool ProtocolIsFtpFamily(int protocol)
-	{
-		return protocol == FTP_PROTOCOL_FTP ||
-			protocol == FTP_PROTOCOL_FTPS_EXPLICIT ||
-			protocol == FTP_PROTOCOL_FTPS_IMPLICIT;
 	}
 
 	bool CurlSupportsProtocol(const char *protocol)
@@ -296,104 +236,6 @@ namespace
 		if (protocol == FTP_PROTOCOL_FTPS_EXPLICIT)
 			return CurlSupportsProtocol("ftp") && CurlSupportsProtocol("ftps");
 		return CurlSupportsProtocol("ftp");
-	}
-
-	bool NormalizeSshHostKey(const char *source, string &normalized, string &error)
-	{
-		normalized = source == NULL ? "" : source;
-		size_t first = normalized.find_first_not_of(" \t\r\n");
-		size_t last = normalized.find_last_not_of(" \t\r\n");
-		if (first == string::npos)
-		{
-			normalized.clear();
-			error = "Enter the SFTP server's SHA256 host-key fingerprint.";
-			return false;
-		}
-		normalized = normalized.substr(first, last-first+1);
-		if (normalized.size() >= 7 && _strnicmp(normalized.c_str(), "SHA256:", 7) == 0)
-			normalized.erase(0, 7);
-
-		if ((normalized.size() != 43 && normalized.size() != 44) ||
-			normalized.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") != string::npos ||
-			(normalized.size() == 44 && normalized[43] != '='))
-		{
-			error = "The SFTP host-key fingerprint is not a valid SHA256 Base64 value.";
-			return false;
-		}
-		if (normalized.size() == 43) normalized += "=";
-
-		DWORD decodedSize = 0;
-		if (!CryptStringToBinaryA(normalized.c_str(), (DWORD) normalized.size(), CRYPT_STRING_BASE64,
-			NULL, &decodedSize, NULL, NULL) || decodedSize != 32)
-		{
-			error = "The SFTP host-key fingerprint must be a SHA256 fingerprint copied from the hosting provider.";
-			return false;
-		}
-		return true;
-	}
-
-	bool BuildRemoteUrl(int protocol, const string &server, unsigned int port,
-		const string &remoteDirectory, const string &remoteName, string &urlText, string &error)
-	{
-		CURLU *url = curl_url();
-		if (url == NULL)
-		{
-			error = "libcurl could not allocate a URL.";
-			return false;
-		}
-
-		char portText[16];
-		snprintf(portText, sizeof(portText), "%u", port);
-		portText[sizeof(portText)-1] = '\0';
-
-		string path = remoteDirectory;
-		for (size_t index = 0; index < path.size(); index++)
-			if (path[index] == '\\') path[index] = '/';
-
-		if (protocol == FTP_PROTOCOL_SFTP)
-		{
-			// libcurl treats SFTP paths as absolute unless /~/ anchors them at
-			// the authenticated user's home directory.
-			if (path.empty()) path = "/~/";
-			else if (path[0] == '~') path.insert(path.begin(), '/');
-			else if (path[0] != '/') path = "/~/" + path;
-		}
-		else if (path.empty() || path[0] != '/') path.insert(path.begin(), '/');
-
-		if (path[path.size()-1] != '/') path += "/";
-		path += remoteName;
-
-		CURLUcode result = curl_url_set(url, CURLUPART_SCHEME, ProtocolScheme(protocol), 0);
-		if (result == CURLUE_OK) result = curl_url_set(url, CURLUPART_HOST, server.c_str(), 0);
-		if (result == CURLUE_OK) result = curl_url_set(url, CURLUPART_PORT, portText, 0);
-		if (result == CURLUE_OK) result = curl_url_set(url, CURLUPART_PATH, path.c_str(), CURLU_URLENCODE);
-
-		char *generatedUrl = NULL;
-		if (result == CURLUE_OK) result = curl_url_get(url, CURLUPART_URL, &generatedUrl, 0);
-		if (result == CURLUE_OK && generatedUrl != NULL) urlText = generatedUrl;
-		else error = string("Could not create the remote upload URL: ") + curl_url_strerror(result);
-
-		if (generatedUrl != NULL) curl_free(generatedUrl);
-		curl_url_cleanup(url);
-		return result == CURLUE_OK && !urlText.empty();
-	}
-
-	int TransferProgress(void *, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
-	{
-		return InterlockedCompareExchange(&g_shuttingDown, 0, 0) != 0 ? 1 : 0;
-	}
-
-	string CurlErrorText(CURLcode code, const char *errorBuffer)
-	{
-		if (errorBuffer != NULL && errorBuffer[0] != '\0') return TrimMessage(errorBuffer);
-		return curl_easy_strerror(code);
-	}
-
-	string BaseName(const string &path)
-	{
-		size_t slash = path.find_last_of("\\/");
-		if (slash == string::npos) return path;
-		return path.substr(slash+1);
 	}
 
 	bool SameText(const string &left, const string &right)
@@ -448,195 +290,27 @@ namespace
 		return error.empty();
 	}
 
-	bool CreateFileSnapshot(const string &sourcePath, string &snapshotPath, string &error)
+	void PerformUpload(FtpUploadTask *task)
 	{
-		char tempDirectory[MAX_PATH];
-		char tempFile[MAX_PATH];
-		DWORD tempLength = GetTempPathA(MAX_PATH, tempDirectory);
-		if (tempLength == 0)
-		{
-			error = WindowsErrorText(GetLastError());
-			return false;
-		}
-		if (tempLength >= MAX_PATH)
-		{
-			error = "The Windows temporary-file path is too long.";
-			return false;
-		}
-
-		if (GetTempFileNameA(tempDirectory, "PDW", 0, tempFile) == 0)
-		{
-			error = WindowsErrorText(GetLastError());
-			return false;
-		}
-
-		if (!CopyFileA(sourcePath.c_str(), tempFile, FALSE))
-		{
-			error = WindowsErrorText(GetLastError());
-			DeleteFileA(tempFile);
-			return false;
-		}
-
-		snapshotPath = tempFile;
-		return true;
-	}
-
-	bool RunUpload(FtpUploadTask &task, unsigned int &uploaded, unsigned int &failed)
-	{
-		uploaded = 0;
-		failed = 0;
-
-		if (InterlockedCompareExchange(&g_shuttingDown, 0, 0) != 0) return false;
-
-		for (size_t index = 0; index < task.files.size(); index++)
-		{
-			if (InterlockedCompareExchange(&g_shuttingDown, 0, 0) != 0)
-			{
-				failed += (unsigned int) (task.files.size()-index);
-				break;
-			}
-
-			string snapshot;
-			string error;
-			if (!CreateFileSnapshot(task.files[index], snapshot, error))
-			{
-				AppendFtpLog("ERROR: Could not snapshot '%s': %s", task.files[index].c_str(), error.c_str());
-				failed++;
-				continue;
-			}
-
-			string remoteName = BaseName(task.files[index]);
-			string remoteUrl;
-			if (!BuildRemoteUrl(task.protocol, task.server, task.port, task.remoteDirectory,
-				remoteName, remoteUrl, error))
-			{
-				AppendFtpLog("ERROR: Could not prepare upload for '%s': %s", task.files[index].c_str(), error.c_str());
-				DeleteFileA(snapshot.c_str());
-				failed++;
-				continue;
-			}
-
-			FILE *uploadFile = fopen(snapshot.c_str(), "rb");
-			if (uploadFile == NULL)
-			{
-				AppendFtpLog("ERROR: Could not open snapshot for '%s'.", task.files[index].c_str());
-				DeleteFileA(snapshot.c_str());
-				failed++;
-				continue;
-			}
-
-			_fseeki64(uploadFile, 0, SEEK_END);
-			__int64 fileSize = _ftelli64(uploadFile);
-			_fseeki64(uploadFile, 0, SEEK_SET);
-			if (fileSize < 0)
-			{
-				AppendFtpLog("ERROR: Could not determine the size of '%s'.", task.files[index].c_str());
-				fclose(uploadFile);
-				DeleteFileA(snapshot.c_str());
-				failed++;
-				continue;
-			}
-
-			CURL *curl = curl_easy_init();
-			if (curl == NULL)
-			{
-				AppendFtpLog("ERROR: libcurl could not create an upload session for '%s'.", task.files[index].c_str());
-				fclose(uploadFile);
-				DeleteFileA(snapshot.c_str());
-				failed++;
-				continue;
-			}
-
-			char curlError[CURL_ERROR_SIZE];
-			ZeroMemory(curlError, sizeof(curlError));
-			CURLcode result = CURLE_OK;
-
-#define PDW_CURL_SETOPT(option, value) \
-			do { if (result == CURLE_OK) result = curl_easy_setopt(curl, option, value); } while (0)
-			PDW_CURL_SETOPT(CURLOPT_ERRORBUFFER, curlError);
-			PDW_CURL_SETOPT(CURLOPT_URL, remoteUrl.c_str());
-			PDW_CURL_SETOPT(CURLOPT_PROTOCOLS_STR, ProtocolScheme(task.protocol));
-			PDW_CURL_SETOPT(CURLOPT_USERNAME, task.username.c_str());
-			PDW_CURL_SETOPT(CURLOPT_PASSWORD, task.password.c_str());
-			PDW_CURL_SETOPT(CURLOPT_UPLOAD, 1L);
-			PDW_CURL_SETOPT(CURLOPT_READDATA, uploadFile);
-			PDW_CURL_SETOPT(CURLOPT_INFILESIZE_LARGE, (curl_off_t) fileSize);
-			PDW_CURL_SETOPT(CURLOPT_CONNECTTIMEOUT_MS, FTP_CONNECT_TIMEOUT_MS);
-			PDW_CURL_SETOPT(CURLOPT_LOW_SPEED_LIMIT, 1L);
-			PDW_CURL_SETOPT(CURLOPT_LOW_SPEED_TIME, FTP_LOW_SPEED_SECONDS);
-			PDW_CURL_SETOPT(CURLOPT_NOSIGNAL, 1L);
-			PDW_CURL_SETOPT(CURLOPT_NOPROGRESS, 0L);
-			PDW_CURL_SETOPT(CURLOPT_XFERINFOFUNCTION, TransferProgress);
-			PDW_CURL_SETOPT(CURLOPT_SSL_VERIFYPEER, 1L);
-			PDW_CURL_SETOPT(CURLOPT_SSL_VERIFYHOST, 2L);
-			PDW_CURL_SETOPT(CURLOPT_TCP_KEEPALIVE, 1L);
-
-			if (task.protocol == FTP_PROTOCOL_FTPS_EXPLICIT || task.protocol == FTP_PROTOCOL_FTPS_IMPLICIT)
-			{
-				PDW_CURL_SETOPT(CURLOPT_USE_SSL, CURLUSESSL_ALL);
-				PDW_CURL_SETOPT(CURLOPT_FTPSSLAUTH, CURLFTPAUTH_TLS);
-				PDW_CURL_SETOPT(CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2);
-			}
-
-			if (ProtocolIsFtpFamily(task.protocol) && !task.passive)
-				PDW_CURL_SETOPT(CURLOPT_FTPPORT, "-");
-
-			if (task.protocol == FTP_PROTOCOL_SFTP)
-			{
-				PDW_CURL_SETOPT(CURLOPT_SSH_AUTH_TYPES,
-					CURLSSH_AUTH_PASSWORD | CURLSSH_AUTH_KEYBOARD);
-				PDW_CURL_SETOPT(CURLOPT_SSH_HOST_PUBLIC_KEY_SHA256, task.sshHostKeySha256.c_str());
-			}
-#undef PDW_CURL_SETOPT
-
-			if (result == CURLE_OK) result = curl_easy_perform(curl);
-			string uploadError = result == CURLE_OK ? "" : CurlErrorText(result, curlError);
-			curl_easy_cleanup(curl);
-			fclose(uploadFile);
-			DeleteFileA(snapshot.c_str());
-
-			if (result == CURLE_OK)
-			{
-				AppendFtpLog("Uploaded '%s' as '%s' using %s", task.files[index].c_str(),
-					remoteName.c_str(), ProtocolName(task.protocol));
-				uploaded++;
-			}
-			else
-			{
-				AppendFtpLog("ERROR: Could not upload '%s': %s", task.files[index].c_str(),
-					uploadError.c_str());
-				failed++;
-			}
-		}
-
-		return failed == 0 && uploaded == task.files.size();
-	}
-
-	unsigned __stdcall FtpWorker(void *context)
-	{
-		FtpUploadTask *task = (FtpUploadTask *) context;
 		char status[FTP_STATUS_LEN+1];
-		snprintf(status, sizeof(status), "Uploading %u file(s) to %s...",
-			(unsigned int) task->files.size(), task->server.c_str());
+		snprintf(status, sizeof(status), "Uploading %u file(s)...", (unsigned int) task->files.size());
 		status[sizeof(status)-1] = '\0';
 		SetFtpStatus(status);
 
-		AppendFtpLog("Starting %s upload of %u file(s) to %s:%u%s",
-			ProtocolName(task->protocol), (unsigned int) task->files.size(), task->server.c_str(),
-			(unsigned int) task->port,
+		AppendFtpLog(szPath, "Starting %s upload of %u file(s)%s",
+			ProtocolName(task->protocol), (unsigned int) task->files.size(),
 			ProtocolIsFtpFamily(task->protocol) ? (task->passive ? " (passive mode)" : " (active mode)") : "");
 
-		unsigned int uploaded = 0;
-		unsigned int failed = 0;
-		bool success = RunUpload(*task, uploaded, failed);
+		const auto result = RunUpload(*task, g_shuttingDown, szPath);
+		const unsigned uploaded = result.uploaded, failed = result.failed;
 
 		SYSTEMTIME now;
 		GetLocalTime(&now);
-		if (success)
+		if (result.Success())
 		{
 			snprintf(status, sizeof(status), "Last upload succeeded at %02u:%02u:%02u (%u file(s)).",
 				(unsigned int) now.wHour, (unsigned int) now.wMinute, (unsigned int) now.wSecond, uploaded);
-			AppendFtpLog("Upload completed successfully (%u file(s))", uploaded);
+			AppendFtpLog(szPath, "Upload completed successfully (%u file(s))", uploaded);
 			OutputHealthRecord(OUTPUT_HEALTH_FTP, OUTPUT_HEALTH_SUCCESS,
 				"Scheduled file-transfer upload completed successfully.");
 		}
@@ -644,21 +318,29 @@ namespace
 		{
 			snprintf(status, sizeof(status), "Last upload had errors at %02u:%02u:%02u (%u uploaded, %u failed). See FileTransfer.log.",
 				(unsigned int) now.wHour, (unsigned int) now.wMinute, (unsigned int) now.wSecond, uploaded, failed);
-			AppendFtpLog("Upload completed with errors (%u uploaded, %u failed)", uploaded, failed);
+			AppendFtpLog(szPath, "Upload completed with errors (%u uploaded, %u failed)", uploaded, failed);
 			OutputHealthRecord(OUTPUT_HEALTH_FTP, OUTPUT_HEALTH_FAILURE,
 				"File-transfer upload completed with one or more errors.");
 		}
 		status[sizeof(status)-1] = '\0';
 		SetFtpStatus(status);
+	}
 
-		if (task->settingsGeneration == InterlockedCompareExchange(&g_settingsGeneration, 0, 0))
+	unsigned __stdcall FtpWorker(void *context)
+	{
+		unique_ptr<FtpUploadTask> task(static_cast<FtpUploadTask*>(context));
+		try { PerformUpload(task.get()); }
+		catch (...)
 		{
-			DWORD nextTick = GetTickCount() + (task->intervalSeconds * 1000UL);
-			InterlockedExchange(&g_nextUploadTick, (LONG) nextTick);
+			SetFtpStatus("The file transfer could not finish. Check available resources.");
+			AppendFtpLog(szPath, "ERROR: File transfer stopped unexpectedly.");
 		}
 
-		WipeString(task->password);
-		delete task;
+		EnterCriticalSection(&g_ftpStateLock);
+		g_uploadSchedule.Finish(GetTickCount64(), task->settingsGeneration);
+		LeaveCriticalSection(&g_ftpStateLock);
+
+		task.reset();
 		InterlockedExchange(&g_uploadInProgress, 0);
 		return 0;
 	}
@@ -782,24 +464,24 @@ namespace
 
 	void UpdateProtocolControls(HWND hDlg, bool updateDefaultPort)
 	{
-		int selected = (int) SendDlgItemMessageA(hDlg, IDC_FTP_PROTOCOL, CB_GETCURSEL, 0, 0);
-		if (selected < FTP_PROTOCOL_FTP || selected > FTP_PROTOCOL_SFTP) selected = FTP_PROTOCOL_FTP;
+		int protocol = (int) SendDlgItemMessageA(hDlg, IDC_FTP_PROTOCOL, CB_GETCURSEL, 0, 0);
+		if (protocol < FTP_PROTOCOL_FTP || protocol > FTP_PROTOCOL_SFTP) protocol = FTP_PROTOCOL_FTP;
 
 		if (updateDefaultPort)
 		{
 			BOOL portValid = FALSE;
 			unsigned int currentPort = GetDlgItemInt(hDlg, IDC_FTP_PORT, &portValid, FALSE);
 			if (!portValid || currentPort == DefaultProtocolPort(g_dialogProtocol))
-				SetDlgItemInt(hDlg, IDC_FTP_PORT, DefaultProtocolPort(selected), FALSE);
+				SetDlgItemInt(hDlg, IDC_FTP_PORT, DefaultProtocolPort(protocol), FALSE);
 		}
-		g_dialogProtocol = selected;
+		g_dialogProtocol = protocol;
 
-		bool sftp = selected == FTP_PROTOCOL_SFTP;
-		EnableWindow(GetDlgItem(hDlg, IDC_FTP_PASSIVE), ProtocolIsFtpFamily(selected) ? TRUE : FALSE);
+		bool sftp = protocol == FTP_PROTOCOL_SFTP;
+		EnableWindow(GetDlgItem(hDlg, IDC_FTP_PASSIVE), ProtocolIsFtpFamily(protocol) ? TRUE : FALSE);
 		EnableWindow(GetDlgItem(hDlg, IDC_FTP_SSH_HOST_KEY), sftp ? TRUE : FALSE);
 
 		const char *notice = "FTP is unencrypted. Prefer FTPS or SFTP whenever the hosting provider supports it.";
-		if (selected == FTP_PROTOCOL_FTPS_EXPLICIT || selected == FTP_PROTOCOL_FTPS_IMPLICIT)
+		if (protocol == FTP_PROTOCOL_FTPS_EXPLICIT || protocol == FTP_PROTOCOL_FTPS_IMPLICIT)
 			notice = "FTPS encrypts credentials and file data. PDW verifies the server's Windows-trusted TLS certificate.";
 		else if (sftp)
 			notice = "SFTP encrypts the connection. Paste the provider's SHA256 SSH host-key fingerprint to prevent impersonation.";
@@ -951,6 +633,7 @@ void FtpShutdown(void)
 	LeaveCriticalSection(&g_ftpStateLock);
 
 	DWORD waitResult = worker == NULL ? WAIT_OBJECT_0 : WaitForSingleObject(worker, 20000);
+	if (waitResult != WAIT_OBJECT_0) return;
 
 	EnterCriticalSection(&g_ftpStateLock);
 	if (g_workerThread != NULL)
@@ -960,27 +643,22 @@ void FtpShutdown(void)
 	}
 	LeaveCriticalSection(&g_ftpStateLock);
 
-	if (waitResult == WAIT_OBJECT_0)
+	if (g_curlInitialized)
 	{
-		if (g_curlInitialized)
-		{
-			CurlRuntimeRelease();
-			g_curlInitialized = false;
-		}
-		g_ftpInitialized = false;
-		InterlockedExchange(&g_shuttingDown, 0);
+		CurlRuntimeRelease();
+		g_curlInitialized = false;
 	}
+	g_ftpInitialized = false;
+	InterlockedExchange(&g_shuttingDown, 0);
 }
 
 void FtpSettingsChanged(void)
 {
 	if (!g_ftpInitialized) return;
 	OutputHealthSetEnabled(OUTPUT_HEALTH_FTP, Profile.ftpEnabled != 0);
-	InterlockedIncrement(&g_settingsGeneration);
-	unsigned int interval = Profile.ftpIntervalSeconds;
-	if (interval < FTP_MIN_INTERVAL || interval > FTP_MAX_INTERVAL) interval = 60;
-	DWORD nextTick = GetTickCount() + interval * 1000UL;
-	InterlockedExchange(&g_nextUploadTick, (LONG) nextTick);
+	EnterCriticalSection(&g_ftpStateLock);
+	g_uploadSchedule.Configure(GetTickCount64(), Profile.ftpIntervalSeconds);
+	LeaveCriticalSection(&g_ftpStateLock);
 }
 
 void FtpSchedulerTick(void)
@@ -988,23 +666,13 @@ void FtpSchedulerTick(void)
 	if (!g_ftpInitialized || !Profile.ftpEnabled) return;
 	if (InterlockedCompareExchange(&g_shuttingDown, 0, 0) != 0) return;
 
-	DWORD now = GetTickCount();
-	DWORD nextTick = (DWORD) InterlockedCompareExchange(&g_nextUploadTick, 0, 0);
-	if ((LONG) (now-nextTick) < 0) return;
-
-	if (InterlockedCompareExchange(&g_uploadInProgress, 0, 0) != 0)
-	{
-		InterlockedExchange(&g_nextUploadTick, (LONG) (now+1000));
-		return;
-	}
-
-	unsigned int interval = Profile.ftpIntervalSeconds;
-	if (interval < FTP_MIN_INTERVAL || interval > FTP_MAX_INTERVAL) interval = 60;
-	InterlockedExchange(&g_nextUploadTick, (LONG) (now+interval*1000UL));
-	FtpQueueUploadNow();
+	EnterCriticalSection(&g_ftpStateLock);
+	const bool due = g_uploadSchedule.Poll(GetTickCount64(), InterlockedCompareExchange(&g_uploadInProgress, 0, 0) != 0);
+	LeaveCriticalSection(&g_ftpStateLock);
+	if (due) FtpQueueUploadNow();
 }
 
-bool FtpQueueUploadNow(void)
+bool FtpQueueUploadNow(void) try
 {
 	if (!g_ftpInitialized || InterlockedCompareExchange(&g_shuttingDown, 0, 0) != 0) return false;
 	if (!g_curlInitialized)
@@ -1024,30 +692,12 @@ bool FtpQueueUploadNow(void)
 		return false;
 	}
 
-	string password;
-	if (!ReadSavedPassword(password))
+	auto task = make_unique<FtpUploadTask>();
+	if (!ReadSavedPassword(task->password))
 	{
-		SetFtpStatus("No hosting password is saved. Open Options > File Transfer to enter it.");
+		SetFtpStatus("No hosting password is saved. Open Settings > Data outputs > File transfer to enter it.");
 		OutputHealthRecord(OUTPUT_HEALTH_FTP, OUTPUT_HEALTH_FAILURE,
 			"File-transfer password is not available in Windows Credential Manager.");
-		return false;
-	}
-
-	if (InterlockedCompareExchange(&g_uploadInProgress, 1, 0) != 0)
-	{
-		WipeString(password);
-		SetFtpStatus("A file upload is already in progress.");
-		return false;
-	}
-
-	FtpUploadTask *task = new (nothrow) FtpUploadTask;
-	if (task == NULL)
-	{
-		WipeString(password);
-		InterlockedExchange(&g_uploadInProgress, 0);
-		SetFtpStatus("PDW could not allocate memory for the file upload.");
-		OutputHealthRecord(OUTPUT_HEALTH_FTP, OUTPUT_HEALTH_DROPPED,
-			"File-transfer upload could not be queued due to memory allocation failure.");
 		return false;
 	}
 
@@ -1055,24 +705,29 @@ bool FtpQueueUploadNow(void)
 	task->server = Profile.ftpServer;
 	task->port = (unsigned int) Profile.ftpPort;
 	task->username = Profile.ftpUsername;
-	task->password.swap(password);
 	task->remoteDirectory = Profile.ftpRemoteDirectory;
 	if (task->protocol == FTP_PROTOCOL_SFTP)
 	{
 		string hostKeyError;
-		NormalizeSshHostKey(Profile.ftpSshHostKeySha256, task->sshHostKeySha256, hostKeyError);
+		if (!NormalizeSshHostKey(Profile.ftpSshHostKeySha256, task->sshHostKeySha256, hostKeyError)) return false;
 	}
 	task->passive = Profile.ftpPassive != 0;
-	task->intervalSeconds = Profile.ftpIntervalSeconds;
-	task->settingsGeneration = InterlockedCompareExchange(&g_settingsGeneration, 0, 0);
 	task->files = Profile.ftpFiles;
 
+	if (InterlockedCompareExchange(&g_uploadInProgress, 1, 0) != 0)
+	{
+		SetFtpStatus("A file upload is already in progress.");
+		return false;
+	}
 	SetFtpStatus("File upload queued. PDW will continue decoding in the background.");
-	uintptr_t worker = _beginthreadex(NULL, 0, FtpWorker, task, 0, NULL);
+	EnterCriticalSection(&g_ftpStateLock);
+	task->settingsGeneration = g_uploadSchedule.Generation();
+	FtpUploadTask* queued = task.release();
+	uintptr_t worker = _beginthreadex(NULL, 0, FtpWorker, queued, 0, NULL);
 	if (worker == 0)
 	{
-		WipeString(task->password);
-		delete task;
+		LeaveCriticalSection(&g_ftpStateLock);
+		task.reset(queued);
 		InterlockedExchange(&g_uploadInProgress, 0);
 		SetFtpStatus("PDW could not start the file-upload worker thread.");
 		OutputHealthRecord(OUTPUT_HEALTH_FTP, OUTPUT_HEALTH_DROPPED,
@@ -1080,11 +735,15 @@ bool FtpQueueUploadNow(void)
 		return false;
 	}
 
-	EnterCriticalSection(&g_ftpStateLock);
 	if (g_workerThread != NULL) CloseHandle(g_workerThread);
 	g_workerThread = (HANDLE) worker;
 	LeaveCriticalSection(&g_ftpStateLock);
 	return true;
+}
+catch (...)
+{
+	SetFtpStatus("Could not prepare the file upload. Check available resources.");
+	return false;
 }
 
 void FtpGetStatusText(char *buffer, size_t bufferSize)

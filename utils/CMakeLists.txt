@@ -18,6 +18,8 @@ set( PDW_INCLUDES
   ${CMAKE_CURRENT_SOURCE_DIR}/flex_fragment_reassembly_core.h
 	${CMAKE_CURRENT_SOURCE_DIR}/gateway_outbox_core.h
   ${CMAKE_CURRENT_SOURCE_DIR}/filter_match_core.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/file_transfer_core.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/transfer_snapshot.h
   ${CMAKE_CURRENT_SOURCE_DIR}/pane_history.h
   ${CMAKE_CURRENT_SOURCE_DIR}/ini_preservation_core.h
   ${CMAKE_CURRENT_SOURCE_DIR}/ipcnfg.h
@@ -112,6 +114,7 @@ set( PDW_SRCS
   ${CMAKE_CURRENT_SOURCE_DIR}/Ostype.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/binary.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/ftp.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/file_transfer_core.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/ipcnfg.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/notification.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/notification_core.cpp

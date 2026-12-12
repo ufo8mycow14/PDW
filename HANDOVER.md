@@ -1,5 +1,15 @@
 # PDW v6.0.0 2026 Release handover
 
+## File transfer — 12 December 2026
+
+`file-transfer-snapshot` must pass on both architectures. Run the separate
+[loopback checks](docs/FTP_UPLOAD.md#isolated-verification) with freshly built
+`PDWFileTransferTests` binaries. The native test is independent of the PDW
+profile and Credential Manager. Each target passed all twelve local transfer
+cases. Do not reuse any of the test keys or certificates. The test creates
+no system trust entries. Active FTP, real hosts and service-specific quota
+or retry policies still need their own acceptance.
+
 ## Message integrity and numbered parts — 12 December 2026
 
 On both targets run `flex-fragment-integrity`, `multipart-message-reassembly`,

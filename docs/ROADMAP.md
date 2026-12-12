@@ -70,7 +70,7 @@ delivery stages and do not establish acceptance of the current development tree.
 | Windows audio | WinMM and WASAPI remain available; Public Beta 2 retains stable endpoint IDs and endpoint-specific WASAPI capture for an explicit SDR#/VB-CABLE profile, with automated fail-closed coverage | Physical device-loss, hot-plug and broader device-matrix beta acceptance |
 | Direct radio | `rtl_tcp` and optional RTL-SDR USB implemented | Multi-device live-radio matrix and recovery tests |
 | Recording/diagnostics | WAV/SigMF, waveform, quality, error, and calibration tools implemented | Operator workflow and privacy review |
-| Secure transfer | FTP/FTPS/SFTP implemented | Disposable-server success and deliberate failure tests |
+| Secure transfer | Both targets passed twelve [loopback cases](FTP_UPLOAD.md#isolated-verification), including rejected certificates and SSH pins | Active FTP and approved provider-specific acceptance |
 | Notifications | SMTP retained; Apprise and Windows notifications added | End-to-end non-private delivery tests |
 | Web publishing | Static feeds/webhook plus v2 restart-safe per-target state, frozen folders, GUID IDs, durable history, partial completion, deduplication, and monotonic recovery tests | Live rate, privacy, and terminal-vs-transient failure acceptance |
 | Optional data outputs | MQTT, SQLite, ODBC/MySQL, Telnet, and Windows notifications complete at `67454a1` | Live disposable-service testing |
@@ -184,8 +184,8 @@ duplicate, ACARS, MOBITEX, and ERMES fixtures remain open.
 
 Priority: before broad public use
 
-- Test FTP, explicit FTPS, implicit FTPS, and SFTP with disposable services.
-- Verify certificate failure and SSH host-key mismatch are rejected.
+- Repeat the local FTP, explicit FTPS, implicit FTPS and SFTP checks on changes
+  to transfer code, TLS, SSH or packaging. Keep verification mandatory.
 - Exercise SMTP, Apprise, webhooks, MQTT, SQLite, ODBC/MySQL, Telnet, and
   Windows notifications with synthetic non-private events.
 - Confirm retries, pause, restart recovery, rate limiting, duplicate event IDs,

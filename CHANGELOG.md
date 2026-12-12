@@ -4,6 +4,7 @@
 
 **12 December 2026 — source candidate, not a signed release**
 
+- `fix(transfer)`: keep one exclusive delete-on-close snapshot for each selected file. Check copy and upload lengths, including read-only and growing sources. Log file positions and error categories rather than hostnames, paths or server replies.
 - `fix(flex)`: recover a uniquely verified single-address message pointer and selected four-bit text errors. Cross-check eligible corrections against the whole-message signature. Hold suspect corrections out of both join queues.
 - `fix(paging)`: accept bracketed counts after a keyword and spaced trailing counts. Preserve signed numbers and prevent empty parts from completing a set.
 - `feat(diagnostics)`: distinguish numbered-part expiry, conflicting parts, resets and capacity pressure. Show pointer and whole-message recoveries in Reception details without storing traffic.

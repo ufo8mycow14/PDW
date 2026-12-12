@@ -56,6 +56,21 @@ Remaining gates: exact-commit dual CI, source and package integrity, supported
 Windows servicing, Setup, signatures, Defender, live integrations and physical
 device checks. See `HANDOVER.md` for observed builds and tests.
 
+### File-transfer test tools
+
+The optional loopback fixture ran with CPython 3.12.14,
+[cryptography 50.0.2](https://pypi.org/pypi/cryptography/50.0.2/json)
+(Apache-2.0 OR BSD-3-Clause) and
+[AsyncSSH 2.24.2](https://pypi.org/pypi/asyncssh/2.24.2/json)
+(EPL-2.0 OR GPL-2.0-or-later). Both PyPI version records returned empty
+vulnerability lists on 12 December 2026. That is not an independent security
+assessment of the interpreter or packages. The fixture checks the AsyncSSH
+wheel SHA-256 `2e580c8a03a39f1d0e02b29b9cfd0a26ef8f0fd1c262dc5305ecd0e9a80d7db8`
+against the distribution digest before importing. Neither package, the wheel,
+nor a Python interpreter is installed by PDW or linked into the native targets.
+Use an isolated test environment. The test driver uses the same libcurl
+upload implementation and trust checks as the application.
+
 ## Historical 5 December 2026 review table (v5.5.7)
 
 | Component | Pinned | Official status reviewed | Decision |

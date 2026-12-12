@@ -1,7 +1,8 @@
 # Continuous file transfer
 
-PDW 3.3 can continuously publish selected output files to a hosting account.
-Open **Options > File Transfer** to configure it.
+PDW can continuously upload selected output files to a hosting account.
+Open **File > Settings > Data outputs > File transfer**. Fresh profiles do
+not select any files or enable uploads.
 
 ## Supported protocols
 
@@ -34,14 +35,25 @@ unless a custom port has already been entered.
 9. Select **Enable automatic uploads**, then choose **OK**.
 
 **Upload now** saves the settings and starts a background upload immediately.
-The latest result appears in the dialog, and detailed results are appended to
-`FileTransfer.log` beside the current PDW executable.
+The latest result appears in the dialog. `FileTransfer.log` beside PDW records
+the time, protocol, one-based position in the submitted file list, totals and
+generic error categories. It does not need the host, path, remote filename,
+credentials or the server's reply. Changing the selection does not renumber
+an upload already underway. Older logs may contain identifying information;
+keep them private.
 
 Each selected file keeps its existing filename on the server. PDW prevents two
 selected files with the same filename because they would target the same remote
-file. Before each transfer, PDW creates a temporary snapshot so a log file can
-continue changing without changing the bytes being uploaded. The remote folder
-must already exist; PDW does not create hosting directories.
+file. PDW opens the source with sharing enabled, takes its starting length,
+then copies that many bytes in chunks of at most 64 KiB. Later appends are
+not included. If a read is short or a write or rewind fails, the upload does
+not start. A writer modifying existing bytes during the copy can still produce
+an inconsistent file. Use a closed export when a consistent revision matters.
+
+The temporary file is exclusively opened with Windows delete-on-close. No
+second open or separate filename-based cleanup is needed, even for read-only
+sources. This is not secure erasure. The remote folder must already exist;
+PDW does not create hosting directories or roll back a partial remote file.
 
 ## Password and server verification
 
@@ -72,3 +84,29 @@ is paused. Network and file-copy work runs on a background worker, with only
 one upload active at a time, so decoding is not deliberately blocked by a
 hosting connection. Network operations use finite timeouts, and the next
 interval begins after the current upload finishes.
+
+The scheduler uses the 64-bit Windows uptime counter. A previous upload
+finishing after a settings change cannot replace the new deadline. A busy
+worker never launches a second upload.
+
+## Isolated verification
+
+The normal CTest `file-transfer-snapshot` uses an isolated temporary directory.
+The optional local protocol suite also requires a test-only Python environment
+and the [reviewed AsyncSSH wheel](DEPENDENCY_SECURITY.md#file-transfer-test-tools).
+With that wheel in `out/transfer-qa`, run from the repository root:
+
+```powershell
+foreach ($arch in 'x64','x86') {
+    python -I -B tests/file_transfer_loopback.py "out/build-$arch/Release/PDWFileTransferTests.exe" `
+        out/transfer-qa/asyncssh-2.24.2-py3-none-any.whl
+    if ($LASTEXITCODE) { throw "Local transfer check failed: $arch" }
+}
+```
+
+The fixture binds to IPv4 loopback on temporary ports only. It uses generated
+test data and ephemeral credentials, not saved accounts. Only the test client
+receives the temporary CA; the server provides a local certificate revocation
+list. The test requires the exact binary payload, including the intended
+filename with a space and `#`, and checks the log and temporary directory.
+No Python or test dependency is needed in an installed copy of PDW.

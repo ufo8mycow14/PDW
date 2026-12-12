@@ -39,6 +39,10 @@ unsaved changes. Each editor has its own save controls; closing Settings
 does not undo edits already saved there. In **Filters**, rule details,
 outputs and filter-wide settings share one directory table.
 
+**Data outputs > File transfer** uploads only the files you select. It is off
+by default. Prefer verified FTPS or SFTP; ordinary FTP sends credentials and
+files in clear text. [File transfer, error reporting and isolated tests](docs/FTP_UPLOAD.md).
+
 ## Monitor and investigate split messages
 
 Messages appear immediately **at the top** of each destination pane when
@@ -149,6 +153,10 @@ flowchart LR
     Settings --> Details
     Display --> Workspace
     Route --> Outputs[Optional output workers]
+    Settings -->|Selected files only| Transfer[File transfer scheduler]
+    Transfer --> Copy[Exclusive fixed-length snapshot]
+    Copy --> Upload[FTP, verified FTPS or pinned SFTP]
+    Upload -->|Success or error| Close[Close snapshot and report file number]
     Route -->|History enabled| Queue[Bounded writer queue]
     Queue --> Store[(Windows SQLite)]
     Store --> History[Shared typed archive queries]
