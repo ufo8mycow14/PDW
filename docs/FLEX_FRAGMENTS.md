@@ -109,15 +109,21 @@ either assembly queue. These invalid extents count towards `badVectors`.
 
 An uncorrectable first block information word normally hides every vector in
 that phase. For two-level FLEX-1600 outside Group Mode, PDW waits for all 88
-words. It requires clean, checksum-valid frame information and a single
-three-bit BCH candidate for the block header with the right control checksum.
-It rejects a tie **before** interpreting any candidate as a layout.
+words. It requires clean, checksum-valid frame information and considers
+every three-bit BCH candidate that passes the control checksum. If only one
+passes, PDW can restore the header. If several pass, PDW uses only the start
+of the address list and the start of the vector list, and only if **all**
+candidates have identical values for both. It rejects any disagreement
+before inspecting the addresses or text, even if one alternative looks more
+plausible. It never writes a guessed header back into the frame.
 
 The restored layout must contain at least one regular short address, only
 alpha vectors, valid extra control words and valid lengths. Every vector
 must pass its own checksum and every body must pass K without a K repair.
 PDW does not repair an address or vector in the same pass, or use this path to set the clock.
-`recoveredBlocks` is a subset of `badBlocks`, not additional lost frames.
+The recovered layout cannot establish frame identity for a recently reused
+message number. `layoutOnlyBlocks` is included in `recoveredBlocks`, which in
+turn is included in `badBlocks`. These are not additional lost frames.
 
 ## Recovering a message pointer
 
@@ -346,7 +352,7 @@ does not have a separate History entry.
    accepted adjacent and independently verified candidates respectively.
    `correctedAdjacent` is the subset of `recoveredSync` that needed frame
    information correction, not another set of recovered messages.
-   `flexFrames`, `frameGaps`, `badFrameInfo`, `badBlocks`,
+   `flexFrames`, `frameGaps`, `badFrameInfo`, `badBlocks`, `recoveredBlocks`, `layoutOnlyBlocks`,
    `badVectors`, `badAddresses` and `badHeaders` describe decoder observations.
    `flexStarts`, `flexTails`, `flexCompleted`, `flexConflicts` (including
    capacity rejections) and `flexDuplicates` describe assembly. `flexPending`
@@ -411,6 +417,9 @@ synthetic block header, fragment header and text word. It also checks 4,096
 seeded paired errors, delayed joins, the last
 padded word, non-contiguous long-address vectors, invalid extents, multiple
 bad words, even parity and the handling of ambiguous results by the decoder.
+`flex-shared-block-layout` covers both halves of a message, conflicts in
+either boundary, Group Mode, extra damage and 79,360 known layouts under
+three-bit damage. See the [results and limits](REPOSITORY_AUDIT.md#shared-flex-block-layouts).
 `receiver-native-frame-recovery` feeds four modulated frames through the
 application, with a three-bit error in the initial sync, a four-bit error in
 the adjacent sync, two errors in its frame information, two damaged words
@@ -419,8 +428,9 @@ a damaged block header in a third frame and a damaged vector in the fourth.
 It requires both sync recoveries, one block and one pointer recovery,
 two exact K repairs, two matched checks, two exact joined
 rows in order, one POCSAG control row and no pending or incomplete parts.
-`receiver-native-signature-recovery` uses the same expected rows but inserts
-four-bit errors in the last word of the final FLEX fragment and an interior
+`receiver-native-signature-recovery` uses the same expected rows. The first
+frame requires a layout-only recovery. The fixture also inserts four-bit
+errors in the last word of the final FLEX fragment and an interior
 word of a separate numbered message,
 plus three bits of damage in each of two words of the remaining numbered
 message. All three affected fragments need

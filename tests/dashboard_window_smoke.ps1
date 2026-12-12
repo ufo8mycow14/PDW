@@ -433,6 +433,7 @@ if (!$summary.Contains('not a count of lost messages.') -or !$summary.Contains('
     !$summary.Contains('Expired: 0 prefixes, 0 lone tails, 0 chains with gaps') -or
     !$summary.Contains('Other incomplete rows: 0') -or !$summary.Contains("Two-word repairs using both checks: $expectedPairs") -or
     !$summary.Contains("Final words repaired using both checks: $([int][bool]$SignatureRepairs)") -or
+    !$summary.Contains("(layout only: $([int][bool]$SignatureRepairs))") -or
     ($SplitMessages -and (!$summary.Contains('First parts: 1   /   Later parts: 1   /   Sets completed: 1') -or
         !$summary.Contains("Whole-message check: $SignatureRepairs repairs, 0 conflicts") -or !$summary.Contains('0 blocks dropped')))) {
     throw 'Incomplete reception details or incorrect numbered-message totals.'

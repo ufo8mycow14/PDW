@@ -141,8 +141,10 @@ struct FLEX {
     unsigned int damagedWords[88]{};
     bool correctedTwice[88]{};
     void showwordhex(int) {} void showword(int) {}
-    void showframe(int a,int v) { if(messageFixture) DecodeMessage(a,v); }
-    void DecodeMessage(int,int); void FlexTIME() {}
+    void showframe(int address,int vector,const pdw::flex::AlphaBlockLayout& recovered={}) {
+        if(messageFixture) DecodeMessage(address,vector,recovered);
+    }
+    void DecodeMessage(int,int,const pdw::flex::AlphaBlockLayout&); void FlexTIME() {}
     int xsumchk(long); void show_address(long,long,bool); void show_phase_speed(int);
     void showblock(int);
 } phase_A, phase_B, phase_C, phase_D;
@@ -461,6 +463,37 @@ void DamageCodeword(std::vector<int>& symbols,size_t sync,unsigned word) {
     const size_t offset=sync+152+256*(word/8)+(word%8);
     for (unsigned bit:{1u,10u,14u}) symbols.at(offset+8*bit)^=3;
 }
+void DamageBlockLayout(std::vector<int>& symbols,size_t sync,unsigned variant=0) {
+    const std::array<unsigned,3> bits=variant==2?std::array<unsigned,3>{0,1,4}:
+        variant==3?std::array<unsigned,3>{0,7,8}:std::array<unsigned,3>{0,1,5};
+    for (const auto bit:bits) symbols.at(sync+152+8*bit)^=3;
+}
+void CheckSharedBlockDelivery() {
+    messageFixture=fragmentFixture=nativeSplitFixture=true;
+    for (unsigned variant=0;variant<9;++variant) {
+        ResetFixture(5);
+        compareFixture=false;
+        Profile.flexFragmentReassemblyEnabled=true;
+        Profile.FlexGroupMode=variant==8;
+        for (int part=0;part<(variant<2?2:1);++part) {
+            auto symbols=AdjacentFrame(part,3,20+part,0);
+            const bool damaged=part==(variant==1?1:0);
+            if (damaged) DamageBlockLayout(symbols,part?32:256,variant);
+            if (variant==4) symbols[256+111]^=3;
+            if (variant>=5 && variant<=7) DamageCodeword(symbols,256,variant==7?4:variant-4);
+            for (int symbol:symbols) frame_flex(static_cast<char>(symbol));
+            if (damaged) Require(phase_A.frame[0]>0x3fffffL && (variant>=2 || flexContinuity.VerifiedOrdinal()<0),
+                "An agreed layout must not invent a header or authorise a reused message number");
+        }
+        if (variant<2) {
+            Require(displayedMessages.size()==1 && displayedMessages.front()=="SYNTHETIC FLEX COMPLETE" &&
+                !incompleteRows && !g_flexFragmentReassembler.ActiveCount(),
+                "Checksum candidates agreed on both boundaries but the verified FLEX pair did not join");
+        } else Require(displayedMessages.empty() && !g_flexFragmentReassembler.ActiveCount(),
+            "Conflicting boundaries or further damage authorised a layout-only recovery");
+    }
+    messageFixture=fragmentFixture=nativeSplitFixture=false;
+}
 void CheckEveryTriple() {
     using pdw::flex::CheckAlphaFragment;
     using pdw::flex::CheckResult;
@@ -601,19 +634,24 @@ void CheckDamagedBlockHeader() {
     const auto original=MessageFrame(0);
     std::copy(original.begin(),original.end(),phase_A.frame);
     const auto header=Codeword(original[0]^0x1fffffu);
-    unsigned raw=0, recovered=0;
+    unsigned raw=0, recovered=0, shared=0;
     for (unsigned bit=0;bit<32;++bit) raw|=static_cast<unsigned>(header[bit])<<bit;
     for (unsigned low=0;low<30;++low) for (unsigned middle=low+1;middle<31;++middle)
     for (unsigned high=middle+1;high<32;++high) {
         phase_A.damagedWords[0]=raw^(1u<<low)^(1u<<middle)^(1u<<high);
         phase_A.frame[0]=0x400000L|((~phase_A.damagedWords[0])&0x1fffffu);
-        const long candidate=pdw::flex::RecoverAlphaBlock(phase_A.frame,phase_A.damagedWords,ecs,MODE_ALPHA);
-        if (candidate<0) continue;
-        Require(candidate==static_cast<long>(original[0]),"Recovery selected a different block layout");
-        ++recovered;
+        const auto candidate=pdw::flex::RecoverAlphaBlock(phase_A.frame,phase_A.damagedWords,ecs,MODE_ALPHA);
+        if (!candidate.Valid()) continue;
+        Require(candidate.addressStart==1 && candidate.vectorStart==2,"Recovery selected a different block layout");
+        if (candidate.LayoutOnly()) ++shared;
+        else {
+            Require(candidate.control==static_cast<long>(original[0]),"Recovery invented header bits");
+            ++recovered;
+        }
     }
-    std::cout<<"Block header: "<<recovered<<" exact, "<<4960-recovered<<" withheld, 0 incorrect repairs"<<std::endl;
-    Require(recovered>3000 && recovered<4960,"Block recovery lost coverage or accepted ambiguous checksums");
+    std::cout<<"Block header: "<<recovered<<" exact, "<<shared<<" layout only, "<<4960-recovered-shared
+        <<" withheld, 0 incorrect layouts"<<std::endl;
+    Require(recovered==4008 && shared==122,"Block layout recovery coverage changed");
     for (int variant=0;variant<9;++variant) {
         ResetFixture(5);
         compareFixture=false;
@@ -650,6 +688,46 @@ unsigned RawCodeword(unsigned word) {
     unsigned raw=0;
     for (unsigned bit=0;bit<32;++bit) raw|=static_cast<unsigned>(bits[bit])<<bit;
     return raw;
+}
+void CheckBlockLayoutMatrix() {
+    ResetFixture(5);
+    messageFixture=true;
+    const auto original=MessageFrame(0);
+    const unsigned length=(original[2]>>14)&127u;
+    unsigned exact=0, shared=0, withheld=0;
+    for (int address=1;address<=4;++address) for (int recipients:{1,2,8,37}) {
+        const int vector=address+recipients;
+        const int body=vector+recipients;
+        Require(body+length<=88,"Synthetic body must fit within one phase");
+        long frame[200]={};
+        unsigned damaged[88]={};
+        const unsigned control=WithChecksum(((address-1)<<8)|(vector<<10));
+        const unsigned raw=RawCodeword(control);
+        for (int slot=1;slot<address;++slot) frame[slot]=WithChecksum(0);
+        for (int slot=0;slot<recipients;++slot) {
+            frame[address+slot]=original[1]+slot;
+            frame[vector+slot]=WithChecksum((MODE_ALPHA<<4)|(body<<7)|(length<<14));
+        }
+        std::copy_n(original.begin()+3,length,frame+body);
+        for (unsigned first=0;first<30;++first) for (unsigned second=first+1;second<31;++second)
+        for (unsigned third=second+1;third<32;++third) {
+            damaged[0]=raw^(1u<<first)^(1u<<second)^(1u<<third);
+            frame[0]=0x400000L|((~damaged[0])&0x1fffffu);
+            const auto layout=pdw::flex::RecoverAlphaBlock(frame,damaged,ecs,MODE_ALPHA);
+            if (!layout.Valid()) { ++withheld; continue; }
+            Require(layout.addressStart==address && layout.vectorStart==vector,
+                "A damaged block moved a recipient or vector boundary");
+            if (layout.LayoutOnly()) ++shared;
+            else {
+                Require(layout.control==static_cast<long>(control),"A recovered header differed from the transmitted word");
+                ++exact;
+            }
+        }
+    }
+    messageFixture=false;
+    std::cout<<"Block layouts: "<<exact<<" exact headers, "<<shared<<" layout only, "<<withheld
+        <<" withheld, 0 incorrect boundaries"<<std::endl;
+    Require(exact==64168 && shared==1561 && withheld==13631,"Block matrix diverged from independent parity groups");
 }
 void CheckVectorDamage(int part) {
     ResetFixture(5);
@@ -1204,6 +1282,7 @@ std::vector<unsigned char> AdjacentIq() {
     for (int part=0;part<4;++part) {
         auto symbols=AdjacentFrame(part,2,24u+part,signatureFixture?0:part==0?3:part==1?4:0);
         if (signatureFixture) {
+            if (part==0) DamageBlockLayout(symbols,256);
             if (part==1 || part==2) {
                 const unsigned position=part==1?6u:5u;
                 for (unsigned bit=0;bit<4;++bit) symbols.at(32+152+position+8*bit)^=3;
@@ -1770,6 +1849,9 @@ int main(int argc,char** argv) {
             return output?0:1;
         }
         if (argc==2 && std::string(argv[1])=="--stream-boundaries") { CheckStreamBoundaries(); return 0; }
+        if (argc==2 && std::string(argv[1])=="--shared-layout") {
+            CheckSharedBlockDelivery(); CheckBlockLayoutMatrix(); return 0;
+        }
         if (argc==2 && std::string(argv[1])=="--fragment-integrity") { CheckDamagedFragmentWords(); return 0; }
         if (argc==2 && std::string(argv[1])=="--consecutive-frames") {
             CheckConsecutiveSplitFrames(); CheckIsolatedSplitFrames(); CheckSplitAccuracy(); CheckDamagedFrameInformation(); CheckRapidReuse(); return 0;

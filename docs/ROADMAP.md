@@ -25,7 +25,9 @@ repeating alerts or History. A new installation has no preset, selected receiver
 Verified FLEX-1600 text can now use the whole-message checksum to resolve
 two damaged interior words together or a single damaged ending, including
 trailing fill. Reception details separates those repairs from
-conflicts and excludes conflicts from the passing percentage.
+conflicts and excludes conflicts from the passing percentage. When every
+valid block header agrees on where to find addresses and vectors, the
+decoder can verify their text without guessing the remaining header bits.
 Before promotion, complete clean dual-architecture CI, assistive-technology
 and physical input acceptance, installer verification and trusted signing.
 

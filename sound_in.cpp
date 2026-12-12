@@ -767,7 +767,7 @@ void PublishReceiverHealthIfRequested()
 			"\"unmatchedContinuations\":%lu,\"numberedParts\":%lu,"
 			"\"joinedSuppressed\":%lu,\"joinedNewPane\":%lu,"
 			"\"flexFrames\":%lu,\"frameGaps\":%lu,\"recoveredSync\":%lu,\"badFrameInfo\":%lu,"
-			"\"badBlocks\":%lu,\"recoveredBlocks\":%lu,\"badVectors\":%lu,\"badAddresses\":%lu,\"badHeaders\":%lu,"
+			"\"badBlocks\":%lu,\"recoveredBlocks\":%lu,\"layoutOnlyBlocks\":%lu,\"badVectors\":%lu,\"badAddresses\":%lu,\"badHeaders\":%lu,"
 			"\"flexStarts\":%lu,\"flexTails\":%lu,\"flexCompleted\":%lu,\"flexConflicts\":%lu,"
 			"\"flexDuplicates\":%lu,\"flexPending\":%lu,\"textPending\":%lu,"
 			"\"changedStarts\":%lu,\"reuseCandidates\":%lu,\"reusedPairs\":%lu,"
@@ -796,7 +796,8 @@ void PublishReceiverHealthIfRequested()
 			static_cast<unsigned long>(InterlockedCompareExchange(&g_numberedParts, 0, 0)),
 			counts.joinedSuppressed.load(), counts.joinedNewPane.load(),
 			counts.frames.load(), counts.discontinuities.load(), counts.recoveredSync.load(), counts.badFrameInfo.load(),
-			counts.badBlocks.load(), counts.recoveredBlocks.load(), counts.badVectors.load(), counts.badAddresses.load(), counts.badHeaders.load(),
+			counts.badBlocks.load(), counts.recoveredBlocks.load(), counts.layoutOnlyBlocks.load(),
+			counts.badVectors.load(), counts.badAddresses.load(), counts.badHeaders.load(),
 			counts.starts.load(), counts.continuations.load(), counts.completed.load(), counts.conflicts.load(),
 			counts.duplicates.load(), counts.pending.load(), counts.pendingText.load(),
 			counts.changedStarts.load(), counts.reuseCandidates.load(), counts.reusedPairs.load(),

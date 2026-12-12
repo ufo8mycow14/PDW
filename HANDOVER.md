@@ -1,5 +1,21 @@
 # PDW v6.0.0 2026 Release handover
 
+## FLEX block boundaries — 13 December 2026
+
+The previous Win32 image returned a damaged tail in an isolated replay even
+though the number of rows was correct. Check the complete text, not just
+the count. `receiver-native-signature-recovery` now requires the first
+fragment to survive a block-header tie in addition to checking the repaired
+ending. Both Win32 and x64 passed 60/60 CTest cases and the identical desktop
+replay with two joins, a control row and no incomplete rows. Both built the
+optional device targets, passed 18 loopback transfers and passed the browser
+checks in both themes at eight widths.
+
+Run `flex-shared-block-layout` for the [79,360-case matrix](docs/REPOSITORY_AUDIT.md#shared-flex-block-layouts).
+`layoutOnlyBlocks` is included in `recoveredBlocks`, not an additional
+recovery. Reject disagreement on either boundary. Do not infer the contents
+of a rejected block, or use that count to estimate a live message loss rate.
+
 ## Repeated joins in Filtered — 13 December 2026
 
 Win32 and x64 developer Release builds each passed 59/59 CTest cases, the

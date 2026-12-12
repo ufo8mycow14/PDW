@@ -8,6 +8,11 @@ the complete Win32 and x64 gates and preserves legacy support.
 
 ## 13 December 2026 decoder follow-up
 
+Layout-only recovery retains the existing bounded three-bit candidate list,
+native decoder and read-only numeric diagnostics. It adds no dependency,
+service, control endpoint, driver or stored message field. The whole header
+is not reconstructed when only its layout can be established.
+
 The pane-routing follow-up adds two numeric health counters and a read-only
 test of the existing Windows SQLite History database in a synthetic profile.
 No new service, external integration, stored field or runtime was introduced.

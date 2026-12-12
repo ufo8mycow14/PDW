@@ -37,6 +37,41 @@ parity, wrong timing, excess damage, disabled mode, invalid block or reset.
 before using dynamic control handles. Neither change adds an endpoint or
 requires a new service. The release package still requires a clean checkout.
 
+### Shared FLEX block layouts
+
+The Win32 image at `697d212` returned a damaged tail instead of the expected
+complete FLEX message in the updated native signature fixture. The row count
+was still three: only the exact-text comparison exposed the error. The same
+test failed in both decoder fixtures before the change. The first frame's
+three flipped bits left two checksum-valid control words. Both put the
+address and vector at exactly the same offsets. Rejecting the whole block
+lost the prefix needed to verify the damaged ending in the next frame.
+
+The new path compares both offsets across **all** passing candidates before
+any layout or payload checks. It uses only those offsets when they agree,
+retains the unreadable header marker and excludes the frame from number
+reuse verification. An independent enumeration grouped three-bit masks by
+parity syndrome and compared the boundary fields of every candidate with
+a valid four-bit control checksum. Win32 and x64 matched these results:
+
+| Synthetic header sweep | Exact header | Layout only | Withheld | Wrong boundaries |
+| --- | ---: | ---: | ---: | ---: |
+| Original one-recipient case, 4,960 masks | 4,008 | 122 | 830 | 0 |
+| 16 layouts × 4,960 masks | 64,168 | 1,561 | 13,631 | 0 |
+
+The second sweep includes the first; do not sum them. It uses each address
+start from 1 through 4 and 1, 2, 8 or 37 short recipients per layout. The
+fixture checks damaged starts and tails, rejection on disagreement about
+either boundary, corrected frame information, a second unreadable address,
+vector or text word, and Group Mode. The native replay validates both joins,
+one layout-only recovery, three signature repairs, and the independent
+POCSAG control. Silent mock callbacks keep the receiver active while the UI
+is inspected; the test closes it normally before checking History.
+
+These are exact fixture counts, not field success rates. A rejected block
+can be empty. The counters do not identify the contents of an unreadable
+block or show which errors occurred in a particular live transmission.
+
 ### Repeated joins after filtering
 
 An isolated replay against the previous Win32 binary (`8703532`) completed
@@ -201,8 +236,8 @@ six, so two distinct three-bit corrections cannot share a bit. At most ten
 disjoint triples fit in a 32-bit word. The two-word check therefore compares
 at most 100 pairs and returns neither replacement on a tie. In 4,096 seeded
 cases on the x64 development build, 3,694 were exact and 402 were ambiguous.
-The synthetic block-header sweep produced 4,008 exact recoveries and 952
-withheld results in 4,960 trials. Neither sweep produced a wrong repair. These
+The original block-header sweep produced 4,008 exact recoveries and 952
+withheld results before layout-only recovery. Neither sweep produced a wrong repair. These
 tests deliberately inject three errors per affected word; they do not bound
 the chance of a checksum collision on arbitrary interference.
 

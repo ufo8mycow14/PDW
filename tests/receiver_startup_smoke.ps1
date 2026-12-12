@@ -169,13 +169,15 @@ try {
             [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_SYNTHETIC_IQ', $fixture, 'Process')
             $settings += "RtlSignalConditioner=1`r`nInvertData=1`r`nColLogfile=7`r`nLogFileEnabled=1`r`nLogFileUseDate=0`r`nLogFile=fixture-rows.log`r`nLogfilePath=$directory`r`n"
             if ($FilteredRepeat) { $settings += "[MessageArchive]`r`nEnableHistory=1`r`nIncludeMessage=0`r`n" }
-            if ($RecoveryCycle) {
+            if ($RecoveryCycle -or $SplitMessages) {
                 $closePath = Join-Path $directory 'request-close'
                 $crashPath = Join-Path $directory 'request-crash'
-                $stallPath = Join-Path $directory 'stalled-first-open'
-                $lateStall = Join-Path $directory 'stall-after-one-callback'
                 [Environment]::SetEnvironmentVariable($controlVariables[0],$closePath,'Process')
                 [Environment]::SetEnvironmentVariable($controlVariables[1],$crashPath,'Process')
+            }
+            if ($RecoveryCycle) {
+                $stallPath = Join-Path $directory 'stalled-first-open'
+                $lateStall = Join-Path $directory 'stall-after-one-callback'
                 [Environment]::SetEnvironmentVariable($controlVariables[2],$stallPath,'Process')
                 [Environment]::SetEnvironmentVariable($controlVariables[3],$lateStall,'Process')
             }
@@ -259,6 +261,10 @@ try {
                         throw 'FLEX 1600 did not recover both syncs, frame information, block header and message pointer.'
                     }
                     $fourBitRepairs = if ($SignatureFrames) { 2 } else { 0 }
+                    if ($health.layoutOnlyBlocks -ne [int][bool]$SignatureFrames -or
+                        ($SignatureFrames -and ($health.badBlocks -ne 1 -or $health.recoveredBlocks -ne 1))) {
+                        throw 'Block layout-only recovery must be counted once and only for the damaged header.'
+                    }
                     $signedRepairs = if ($SignatureFrames) { 3 } else { 0 }
                     $pairRepairs = if ($SignatureFrames) { 1 } else { 0 }
                     if ($health.textStarts -ne 1 -or $health.textTails -ne 1 -or $health.textCompleted -ne 1 -or
@@ -278,6 +284,7 @@ try {
                     }
                     if ($health.joinedSuppressed -ne $extraPane -or $health.joinedNewPane -ne $extraPane) { throw 'Incorrect repeated join counters.' }
                     & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -ReviewOnly -SplitMessages -WithFilters:([bool]$RoutingFixture) -SignatureRepairs $signedRepairs -ReusedPairs $reused -FilteredRepeat:$FilteredRepeat
+                    Close-Fixture $process $closePath
                     if ($FilteredRepeat) {
                         & $RoutingFixture --verify-repeat-history (Join-Path $directory 'pdw-history.sqlite3')
                         if ($LASTEXITCODE -ne 0) { throw 'Display-only repeat changed synthetic History' }

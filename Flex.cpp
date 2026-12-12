@@ -430,7 +430,7 @@ void FLEX::FlexTIME()
 // This routine is called when a complete phase of information is collected.
 // First, the BIW is used to determine the length of the address and vector field blocks.
 // Each address field is then processed according to the information in the vector field.
-void FLEX::showframe(int asa, int vsa)
+void FLEX::showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recovered)
 {
 	extern unsigned int ecs[25];
 	int vb, vt, tt, w1, w2, j, k, l, m, n=0, i, c=0;
@@ -451,7 +451,12 @@ void FLEX::showframe(int asa, int vsa)
 
 	FlexTempAddress = -1;		// PH: Current temporary address(bit)
 
-	if (xsumchk(frame[0]) == 0)			// make sure we start out with valid BIW
+	if (recovered.LayoutOnly())
+	{
+		asa = recovered.addressStart;
+		vsa = recovered.vectorStart;
+	}
+	if (recovered.LayoutOnly() || xsumchk(frame[0]) == 0)
 	{
 		if (asa < 1 || asa > vsa || vsa > 88) return;
 
@@ -1014,15 +1019,17 @@ void FLEX::showblock(int blknum)
 		if (k >= 0 && k < 200) frame[k] = cc;
 	}
 
+	pdw::flex::AlphaBlockLayout recoveredBlock;
 	if (blknum == 10 && flex_speed == STAT_FLEX1600 && !bReflex && !Profile.FlexGroupMode &&
 		flexContinuity.VerifiedInfo())
 	{
 		if (frame[0] > 0x3fffffL)
 		{
-			const long recovered = pdw::flex::RecoverAlphaBlock(frame, damagedWords, ecs, MODE_ALPHA);
-			if (recovered >= 0)
+			recoveredBlock = pdw::flex::RecoverAlphaBlock(frame, damagedWords, ecs, MODE_ALPHA);
+			if (recoveredBlock.Valid())
 			{
-				frame[0] = recovered;
+				if (recoveredBlock.LayoutOnly()) ++pdw::flex::Reception().layoutOnlyBlocks;
+				else frame[0] = recoveredBlock.control;
 				flexContinuity.RestoredLayout();
 				++pdw::flex::Reception().recoveredBlocks;
 				flexContinuity.ConfirmBlock(true, true);
@@ -1120,7 +1127,7 @@ void FLEX::showblock(int blknum)
 	// show messages in frame if last block was processed and we're not in reflex mode
 	else if (((blknum == 10) || bNoMoreData) && !bReflex)
 	{
-		showframe(asa, vsa);
+		showframe(asa, vsa, recoveredBlock);
 		if (bNoMoreData) flex_blk=1;
 	}
 }

@@ -72,7 +72,7 @@ namespace
 			"Whole-message check: %lu repairs, %lu conflicts\r\n"
 			"Two-word repairs using both checks: %lu\r\n"
 			"Final words repaired using both checks: %lu\r\n"
-			"Block headers: %lu initially unreadable, %lu recovered\r\n"
+			"Block headers: %lu initially unreadable, %lu recovered (layout only: %lu)\r\n"
 			"Message pointers: %lu initially unreadable, %lu recovered\r\n"
 			"Unreadable: %lu frame info, %lu addresses, %lu headers\r\n"
 			"%lu starts   /   %lu continuations   /   %lu chains completed\r\n"
@@ -91,7 +91,7 @@ namespace
 			counts.recoveredSync.load(), counts.recoveredBurst.load(), counts.correctedAdjacent.load(),
 			totals.matched, totals.repaired, totals.failed, counts.kFourBit.load(), counts.kSuspect.load(),
 			counts.signatureRepairs.load(), totals.conflicts, counts.signaturePairs.load(), counts.signatureEndings.load(),
-			counts.badBlocks.load(), counts.recoveredBlocks.load(),
+			counts.badBlocks.load(), counts.recoveredBlocks.load(), counts.layoutOnlyBlocks.load(),
 			counts.badVectors.load(), counts.recoveredVectors.load(), counts.badFrameInfo.load(), counts.badAddresses.load(),
 			counts.badHeaders.load(), counts.starts.load(), counts.continuations.load(), counts.completed.load(),
 			counts.duplicates.load(), counts.conflicts.load(), counts.changedStarts.load(), counts.reuseCandidates.load(),

@@ -4,6 +4,9 @@
 
 **13 December 2026 — source candidate, not a signed release**
 
+- `fix(flex)`: retain a verified message prefix or tail when all valid damaged block headers agree on both boundaries. Reject conflicting layouts and leave unknown header bits unset.
+- `feat(reception)`: show layout-only recoveries within the recovered block total. No new traffic or address data is recorded.
+- `test(flex)`: verify 79,360 damaged headers, negative controls and a native two-frame replay with both a damaged prefix header and a damaged ending. Keep mock callbacks active until the UI closes.
 - `fix(feed)`: show a repeated join in an eligible pane that lacks a complete copy. Keep ordinary repeats and explicit duplicate rules intact without repeating alerts, logs or History.
 - `feat(reception)`: distinguish joins already shown from repeats that filled a missing pane in Reception details and content-free receiver health.
 - `test(feed)`: check 46,656 pane sequences and replay three matching FLEX pairs, reversed numbered text and a POCSAG control through the native receiver, filters, scrollback, log and History.

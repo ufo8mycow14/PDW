@@ -17,7 +17,7 @@ inline bool ValidControlWord(long word)
 struct ReceptionCounters
 {
 	std::atomic<unsigned long> frames{0}, discontinuities{0}, recoveredSync{0}, badFrameInfo{0};
-	std::atomic<unsigned long> weakSync{0}, recoveredBurst{0}, recoveredBlocks{0}, correctedAdjacent{0};
+	std::atomic<unsigned long> weakSync{0}, recoveredBurst{0}, recoveredBlocks{0}, layoutOnlyBlocks{0}, correctedAdjacent{0};
 	std::atomic<unsigned long> kMatched{0}, kRepaired{0}, kFailed{0};
 	std::atomic<unsigned long> recoveredVectors{0}, kFourBit{0}, kSuspect{0};
 	std::atomic<unsigned long> signatureRepairs{0}, signaturePairs{0}, signatureEndings{0}, signatureConflicts{0};

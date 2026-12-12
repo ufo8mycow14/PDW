@@ -19,7 +19,10 @@ The third identical join must not replace either. In Reception details expect
 one already shown and one first complete copy in a pane. Check the two panes
 individually as well as together; the counters alone cannot prove placement.
 
-`receiver-native-signature-recovery` requires three whole-message repairs,
+`receiver-native-signature-recovery` requires one initially unreadable block,
+one recovered block and **layout only: 1** within that count. The ordinary
+frame recovery fixture must show **layout only: 0** even when the exact
+header is repaired. The signature fixture requires three whole-message repairs,
 zero conflicts and two complete joins. The two four-bit repairs are a subset
 of those three in this fixture. One is a repaired final word. Check that
 **Final words repaired using both checks** and `signatureEndings` both

@@ -601,6 +601,7 @@ if(BUILD_TESTING)
 	add_test(NAME paging-stream-boundaries COMMAND PDWFlexIqFixtureTests --stream-boundaries)
 	add_test(NAME flex-adjacent-frame-continuation COMMAND PDWFlexIqFixtureTests --consecutive-frames)
 	add_test(NAME flex-fragment-integrity COMMAND PDWFlexIqFixtureTests --fragment-integrity)
+	add_test(NAME flex-shared-block-layout COMMAND PDWFlexIqFixtureTests --shared-layout)
 	set_tests_properties(flex-iq-fixture-regression PROPERTIES TIMEOUT 180)
 
 	add_executable(PDWSignalRecordingTests

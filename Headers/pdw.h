@@ -442,13 +442,15 @@ typedef struct
 #define STAT_NUMERIC     0
 #define STAT_ALPHA       1
 
+namespace pdw { namespace flex { struct AlphaBlockLayout; } }
+
 class FLEX
 {
 	private:
 				void FlexTIME();
 				int  xsumchk(long int l);
 				void show_address(long int l, long int l2, bool bLongAddress);
-				void showframe(int asa, int vsa);
+				void showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recovered);
 				void show_phase_speed(int vt);
 	public:
 				char block[256];		// was 300
