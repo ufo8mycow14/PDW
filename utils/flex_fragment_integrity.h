@@ -358,33 +358,42 @@ struct AlphaBlockLayout
 	bool LayoutOnly() const { return Valid() && control < 0; }
 };
 
-inline AlphaBlockLayout RecoverAlphaBlock(const long (&frame)[200], const unsigned (&damaged)[88],
-	const unsigned (&parityMasks)[25], int alphaType)
+inline AlphaBlockLayout ResolveAlphaLayout(const TripleCandidates& candidates)
 {
-	if (frame[0] <= 0x3fffffL) return {};
-	const auto candidates = FindTripleCandidates(damaged[0], parityMasks);
 	AlphaBlockLayout layout;
+	unsigned checksumMatches = 0;
+	if (candidates.count > TripleCandidates::capacity) return {};
 	for (unsigned index = 0; index < candidates.count; ++index)
 	{
 		const long candidate = static_cast<long>(candidates.words[index]);
 		if (!ValidControlWord(candidate)) continue;
+		++checksumMatches;
 		const int addressStart = ((candidate >> 8) & 3) + 1;
 		const int vectorStart = (candidate >> 10) & 63;
+		if (vectorStart > 0 && vectorStart < addressStart) continue;
 		if (!layout.Valid()) layout = {addressStart, vectorStart, candidate};
-		else
-		{
-			if (layout.addressStart != addressStart || layout.vectorStart != vectorStart) return {};
-			layout.control = -1;
-		}
+		else if (layout.addressStart != addressStart || layout.vectorStart != vectorStart) return {};
 	}
-	const int bodyStart = 2 * layout.vectorStart - layout.addressStart;
-	if (!layout.Valid() || layout.vectorStart <= layout.addressStart || bodyStart > 86) return {};
-	for (int index = 1; index < layout.addressStart; ++index)
+	if (checksumMatches > 1) layout.control = -1;
+	return layout;
+}
+
+inline AlphaBlockLayout RecoverAlphaBlock(const long (&frame)[200], const unsigned (&damaged)[88],
+	const unsigned (&parityMasks)[25], int alphaType)
+{
+	if (frame[0] <= 0x3fffffL) return {};
+	const auto layout = ResolveAlphaLayout(FindTripleCandidates(damaged[0], parityMasks));
+	const auto address = static_cast<unsigned>(layout.addressStart);
+	const auto vectors = static_cast<unsigned>(layout.vectorStart);
+	if (address < 1 || address > 4 || vectors <= address || vectors > 63) return {};
+	const unsigned bodyStart = 2 * vectors - address;
+	if (bodyStart > 86) return {};
+	for (unsigned index = 1; index < address; ++index)
 		if (!ValidControlWord(frame[index])) return {};
-	for (int index = layout.addressStart; index < layout.vectorStart; ++index)
+	for (unsigned index = address; index < vectors; ++index)
 	{
 		if (frame[index] < 0x8001L || frame[index] > 0x1e0000L) return {};
-		const long vector = frame[layout.vectorStart + index - layout.addressStart];
+		const long vector = frame[vectors + index - address];
 		if (!VerifiedAlphaVector(vector, bodyStart, alphaType, frame, damaged, parityMasks)) return {};
 	}
 	return layout;

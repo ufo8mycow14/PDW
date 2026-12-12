@@ -1,5 +1,16 @@
 # PDW v6.0.0 2026 Release handover
 
+## Overlapping control fields — 13 December 2026
+
+The earlier Win32 build could emit the expected number of rows even when
+one contained only a damaged ending. Check **exact text and order** as well
+as totals. The updated `receiver-native-paired-ending` fixture combines a
+damaged start and ending. The [header matrix](docs/REPOSITORY_AUDIT.md#overlapping-control-fields)
+recovers 744 more layouts without filling in disputed header bits. The
+separate 112-frame comparison is deliberately targeted, not a live rate.
+**Layout only** remains a subset of recovered blocks. A header failure can
+also occur in an empty frame. No tuning or stored profile change is needed.
+
 ## Whole-message review — 13 December 2026
 
 Use **Ctrl+Shift+M** for the newest entry, or **Ctrl+Shift+F** and Enter

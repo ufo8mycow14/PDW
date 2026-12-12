@@ -18,6 +18,11 @@ No pin, credential, integration or driver change.
 
 ## 13 December 2026 decoder follow-up
 
+The control-field overlap check uses the existing bounded three-bit list.
+It does not introduce another decoder, driver, runtime or network service.
+The supported address and vector domains are checked before array access;
+no full header is reconstructed from multiple checksum matches.
+
 Paired-ending recovery and timed checks require no new runtime or endpoint.
 The bounded 1,024-entry syndrome lookup rejects duplicate and out-of-range
 masks before indexing. Timed comparisons retain numeric snapshots only for

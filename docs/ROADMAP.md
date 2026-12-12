@@ -29,8 +29,9 @@ two damaged words together, including a damaged ending with trailing fill.
 Timed checks compare session counters without retaining text or changing
 the receiver. Reception details separates repairs from
 conflicts and excludes conflicts from the passing percentage. When every
-valid block header agrees on where to find addresses and vectors, the
+remaining block header agrees on where to find addresses and vectors, the
 decoder can verify their text without guessing the remaining header bits.
+A nonzero vector pointing inside its own control field cannot veto recovery.
 Before promotion, complete clean dual-architecture CI, assistive-technology
 and physical input acceptance, installer verification and trusted signing.
 

@@ -103,6 +103,42 @@ than scanning every possible third bit. Invalid index masks fail closed.
 and 14 interruption cases. The health observer records a valid sample before
 yielding it so an early consumer exit no longer reports a missing response.
 
+### Overlapping control fields
+
+A Win32 developer replay of `ad668a0` produced three log rows as expected,
+but the first row was a damaged tail rather than the complete message. Three
+flips at bits 2, 9 and 28 of the initial block header left two checksum
+matches. One put the first address at word 1 and the vectors at word 2. The
+other put the first address at word 3 but the vectors at word 2, inside its
+own information field. Rejecting the entire block lost the start needed for
+the ending check. The native paired-ending test now reproduces this case.
+
+`ResolveAlphaLayout` counts **all** checksum matches, excludes only nonzero
+vector starts inside control words from the agreement test and never chooses
+between two remaining layouts. With multiple matches it supplies no header
+value. `RecoverAlphaBlock` checks the bounds, addresses, vectors and body
+checksums separately. Controls cover candidate order, an empty or oversized
+list, no viable candidate, zero, empty and late alternatives, another valid
+layout, unverified frame information, additional damage and Group Mode.
+
+| Three-bit masks | Exact header | Layout only | Withheld | Wrong boundaries |
+| --- | ---: | ---: | ---: | ---: |
+| One recipient, 4,960 masks | 4,008 | 194 | 758 | 0 |
+| 16 layouts including that case, 79,360 masks | 64,168 | 2,305 | 12,887 | 0 |
+
+Both targets matched an independent polynomial-remainder enumeration. Relative
+to the preceding matrix below this recovers 744 more layouts, without
+restoring any more full headers. The first row is a subset of the second.
+
+A separate mock-receiver experiment selected **all 72** newly recoverable
+patterns in the first row. Over 112 frames, 36 messages were standalone,
+18 lost the start and 18 lost the end without recovery. Four further frames
+were negative controls. Before the fix, Win32 delivered 36 incomplete rows
+and no exact payloads. With the fix both developer targets delivered all
+72 original payloads in order, 36 joins, zero incomplete rows and no output
+for any negative control. The replay was selected for this failure mode;
+it does not estimate its frequency or diagnose any specific live block.
+
 ### Shared FLEX block layouts
 
 The Win32 image at `697d212` returned a damaged tail instead of the expected
@@ -113,7 +149,7 @@ three flipped bits left two checksum-valid control words. Both put the
 address and vector at exactly the same offsets. Rejecting the whole block
 lost the prefix needed to verify the damaged ending in the next frame.
 
-The new path compares both offsets across **all** passing candidates before
+The preceding implementation compared both offsets across **all** passing candidates before
 any layout or payload checks. It uses only those offsets when they agree,
 retains the unreadable header marker and excludes the frame from number
 reuse verification. An independent enumeration grouped three-bit masks by

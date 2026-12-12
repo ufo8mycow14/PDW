@@ -82,8 +82,9 @@ the other recipient's copy. [Timing, limits and troubleshooting](docs/FLEX_FRAGM
 bursts. The next line shows how many adjacent recoveries also needed frame
 information correction. **Block headers** counts damaged headers and the subset recovered
 from independently checked frames. **Layout only** counts recoveries where
-every valid candidate agreed on the address and message boundaries but not
-on the full header. PDW leaves the disputed bits unknown. **FLEX alpha checks** shows how many
+the address and vector boundaries are known but the full header is not. A
+nonzero vector start inside the header itself cannot be a competing layout.
+PDW leaves disputed bits unknown and still verifies the text. **FLEX alpha checks** shows how many
 received fragments passed, including unique repairs of one or two damaged
 words. **Message pointers** shows vectors recovered without guessing an address.
 The **Whole-message check** can select a unique repair of two damaged text
@@ -174,7 +175,8 @@ flowchart LR
     Audio --> Worker[Bounded audio worker]
     Worker --> Decode[Native decoders]
     Legacy[Serial and legacy inputs] --> Decode
-    Decode -->|Damaged FLEX-1600 block| Layout{All valid headers agree on both boundaries?}
+    Decode -->|Damaged FLEX-1600 block| Bounds[Exclude nonzero vectors inside control words]
+    Bounds --> Layout{Remaining headers agree on both boundaries?}
     Layout -->|Yes| Block[Verify all short addresses, vectors and text checks]
     Layout -->|No| Withhold[Do not interpret an uncertain layout]
     Block -->|Failed| Withhold

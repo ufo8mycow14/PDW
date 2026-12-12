@@ -463,14 +463,14 @@ void DamageCodeword(std::vector<int>& symbols,size_t sync,unsigned word) {
     const size_t offset=sync+152+256*(word/8)+(word%8);
     for (unsigned bit:{1u,10u,14u}) symbols.at(offset+8*bit)^=3;
 }
-void DamageBlockLayout(std::vector<int>& symbols,size_t sync,unsigned variant=0) {
-    const std::array<unsigned,3> bits=variant==2?std::array<unsigned,3>{0,1,4}:
-        variant==3?std::array<unsigned,3>{0,7,8}:std::array<unsigned,3>{0,1,5};
+void DamageBlockLayout(std::vector<int>& symbols,size_t sync,std::array<unsigned,3> bits) {
     for (const auto bit:bits) symbols.at(sync+152+8*bit)^=3;
 }
 void CheckSharedBlockDelivery() {
     messageFixture=fragmentFixture=nativeSplitFixture=true;
-    for (unsigned variant=0;variant<9;++variant) {
+    const std::array<unsigned,3> shared={0,1,5}, overlap={2,9,28};
+    const std::array<unsigned,3> conflicting={0,1,4}, empty={0,7,8}, zero={0,4,11}, late={12,14,15};
+    for (const auto& candidate:{shared,overlap}) for (unsigned variant=0;variant<9;++variant) {
         ResetFixture(5);
         compareFixture=false;
         Profile.flexFragmentReassemblyEnabled=true;
@@ -478,7 +478,12 @@ void CheckSharedBlockDelivery() {
         for (int part=0;part<(variant<2?2:1);++part) {
             auto symbols=AdjacentFrame(part,3,20+part,0);
             const bool damaged=part==(variant==1?1:0);
-            if (damaged) DamageBlockLayout(symbols,part?32:256,variant);
+            if (damaged) {
+                auto bits=candidate;
+                if (variant==2) bits=candidate==shared?conflicting:zero;
+                if (variant==3) bits=candidate==shared?empty:late;
+                DamageBlockLayout(symbols,part?32:256,bits);
+            }
             if (variant==4) symbols[256+111]^=3;
             if (variant>=5 && variant<=7) DamageCodeword(symbols,256,variant==7?4:variant-4);
             for (int symbol:symbols) frame_flex(static_cast<char>(symbol));
@@ -488,7 +493,8 @@ void CheckSharedBlockDelivery() {
         if (variant<2) {
             Require(displayedMessages.size()==1 && displayedMessages.front()=="SYNTHETIC FLEX COMPLETE" &&
                 !incompleteRows && !g_flexFragmentReassembler.ActiveCount(),
-                "Checksum candidates agreed on both boundaries but the verified FLEX pair did not join");
+                candidate==shared?"Agreed header boundaries did not join the verified FLEX pair":
+                    "An overlapping control field blocked a verified FLEX pair");
         } else Require(displayedMessages.empty() && !g_flexFragmentReassembler.ActiveCount(),
             "Conflicting boundaries or further damage authorised a layout-only recovery");
     }
@@ -651,7 +657,7 @@ void CheckDamagedBlockHeader() {
     }
     std::cout<<"Block header: "<<recovered<<" exact, "<<shared<<" layout only, "<<4960-recovered-shared
         <<" withheld, 0 incorrect layouts"<<std::endl;
-    Require(recovered==4008 && shared==122,"Block layout recovery coverage changed");
+    Require(recovered==4008 && shared==194,"Block layout recovery coverage changed");
     for (int variant=0;variant<9;++variant) {
         ResetFixture(5);
         compareFixture=false;
@@ -688,6 +694,32 @@ unsigned RawCodeword(unsigned word) {
     unsigned raw=0;
     for (unsigned bit=0;bit<32;++bit) raw|=static_cast<unsigned>(bits[bit])<<bit;
     return raw;
+}
+void CheckBlockLayoutOrder() {
+    using pdw::flex::ResolveAlphaLayout;
+    const unsigned valid=WithChecksum(2u<<10);
+    const unsigned overlap=WithChecksum((2u<<8)|(2u<<10));
+    pdw::flex::TripleCandidates choices;
+    Require(!ResolveAlphaLayout(choices).Valid(),"Empty candidate list supplied a layout");
+    choices.count=1;
+    choices.words[0]=overlap;
+    Require(!ResolveAlphaLayout(choices).Valid(),"A vector started inside its own control field");
+    choices.count=2;
+    choices.words[1]=valid;
+    for (int order=0;order<2;++order) {
+        const auto layout=ResolveAlphaLayout(choices);
+        Require(layout.LayoutOnly() && layout.addressStart==1 && layout.vectorStart==2,
+            "Eliminating overlap must not restore an uncertain control word");
+        choices.count=3;
+        for (unsigned alternate:{0u,1u,3u,62u}) {
+            choices.words[2]=WithChecksum(alternate<<10);
+            Require(!ResolveAlphaLayout(choices).Valid(),"A second layout lost its veto after overlap");
+        }
+        choices.count=2;
+        std::swap(choices.words[0],choices.words[1]);
+    }
+    choices.count=pdw::flex::TripleCandidates::capacity+1;
+    Require(!ResolveAlphaLayout(choices).Valid(),"Oversized candidate list accepted");
 }
 void CheckBlockLayoutMatrix() {
     ResetFixture(5);
@@ -727,7 +759,7 @@ void CheckBlockLayoutMatrix() {
     messageFixture=false;
     std::cout<<"Block layouts: "<<exact<<" exact headers, "<<shared<<" layout only, "<<withheld
         <<" withheld, 0 incorrect boundaries"<<std::endl;
-    Require(exact==64168 && shared==1561 && withheld==13631,"Block matrix diverged from independent parity groups");
+    Require(exact==64168 && shared==2305 && withheld==12887,"Block matrix diverged from independent parity groups");
 }
 void CheckVectorDamage(int part) {
     ResetFixture(5);
@@ -1355,7 +1387,7 @@ std::vector<unsigned char> AdjacentIq(bool pairedEnding) {
     for (int part=0;part<4;++part) {
         auto symbols=AdjacentFrame(part,2,24u+part,signatureFixture?0:part==0?3:part==1?4:0);
         if (signatureFixture) {
-            if (part==0) DamageBlockLayout(symbols,256);
+            if (part==0) DamageBlockLayout(symbols,256,pairedEnding?std::array<unsigned,3>{2,9,28}:std::array<unsigned,3>{0,1,5});
             if (part==1 && pairedEnding) {
                 for (unsigned bit:{0u,1u,2u}) symbols.at(32+157+8*bit)^=3;
                 for (unsigned bit:{0u,2u,8u}) symbols.at(32+158+8*bit)^=3;
@@ -1927,7 +1959,7 @@ int main(int argc,char** argv) {
         }
         if (argc==2 && std::string(argv[1])=="--stream-boundaries") { CheckStreamBoundaries(); return 0; }
         if (argc==2 && std::string(argv[1])=="--shared-layout") {
-            CheckSharedBlockDelivery(); CheckBlockLayoutMatrix(); return 0;
+            CheckBlockLayoutOrder(); CheckSharedBlockDelivery(); CheckBlockLayoutMatrix(); return 0;
         }
         if (argc==2 && std::string(argv[1])=="--paired-endings") { CheckEndingPairs(); return 0; }
         if (argc==2 && std::string(argv[1])=="--fragment-integrity") { CheckDamagedFragmentWords(); return 0; }

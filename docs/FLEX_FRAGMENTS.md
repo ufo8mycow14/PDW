@@ -112,10 +112,16 @@ that phase. For two-level FLEX-1600 outside Group Mode, PDW waits for all 88
 words. It requires clean, checksum-valid frame information and considers
 every three-bit BCH candidate that passes the control checksum. If only one
 passes, PDW can restore the header. If several pass, PDW uses only the start
-of the address list and the start of the vector list, and only if **all**
-candidates have identical values for both. It rejects any disagreement
-before inspecting the addresses or text, even if one alternative looks more
-plausible. It never writes a guessed header back into the frame.
+of the address list and the start of the vector list. The information field
+precedes both fields ([TI SPRA193 §2.1](https://www.ti.com/lit/ml/spra193/spra193.pdf#page=20)).
+A **nonzero** vector start before the first address would occupy one of the
+control words. PDW excludes that layout, but **still counts the checksum
+match** so it cannot restore the disputed header bits.
+
+All remaining candidates must agree on both boundaries **before** PDW looks
+at addresses or text. Zero, an empty layout and a later vector position all
+retain their veto if they disagree. PDW does not use the appearance of the
+text to choose one interpretation over another.
 
 The restored layout must contain at least one regular short address, only
 alpha vectors, valid extra control words and valid lengths. Every vector
@@ -443,9 +449,12 @@ synthetic block header, fragment header and text word. It also checks 4,096
 seeded paired errors, delayed joins, the last
 padded word, non-contiguous long-address vectors, invalid extents, multiple
 bad words, even parity and the handling of ambiguous results by the decoder.
-`flex-shared-block-layout` covers both halves of a message, conflicts in
-either boundary, Group Mode, extra damage and 79,360 known layouts under
-three-bit damage. See the [results and limits](REPOSITORY_AUDIT.md#shared-flex-block-layouts).
+`flex-shared-block-layout` covers both halves of a message, candidate order,
+overlapping control words, competing boundaries, Group Mode, extra damage
+and 79,360 three-bit damage cases across 16 layouts. See the
+[results and limits](REPOSITORY_AUDIT.md#overlapping-control-fields).
+`receiver-native-paired-ending` combines an overlapping alternative in the
+first frame with a damaged pair of words including the end of the second.
 `receiver-native-frame-recovery` feeds four modulated frames through the
 application, with a three-bit error in the initial sync, a four-bit error in
 the adjacent sync, two errors in its frame information, two damaged words
