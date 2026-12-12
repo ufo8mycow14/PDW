@@ -4,6 +4,9 @@
 
 **13 December 2026 — source candidate, not a signed release**
 
+- `fix(flex)`: recover standalone text when a rival address layout requires a failed control checksum. Require an undamaged remainder, valid vector and matching K and S. Never infer a missing fragment.
+- `test(flex)`: add a second 79,360-case layout matrix, including controls where the competing address remains plausible.
+- `test(settings)`: verify focus after Revert and both directions of tab order. Use explicit direction for screenshot runs and preserve Tab key checks in the normal suite.
 - `fix(flex)`: preserve verified starts and endings when competing pointers fail the first-vector check inside a single message. Require all other words to be clean. Never restore disputed header bits.
 - `feat(history)`: keep incoming messages from repeating or hiding earlier rows while paging or exporting. Add optional API v1 review markers without changing unpinned requests.
 - `feat(desktop)`: give History a responsive review layout and a separate native Storage and retention dialog. Validate path encoding, length and target before saving or purging.

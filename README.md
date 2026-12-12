@@ -86,6 +86,9 @@ the address and vector boundaries are known but the full header is not. A
 nonzero vector start inside the header itself cannot be a competing layout.
 When only the block header is damaged, a failed first-vector checksum can
 also rule out a [competing layout](docs/FLEX_FRAGMENTS.md#competing-message-pointers).
+For a complete standalone message, PDW can also exclude an alternative that
+would require the short address to be a [valid extra control word](docs/FLEX_FRAGMENTS.md#competing-address-positions).
+That case requires both the fragment and whole-message checksums, without repair.
 PDW leaves disputed bits unknown and still verifies the text. **FLEX alpha checks** shows how many
 received fragments passed, including unique repairs of one or two damaged
 words. **Message pointers** shows vectors recovered without guessing an address.
@@ -186,7 +189,9 @@ flowchart LR
     Layout -->|Yes| Block[Verify all short addresses, vectors and text checks]
     Layout -->|No| Rival{Clean remainder and only invalid in-body rivals for one address?}
     Rival -->|Yes| Block
-    Rival -->|No| Withhold[Do not interpret an uncertain layout]
+    Rival -->|No| Extra{Clean remainder, invalid extra control and standalone text passing K and S?}
+    Extra -->|Yes| Block
+    Extra -->|No| Withhold[Do not interpret an uncertain layout]
     Block -->|Failed| Withhold
     Decode -->|One damaged pointer| Vector[Single short address and verified alpha body]
     Vector -->|Unique vector| Integrity

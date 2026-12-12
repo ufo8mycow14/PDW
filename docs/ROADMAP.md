@@ -33,7 +33,9 @@ remaining block header agrees on where to find addresses and vectors, the
 decoder can verify their text without guessing the remaining header bits.
 A nonzero vector pointing inside its own control field cannot veto recovery.
 For a single recipient with a clean remainder, PDW also tests the mandatory
-checksum of competing in-body pointers. It leaves disputed headers unknown.
+checksum of competing in-body pointers. Complete standalone text with both
+checksums intact can also rule out an invalid additional control word. Neither
+path restores disputed header bits.
 History and the browser keep new arrivals out of earlier pages until Refresh;
 storage and retention changes now have a dedicated native dialog.
 Before promotion, complete clean dual-architecture CI, assistive-technology

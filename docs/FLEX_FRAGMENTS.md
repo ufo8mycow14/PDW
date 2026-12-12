@@ -119,8 +119,8 @@ control words. PDW excludes that layout, but **still counts the checksum
 match** so it cannot restore the disputed header bits.
 
 Normally all remaining candidates must agree on both boundaries. Zero and
-empty layouts can still veto recovery. The exception below tests a required
-control checksum, never whether the message looks like plausible text.
+empty layouts can still veto recovery. The two exceptions below test required
+control checksums, never whether the message looks like plausible text.
 
 The restored layout must contain at least one regular short address, only
 alpha vectors, valid extra control words and valid lengths. Every vector
@@ -152,6 +152,31 @@ PDW can still use the single-address layout if **all** these conditions hold:
 Only the layout is used. PDW cannot use the ambiguous header to set the
 clock or to authorise reuse of a recent number. This does not reconstruct
 absent transmissions. [Test limits](REPOSITORY_AUDIT.md#competing-vectors).
+
+### Competing address positions
+
+One possible header can put an address where another requires an additional
+block information word. Those words have a check character
+([TI SPRA193 §3.4.1, table 3-28](https://www.ti.com/lit/ml/spra193/spra193.pdf#page=75)).
+If that check fails, the later address position contradicts the clean words
+in the phase. This does not, by itself, prove that the earlier address is right.
+
+PDW uses the earlier position only when **all** of these conditions hold:
+
+- The 87 remaining words needed no correction. All earlier control words
+  pass. The first word that fails the control check is a regular short address.
+- A candidate explicitly specifies that address and one vector. Every other
+  distinct, non-overlapping layout starts later and would require that failed
+  check to pass. A later empty layout also needs those control words. A zero
+  vector, an oversized layout or a second vector position at the same start
+  blocks this path. The competing-pointer and address exceptions are not combined.
+- The vector passes its own check and points to one complete, non-empty alpha
+  message. It must be a standalone fragment with printable text, a nonzero S
+  and both K and S matching **without repairs**. No partial message or pending
+  chain can supply the missing evidence.
+
+Only the two boundaries are used. These checksums are not authentication;
+an undetected error is still possible. [Results and limits](REPOSITORY_AUDIT.md#competing-address-positions).
 
 ## Recovering a message pointer
 
@@ -473,8 +498,9 @@ padded word, non-contiguous long-address vectors, invalid extents, multiple
 bad words, even parity and the handling of ambiguous results by the decoder.
 `flex-shared-block-layout` covers both halves of a message, candidate order,
 overlapping control words, competing boundaries, Group Mode, extra damage
-and 79,360 three-bit damage cases across 16 layouts. See the
-[results and limits](REPOSITORY_AUDIT.md#overlapping-control-fields).
+and 79,360 three-bit damage cases across 16 layouts with each of two bodies.
+The second body has a whole-message checksum and tests the additional
+[address controls](REPOSITORY_AUDIT.md#competing-address-positions).
 `receiver-native-paired-ending` combines an overlapping alternative in the
 first frame with a damaged pair of words including the end of the second.
 `receiver-native-frame-recovery` feeds four modulated frames through the

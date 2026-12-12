@@ -12,6 +12,15 @@ screenshots or issue reports.
 
 ## v6 monitor and first run
 
+In Settings, change the startup draft, then choose **Revert**. Focus must
+return to the tabs. Check Tab to Search, Shift+Tab back, then Tab through
+Search, startup and the first action. The normal test posts Tab for forward
+steps. The optional screenshot run uses directional `WM_NEXTDLGCTL` messages
+instead: a posted key on a shared desktop occasionally went backwards even
+though Windows reported the right tab order. Both paths verify the forward
+and reverse neighbours and the actual focused control. Neither substitutes
+for a physical keyboard and screen reader check.
+
 Run `receiver-native-paired-ending`. In **Reception details** check the
 keyboard order and names of **Start check**, **Clear check**, **Refresh** and
 **Close**. Clear must be disabled initially. Start a check, close the dialog,

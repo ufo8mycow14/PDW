@@ -1,5 +1,19 @@
 # PDW v6.0.0 2026 Release handover
 
+## Standalone address conflicts — 13 December 2026
+
+The preceding `7a291c3` Win32 build completed an automatic upgrade with a
+clean shutdown and restart. In 240 subsequent readings there were no stalls,
+sample drops or reset discards. This is capture continuity, not evidence that
+all transmissions arrived. Keep operator data and tuning unchanged.
+
+Both new developer targets passed 63/63 CTest cases and the 18 local transfer
+checks. The mock receiver improved from 270 to 289 exact standalone messages
+out of 300 under [severe header damage](docs/REPOSITORY_AUDIT.md#competing-address-positions).
+Eleven are still withheld. The new exception cannot complete a partial chain.
+Keep the [Settings keyboard check](docs/WINDOWS_UI_ACCEPTANCE.md#v6-monitor-and-first-run)
+in both screen capture and ordinary test runs. No stable release is implied.
+
 ## Competing vectors and History — 13 December 2026
 
 The clean-remainder check recovered another 516 correct layout decisions

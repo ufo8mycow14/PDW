@@ -122,6 +122,7 @@ public static class DashboardFixture {
     }
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr param, IntPtr data);
+    [DllImport("user32.dll")] static extern IntPtr GetNextDlgTabItem(IntPtr dialog, IntPtr control, bool previous);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr param, StringBuilder data,
         uint flags, uint timeout, out IntPtr result);
@@ -164,6 +165,14 @@ public static class DashboardFixture {
         if (window == IntPtr.Zero || !PostMessage(window, 0x100, new IntPtr(key), new IntPtr(1)) ||
             !PostMessage(window, 0x101, new IntPtr(key), new IntPtr(-1073741823)))
             throw new Exception("Key failed: " + key);
+    }
+
+    public static void CheckTabOrder(IntPtr dialog, IntPtr from, IntPtr to, bool backwards, bool useKey) {
+        if (from == IntPtr.Zero || to == IntPtr.Zero || GetNextDlgTabItem(dialog,from,backwards) != to ||
+            GetNextDlgTabItem(dialog,to,!backwards) != from) throw new Exception("Unexpected Settings tab order");
+        if (useKey && !backwards) Press(from,9);
+        else if (!PostMessage(dialog,0x28,backwards ? new IntPtr(1) : IntPtr.Zero,IntPtr.Zero))
+            throw new Exception("Settings dialog navigation failed");
     }
 
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, int command);
@@ -340,6 +349,12 @@ function Wait-SettingsDraft([IntPtr]$Dialog, [bool]$Dirty) {
         [DashboardFixture]::Enabled($Dialog,2105) -eq $Dirty -and
         [DashboardFixture]::Enabled($Dialog,2104) -eq $Dirty
     }
+}
+
+function Test-SettingsTab([IntPtr]$From, [IntPtr]$Parent, [int]$Control, [string]$Label, [switch]$Backwards) {
+    $destination = [DashboardFixture]::GetDlgItem($Parent,$Control)
+    [DashboardFixture]::CheckTabOrder($settings,$From,$destination,$Backwards.IsPresent,(!$env:PDW_TEST_UI_EVIDENCE))
+    $null = Wait-For "$Label keyboard focus" { [DashboardFixture]::HasFocus($Parent,$Control) }
 }
 
 function Assert-AccessibleControl([IntPtr]$Parent, [int]$Control, [string]$Role, [string]$Name) {
@@ -761,12 +776,13 @@ foreach ($page in 0..8) {
         Wait-SettingsDraft $settings $true
         [DashboardFixture]::Click($settings,2104)
         Wait-SettingsDraft $settings $false
-        [DashboardFixture]::Press($tabs,9)
-        $null = Wait-For 'search keyboard focus' { [DashboardFixture]::HasFocus($settings,2103) }
-        [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($settings,2103),9)
-        $null = Wait-For 'startup keyboard focus' { [DashboardFixture]::HasFocus($body,2106) }
-        [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($body,2106),9)
-        $null = Wait-For 'first action keyboard focus' { [DashboardFixture]::HasFocus($body,2200) }
+        $null = Wait-For 'tabs focused after Revert' { [DashboardFixture]::HasFocus($settings,2100) }
+        $searchBox = [DashboardFixture]::GetDlgItem($settings,2103)
+        Test-SettingsTab $tabs $settings 2103 'search'
+        Test-SettingsTab $searchBox $settings 2100 'return to tabs' -Backwards
+        Test-SettingsTab $tabs $settings 2103 'return to search'
+        Test-SettingsTab $searchBox $body 2106 'startup'
+        Test-SettingsTab ([DashboardFixture]::GetDlgItem($body,2106)) $body 2200 'first action'
         [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($body,2200),13)
         $editor = Wait-For 'general options' { Find-Window 650 }
         $null = Wait-For 'editor owned by Settings' { [DashboardFixture]::Modal($settings,$editor) }

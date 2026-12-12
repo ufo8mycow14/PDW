@@ -768,10 +768,64 @@ void CheckCompetingVectors() {
     choices.count=pdw::flex::TripleCandidates::capacity+1;
     Require(!ResolveSingleAlphaLayout(choices,frame).Valid(),"An oversized list is not complete evidence");
 }
-void CheckBlockLayoutMatrix() {
+void CheckSignedAddressBoundary() {
+    ResetFixture(5);
+    messageFixture=signatureFixture=true;
+    const auto original=MessageFrame(2);
+    const int length=static_cast<int>(original[2]>>14);
+    const unsigned raw=RawCodeword(original[0]);
+    for (int variant=0;variant<12;++variant) {
+        long frame[200]={};
+        unsigned damaged[88]={};
+        std::copy(original.begin(),original.end(),frame);
+        damaged[0]=raw^0x13u;
+        frame[0]=0x400000L|((~damaged[0])&0x1fffffu);
+        if (variant==1) frame[1]=WithChecksum(original[1]);
+        if (variant==2) frame[1]=0x8000;
+        if (variant==3) frame[4]^=1;
+        if (variant==4) frame[4]&=~127L;
+        if (variant==5) frame[3]|=1024;
+        if (variant==6) frame[3]&=~(3L<<11);
+        if (variant==7) frame[2]=WithChecksum((MODE_ALPHA<<4)|(87u<<7)|(2u<<14));
+        if (variant==8) frame[2]^=1;
+        if (variant==9) frame[3]^=1;
+        if (variant==10) frame[1]|=0x400000;
+        if (variant>=3 && variant<=6) {
+            frame[3]&=~1023L;
+            unsigned sum=1023;
+            for (int index=3;index<3+length;++index)
+                for (unsigned shift:{0u,8u,16u}) sum-=(frame[index]>>shift)&255u;
+            frame[3]|=sum&1023u;
+        }
+        const auto layout=pdw::flex::RecoverAlphaBlock(frame,damaged,ecs,MODE_ALPHA,variant!=11);
+        if (!variant) Require(layout.LayoutOnly() && layout.addressStart==1 && layout.vectorStart==2,
+            "A verified standalone message was lost to an invalid extra control word");
+        else Require(!layout.Valid(),"Insufficient checksum or address evidence admitted a disputed layout");
+    }
+    for (int variant=0;variant<6;++variant) {
+        ResetFixture(5);
+        compareFixture=false;
+        Profile.flexFragmentReassemblyEnabled=true;
+        Profile.FlexGroupMode=variant==3;
+        auto symbols=AdjacentFrame(2,3,20,0);
+        const std::array<unsigned,3> later={0,1,4},emptyLater={0,7,8},zero={0,4,11};
+        DamageBlockLayout(symbols,32,variant==1?emptyLater:variant==2?zero:later);
+        if (variant==4) symbols.at(32+152+10*256+7+8*31)^=3;
+        if (variant==5) symbols.at(32+111)^=3;
+        for (int symbol:symbols) frame_flex(static_cast<char>(symbol));
+        if (variant<2) Require(displayedMessages.size()==1 && displayedMessages.front()==FixtureText(2) &&
+            phase_A.frame[0]>0x3fffffL && flexContinuity.VerifiedOrdinal()<0,
+            "A signed standalone message needs exact delivery without restoring a disputed header");
+        else Require(displayedMessages.empty(),"A zero layout, group or damaged neighbour must veto recovery");
+        Require(!incompleteRows && !g_flexFragmentReassembler.ActiveCount(),"Address evidence must not create a fragment");
+    }
+    messageFixture=signatureFixture=false;
+}
+void CheckBlockLayoutMatrix(bool signedBody) {
     ResetFixture(5);
     messageFixture=true;
-    const auto original=MessageFrame(0);
+    signatureFixture=signedBody;
+    const auto original=MessageFrame(signedBody?2:0);
     const unsigned length=(original[2]>>14)&127u;
     unsigned exact=0, shared=0, withheld=0, additional[4]={};
     for (int address=1;address<=4;++address) for (int recipients:{1,2,8,37}) {
@@ -800,7 +854,17 @@ void CheckBlockLayoutMatrix() {
             } else if (clean.Valid()) {
                 Require(recipients==1 && clean.LayoutOnly() && clean.addressStart==address && clean.vectorStart==vector,
                     "A competing vector moved a recipient or restored disputed header bits");
-                ++additional[address-1];
+                if (signedBody) {
+                    frame[address]=WithChecksum(original[1]);
+                    const auto veto=pdw::flex::RecoverAlphaBlock(frame,damaged,ecs,MODE_ALPHA,true);
+                    frame[address]=original[1];
+                    if (veto.Valid()) {
+                        Require(veto.addressStart==address && veto.vectorStart==vector && veto.LayoutOnly(),
+                            "An address with a valid control checksum moved the boundaries");
+                        continue;
+                    }
+                    ++additional[address-1];
+                } else ++additional[address-1];
             }
             if (!layout.Valid()) { ++withheld; continue; }
             Require(layout.addressStart==address && layout.vectorStart==vector,
@@ -812,7 +876,13 @@ void CheckBlockLayoutMatrix() {
             }
         }
     }
-    messageFixture=false;
+    messageFixture=signatureFixture=false;
+    if (signedBody) {
+        Require(additional[0]==294 && additional[1]==108 && additional[2]==143 && additional[3]==0,
+            "Verified address results differ from the independent control-word model");
+        std::cout<<"Signed standalone: 545 additional exact boundaries, 0 incorrect layouts"<<std::endl;
+        return;
+    }
     std::cout<<"Block layouts: "<<exact<<" exact headers, "<<shared<<" layout only, "<<withheld
         <<" withheld, 0 incorrect boundaries"<<std::endl;
     Require(exact==64168 && shared==2305 && withheld==12887,"Block matrix diverged from independent parity groups");
@@ -2018,7 +2088,8 @@ int main(int argc,char** argv) {
         }
         if (argc==2 && std::string(argv[1])=="--stream-boundaries") { CheckStreamBoundaries(); return 0; }
         if (argc==2 && std::string(argv[1])=="--shared-layout") {
-            CheckBlockLayoutOrder(); CheckCompetingVectors(); CheckSharedBlockDelivery(); CheckBlockLayoutMatrix(); return 0;
+            CheckBlockLayoutOrder(); CheckCompetingVectors(); CheckSharedBlockDelivery(); CheckSignedAddressBoundary();
+            CheckBlockLayoutMatrix(false); CheckBlockLayoutMatrix(true); return 0;
         }
         if (argc==2 && std::string(argv[1])=="--paired-endings") { CheckEndingPairs(); return 0; }
         if (argc==2 && std::string(argv[1])=="--fragment-integrity") { CheckDamagedFragmentWords(); return 0; }

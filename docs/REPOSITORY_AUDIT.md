@@ -46,6 +46,44 @@ parity, wrong timing, excess damage, disabled mode, invalid block or reset.
 before using dynamic control handles. Neither change adds an endpoint or
 requires a new service. The release package still requires a clean checkout.
 
+### Competing address positions
+
+Before the change, `flex-shared-block-layout` reproduced a missing standalone
+message with the first block word damaged at bits 0, 1 and 4. A second
+candidate required the short address to be an extra control word, but the
+address failed that check. This is not a reason to guess a recipient.
+The bounded [eligibility checks](FLEX_FRAGMENTS.md#competing-address-positions)
+also require an intact vector, K and the nonzero whole-message S.
+
+On both targets an additional 79,360-case matrix with a signed synthetic body
+recovered 545 more correct layouts (294, 108, 143 and 0 at address positions
+1–4). Replacing the address with one passing the control checksum blocked
+those results. The original unsigned-body matrix was unchanged. Tests include
+a wrong or missing S with a recomputed K, a wrong K, partial messages, vector
+and address damage, Group Mode and a single parity error in the last word.
+Neither matrix moved a recipient or restored a disputed header.
+
+A separate polynomial-remainder model checked 91,136 control words against
+all 4,960 three-bit masks on both architectures. Of 452,034,560 combinations,
+261,592 met the new **layout** condition, not necessarily the body checks.
+The same number of checksum-valid address controls vetoed those decisions.
+There were no disagreements with the structural model. These are not message counts.
+
+The mock receiver then replayed three 100-message sequences, each with three
+random bit errors in every initial block word. The third sequence was generated
+after the rule was implemented (seeds 174410–174412, varied synthetic addresses,
+offsets and clock error). Count full byte-for-byte messages in order per build:
+
+| Input | `7a291c3` | New developer build | Withheld | Wrong text |
+| --- | ---: | ---: | ---: | ---: |
+| Original sequence | 92 | 95 | 5 | 0 |
+| Second sequence | 89 | 95 | 5 | 0 |
+| New sequence | 89 | 99 | 1 | 0 |
+
+Win32 and x64 agreed. All 270 earlier correct messages remained exact. Eleven
+of 300 were still missing. Counting them as misses gives 289/300, not a live
+accuracy estimate. The receiver cannot measure transmissions it never saw.
+
 ### Competing vectors
 
 `ea36bc7` withheld both three-bit examples at header bit positions

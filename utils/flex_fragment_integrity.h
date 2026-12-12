@@ -325,13 +325,18 @@ inline long UniqueControlWord(unsigned received, const unsigned (&parityMasks)[2
 }
 
 inline bool VerifiedAlphaVector(long vector, int bodyStart, int alphaType, const long (&frame)[200],
-	const unsigned (&damaged)[88], const unsigned (&parityMasks)[25])
+	const unsigned (&damaged)[88], const unsigned (&parityMasks)[25], bool requireWholeMessage = false)
 {
 	if (!ValidControlWord(vector) || ((vector >> 4) & 7) != alphaType) return false;
 	const int header = (vector >> 7) & 127;
 	const int length = (vector >> 14) & 127;
 	if (header < bodyStart || length < 2 || header + length > 88) return false;
-	return CheckAlphaFragment(frame, damaged, header, header + 1, header + length - 1, parityMasks).result == CheckResult::Matched;
+	const int last = header + length - 1;
+	if (CheckAlphaFragment(frame, damaged, header, header + 1, last, parityMasks).result != CheckResult::Matched) return false;
+	if (!requireWholeMessage) return true;
+	const bool standalone = !(frame[header] & 1024) && ((frame[header] >> 11) & 3) == 3;
+	const long firstCharacter = (frame[header + 1] >> 7) & 127;
+	return standalone && firstCharacter >= 32 && AlphaSum(frame, header + 1, last, true) == 127;
 }
 
 inline long RecoverSingleAlphaVector(const long (&frame)[200], const unsigned (&damaged)[88],
@@ -410,6 +415,29 @@ inline AlphaBlockLayout ResolveSingleAlphaLayout(const TripleCandidates& candida
 	return {address, address + 1, -1};
 }
 
+inline AlphaBlockLayout ResolveExtraControlConflict(const TripleCandidates& candidates, const long (&frame)[200])
+{
+	if (candidates.count > TripleCandidates::capacity) return {};
+	int address = 1;
+	while (address < 4 && ValidControlWord(frame[address])) ++address;
+	if (address == 4 || frame[address] < 0x8001L || frame[address] > 0x1e0000L) return {};
+	bool single = false, extraControl = false;
+	for (unsigned index = 0; index < candidates.count; ++index)
+	{
+		const long candidate = static_cast<long>(candidates.words[index]);
+		if (!ValidControlWord(candidate)) continue;
+		const int start = ((candidate >> 8) & 3) + 1;
+		const int vector = (candidate >> 10) & 63;
+		if (!vector || 2 * vector - start > 88) return {};
+		if (vector < start) continue;
+		if (start > address) extraControl = true;
+		else if (start == address && vector == address + 1) single = true;
+		else return {};
+	}
+	if (!single || !extraControl) return {};
+	return {address, address + 1, -1};
+}
+
 inline AlphaBlockLayout RecoverAlphaBlock(const long (&frame)[200], const unsigned (&damaged)[88],
 	const unsigned (&parityMasks)[25], int alphaType, bool otherWordsClean = false)
 {
@@ -417,6 +445,8 @@ inline AlphaBlockLayout RecoverAlphaBlock(const long (&frame)[200], const unsign
 	const auto candidates = FindTripleCandidates(damaged[0], parityMasks);
 	auto layout = ResolveAlphaLayout(candidates);
 	if (!layout.Valid() && otherWordsClean) layout = ResolveSingleAlphaLayout(candidates, frame);
+	const bool requireWholeMessage = !layout.Valid() && otherWordsClean;
+	if (requireWholeMessage) layout = ResolveExtraControlConflict(candidates, frame);
 	const auto address = static_cast<unsigned>(layout.addressStart);
 	const auto vectors = static_cast<unsigned>(layout.vectorStart);
 	if (address < 1 || address > 4 || vectors <= address || vectors > 63) return {};
@@ -428,7 +458,7 @@ inline AlphaBlockLayout RecoverAlphaBlock(const long (&frame)[200], const unsign
 	{
 		if (frame[index] < 0x8001L || frame[index] > 0x1e0000L) return {};
 		const long vector = frame[vectors + index - address];
-		if (!VerifiedAlphaVector(vector, bodyStart, alphaType, frame, damaged, parityMasks)) return {};
+		if (!VerifiedAlphaVector(vector, bodyStart, alphaType, frame, damaged, parityMasks, requireWholeMessage)) return {};
 	}
 	return layout;
 }

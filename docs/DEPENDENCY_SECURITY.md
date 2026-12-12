@@ -6,6 +6,22 @@ This record must be refreshed from official upstream release and security
 pages before each PDW release. A newer version is not adopted until it passes
 the complete Win32 and x64 gates and preserves legacy support.
 
+## 13 December 2026 address-boundary follow-up
+
+Rechecked the official releases and advisory listings linked below. Retain
+curl 8.24.0, OpenSSL 3.5.10 LTS and libssh2 1.11.1. The curl page lists zero
+published issues for this version, the reviewed OpenSSL 3.5 ranges end before
+3.5.10, and the libssh2 repository lists no published advisories. The SQLite
+release history lists 3.55.0; this does not determine Windows SQLite servicing.
+The Oracle December page was a **pre-release announcement** for 15 December,
+not a completed patch review. Both Connector/ODBC pages still returned 403.
+Keep the operator-managed service, driver and hardware checks separate.
+
+The extra control check uses existing fixed buffers and only the existing
+bounded candidate set. The vector extent is validated before reading the
+signature. Neither K nor S authenticates a sender. No extra logging, network
+request, runtime dependency or change to receiver settings is introduced.
+
 ## 13 December 2026 History and competing-vector follow-up
 
 Rechecked cached curl 8.24.0, libssh2 1.11.1 and OpenSSL 3.5.10 source
