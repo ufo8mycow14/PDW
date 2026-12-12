@@ -22,7 +22,8 @@ bool StaticFile(const std::string& name)
 bool Managed(const fs::path& name, const Manifest& files, const fs::path& executable)
 {
 	if (name == executable || name == L"installation-architecture.txt") return true;
-	const auto relative = name.generic_u8string();
+	const auto encoded = name.generic_u8string();
+	const std::string relative(encoded.begin(), encoded.end());
 	if (relative.size() == 12 && relative.find("unins") == 0 && relative.find_first_not_of("0123456789", 5) == 8 &&
 		(relative.substr(8) == ".exe" || relative.substr(8) == ".dat" || relative.substr(8) == ".msg")) return true;
 	return files.count(relative) && StaticFile(relative);
@@ -125,7 +126,7 @@ Result InstallWithBackup(const fs::path& current, const fs::path& backup, const 
 		for (const auto& entry : files)
 		{
 			if (!StaticFile(entry.first)) continue;
-			const auto path = folder / fs::u8path(entry.first);
+			const auto path = folder / fs::path(entry.first);
 			Check(PlainFile(path) && SafeDirectory(path.parent_path()) && HashFile(path) == entry.second);
 		}
 		for (const auto& entry : snapshot)
@@ -147,7 +148,7 @@ Result InstallWithBackup(const fs::path& current, const fs::path& backup, const 
 			}
 			for (const auto& entry : files)
 			{
-				const auto relative = fs::u8path(entry.first);
+				const auto relative = fs::path(entry.first);
 				const auto path = folder / relative;
 				if (!StaticFile(entry.first) || fs::exists(backup / relative) || !fs::exists(path)) continue;
 				Check(PlainFile(path) && SafeDirectory(path.parent_path()) && fs::hard_link_count(path) == 1 &&

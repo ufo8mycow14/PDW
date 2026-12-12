@@ -222,7 +222,7 @@ target_include_directories(PDWUpdateCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(PDWUpdateCore PRIVATE PDW_WORKFLOW_HASH="${PDW_WORKFLOW_HASH}")
 target_compile_definitions(PDWUpdateCore PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 target_link_libraries(PDWUpdateCore PUBLIC WindowsApp.lib Winhttp.lib Bcrypt.lib Advapi32.lib)
-target_compile_features(PDWUpdateCore PUBLIC cxx_std_17)
+target_compile_features(PDWUpdateCore PUBLIC cxx_std_20)
 target_compile_options(PDWUpdateCore PUBLIC /W4 /WX /permissive-)
 set_property(TARGET PDWUpdateCore PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 

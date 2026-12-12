@@ -11,6 +11,11 @@ The decoder, filters, configuration schema and output behaviour are shared.
 CI must compile and run the complete automated test suite for both targets.
 Maintained releases use Visual Studio 2026, MSVC v145, and the explicit
 `windows-2025-vs2026` GitHub Actions image.
+
+The isolated update core, worker and their tests use C++20 so the Windows
+SDK's C++/WinRT headers use standard coroutines with MSVC 14.52. The main
+decoder and legacy device targets keep their existing language settings.
+Do not restore the experimental coroutine header or suppress STL1011.
 The installer enforces build 10586 as the technical API floor. Production use
 requires a Windows 10/11 edition and build still receiving Microsoft security
 servicing (including applicable ESU or LTSC servicing), or a serviced Windows

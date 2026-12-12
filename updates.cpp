@@ -66,7 +66,9 @@ bool StartWorker(const wchar_t* options, HANDLE* handles, size_t count)
 	const auto resource = FindResourceW(nullptr, MAKEINTRESOURCEW(workerResource), MAKEINTRESOURCEW(10));
 	if (!resource) return false;
 	const auto size = SizeofResource(nullptr, resource);
-	const auto bytes = LockResource(LoadResource(nullptr, resource));
+	const auto loaded = LoadResource(nullptr, resource);
+	if (!loaded) return false;
+	const auto bytes = LockResource(loaded);
 	if (!bytes || !size || size > 8 * 1024 * 1024) return false;
 	std::vector<unsigned char> verify(size);
 	GUID id{};

@@ -173,7 +173,9 @@ void TestWorkerResource(const wchar_t* program, const wchar_t* worker)
 	Expect(module != nullptr, "open PDW resource image");
 	const auto resource = FindResourceW(module, MAKEINTRESOURCEW(workerResource), RT_RCDATA);
 	Expect(resource != nullptr, "embedded worker resource");
-	const auto bytes = static_cast<const char*>(LockResource(LoadResource(module, resource)));
+	const auto loaded = LoadResource(module, resource);
+	Expect(loaded != nullptr, "load worker bytes");
+	const auto bytes = static_cast<const char*>(LockResource(loaded));
 	Expect(bytes && Hash({bytes, SizeofResource(module, resource)}) == HashFile(worker), "embedded worker matches the built binary");
 	FreeLibrary(module);
 }
