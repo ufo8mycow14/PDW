@@ -724,12 +724,14 @@
 #define IDC_HISTORY_EXPORT         1556
 #define IDC_HISTORY_COPY           1557
 #define IDC_HISTORY_ADD_CAPCODE    1558
+#define IDC_HISTORY_CLEAR          1559
 
 #define IDC_DASHBOARD_ENABLE       1560
 #define IDC_DASHBOARD_PORT         1561
 #define IDC_DASHBOARD_SAVE         1562
 #define IDC_DASHBOARD_OPEN         1563
 #define IDC_DASHBOARD_STATUS       1564
+#define IDC_DASHBOARD_HISTORY      1565
 
 #define IDC_MULTI_LIST             1570
 #define IDC_MULTI_ENABLE           1571

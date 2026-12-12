@@ -919,16 +919,27 @@ namespace
 	void RefreshHistory(HWND dialog, HistoryDialogState* state, bool resetPage)
 	{
 		if (resetPage) state->offset = 0;
-		const pdw::archive::HistoryQuery query =
+		pdw::archive::HistoryQuery query =
 			HistoryQueryFromDialog(dialog, 200, state->offset);
 		std::string error;
-		state->rows.clear();
-		if (!MessageArchiveQueryHistory(query, state->rows, state->total, error))
+		HWND list = GetDlgItem(dialog, IDC_HISTORY_LIST);
+		bool loaded = MessageArchiveQueryHistory(query, state->rows, state->total, error);
+		if (loaded && state->offset && state->rows.empty())
 		{
+			state->offset = query.offset = 0;
+			loaded = MessageArchiveQueryHistory(query, state->rows, state->total, error);
+		}
+		if (!loaded)
+		{
+			state->rows.clear();
+			state->offset = state->total = 0;
+			ListView_DeleteAllItems(list);
+			EnableWindow(GetDlgItem(dialog, IDC_HISTORY_PREVIOUS), FALSE);
+			EnableWindow(GetDlgItem(dialog, IDC_HISTORY_NEXT), FALSE);
+			SetDlgItemTextA(dialog, IDC_HISTORY_PAGE, "History unavailable");
 			SetHistoryExportStatus(dialog, error);
 			return;
 		}
-		HWND list = GetDlgItem(dialog, IDC_HISTORY_LIST);
 		const BOOL suspendRedraw = IsWindowVisible(dialog);
 		if (suspendRedraw) SendMessage(list, WM_SETREDRAW, FALSE, 0);
 		ListView_DeleteAllItems(list);
@@ -952,12 +963,12 @@ namespace
 			RedrawWindow(list, NULL, NULL, RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN);
 		}
 		const int page = state->offset / 200 + 1;
-		const int pages = (std::max)(1, (state->total + 199) / 200);
+		const int pages = state->total > 0 ? (state->total - 1) / 200 + 1 : 1;
 		char pageText[128];
 		snprintf(pageText, sizeof(pageText), "Page %d of %d - %d matching messages", page, pages, state->total);
 		SetDlgItemTextA(dialog, IDC_HISTORY_PAGE, pageText);
 		EnableWindow(GetDlgItem(dialog, IDC_HISTORY_PREVIOUS), state->offset > 0);
-		EnableWindow(GetDlgItem(dialog, IDC_HISTORY_NEXT), state->offset + 200 < state->total);
+		EnableWindow(GetDlgItem(dialog, IDC_HISTORY_NEXT), state->total - state->offset > 200);
 		SetDlgItemTextA(dialog, IDC_HISTORY_STATUS, MessageArchiveStatusText().c_str());
 	}
 
@@ -1562,6 +1573,13 @@ BOOL FAR PASCAL MessageHistoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARA
 					if (SaveHistorySettings(hDlg)) RefreshHistory(hDlg, state, true);
 					return TRUE;
 				case IDC_HISTORY_REFRESH: RefreshHistory(hDlg, state, true); return TRUE;
+				case IDC_HISTORY_CLEAR:
+					SetDlgItemTextA(hDlg, IDC_HISTORY_SEARCH, "");
+					SelectProtocol(GetDlgItem(hDlg, IDC_HISTORY_PROTOCOL), std::string());
+					CheckDlgButton(hDlg, IDC_HISTORY_FILTERED, BST_UNCHECKED);
+					RefreshHistory(hDlg, state, true);
+					SetFocus(GetDlgItem(hDlg, IDC_HISTORY_SEARCH));
+					return TRUE;
 				case IDC_HISTORY_EXPORT: ExportHistoryCsv(hDlg); return TRUE;
 				case IDC_HISTORY_COPY: CopySelectedHistoryRow(hDlg, state); return TRUE;
 				case IDC_HISTORY_ADD_CAPCODE:
@@ -1592,7 +1610,7 @@ BOOL FAR PASCAL MessageHistoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARA
 				case IDC_HISTORY_PREVIOUS:
 					state->offset = (std::max)(0, state->offset - 200); RefreshHistory(hDlg, state, false); return TRUE;
 				case IDC_HISTORY_NEXT:
-					if (state->offset + 200 < state->total) state->offset += 200;
+					if (state->total - state->offset > 200) state->offset += 200;
 					RefreshHistory(hDlg, state, false); return TRUE;
 				case IDC_HISTORY_PURGE:
 				{
@@ -1615,6 +1633,25 @@ BOOL FAR PASCAL MessageHistoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARA
 	return FALSE;
 }
 
+static unsigned short UpdateDashboardControls(HWND dialog)
+{
+	const unsigned short port = MessageArchiveDashboardPort();
+	const bool enabled = IsDlgButtonChecked(dialog, IDC_DASHBOARD_ENABLE) == BST_CHECKED;
+	BOOL valid = FALSE;
+	const UINT requested = GetDlgItemInt(dialog, IDC_DASHBOARD_PORT, &valid, FALSE);
+	const bool pending = !valid || requested != static_cast<UINT>(Profile.liveDashboardPort) ||
+		enabled != (Profile.liveDashboardEnabled != 0);
+	EnableWindow(GetDlgItem(dialog, IDC_DASHBOARD_OPEN), port && !pending && enabled && requested == port);
+	std::string status;
+	if (pending) status = "Save settings to apply changes. The current listener has not changed.";
+	else if (!Profile.messageHistoryEnabled) status = "Enable Message History to start the dashboard.";
+	else if (!enabled) status = "Dashboard off. Enable the local dashboard and save settings to start it.";
+	else if (!port) status = "Dashboard unavailable. " + MessageArchiveStatusText();
+	else status = "Listening at http://127.0.0.1:" + std::to_string(port) + "/  |  Read only";
+	SetUtf8Control(dialog, IDC_DASHBOARD_STATUS, status);
+	return !pending && enabled && requested == port ? port : 0;
+}
+
 BOOL FAR PASCAL LiveDashboardDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM)
 {
 	switch (uMsg)
@@ -1623,12 +1660,22 @@ BOOL FAR PASCAL LiveDashboardDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 			CenterWindow(hDlg);
 			CheckDlgButton(hDlg, IDC_DASHBOARD_ENABLE, Profile.liveDashboardEnabled ? BST_CHECKED : BST_UNCHECKED);
 			SetDlgItemInt(hDlg, IDC_DASHBOARD_PORT, Profile.liveDashboardPort, FALSE);
-			SetDlgItemTextA(hDlg, IDC_DASHBOARD_STATUS, MessageArchiveStatusText().c_str());
+			UpdateDashboardControls(hDlg);
 			return TRUE;
 
 		case WM_COMMAND:
 			switch (LOWORD(wParam))
 			{
+				case IDC_DASHBOARD_HISTORY:
+					GoModalDialogBoxParam(ghInstance, MAKEINTRESOURCE(MESSAGE_HISTORY_DLGBOX),
+						hDlg, reinterpret_cast<DLGPROC>(MessageHistoryDlgProc), 0);
+					if (!Profile.messageHistoryEnabled) CheckDlgButton(hDlg, IDC_DASHBOARD_ENABLE, BST_UNCHECKED);
+					UpdateDashboardControls(hDlg);
+					return TRUE;
+				case IDC_DASHBOARD_ENABLE:
+				case IDC_DASHBOARD_PORT:
+					if (HIWORD(wParam) == BN_CLICKED || HIWORD(wParam) == EN_CHANGE) UpdateDashboardControls(hDlg);
+					return TRUE;
 				case IDC_DASHBOARD_SAVE:
 				{
 					BOOL valid = FALSE;
@@ -1658,13 +1705,17 @@ BOOL FAR PASCAL LiveDashboardDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
 						return TRUE;
 					}
 					MessageArchiveSettingsChanged();
-					SetDlgItemTextA(hDlg, IDC_DASHBOARD_STATUS, MessageArchiveStatusText().c_str());
+					UpdateDashboardControls(hDlg);
 					return TRUE;
 				}
 				case IDC_DASHBOARD_OPEN:
 				{
-					char url[128]; snprintf(url, sizeof(url), "http://127.0.0.1:%d/", Profile.liveDashboardPort);
-					ShellExecuteA(hDlg, "open", url, NULL, NULL, SW_SHOWNORMAL); return TRUE;
+					const unsigned short port = UpdateDashboardControls(hDlg);
+					if (!port) return TRUE;
+					const std::string url = "http://127.0.0.1:" + std::to_string(port) + "/";
+					if (reinterpret_cast<INT_PTR>(ShellExecuteA(hDlg, "open", url.c_str(), NULL, NULL, SW_SHOWNORMAL)) <= 32)
+						SetUtf8Control(hDlg, IDC_DASHBOARD_STATUS, "Browser could not open. Visit " + url);
+					return TRUE;
 				}
 				case IDOK:
 				case IDCANCEL: EndDialog(hDlg, TRUE); return TRUE;

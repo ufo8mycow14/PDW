@@ -1,10 +1,32 @@
 # Dependency and security review
 
-Reviewed: 5 December 2026 (v5.5.7 release candidate)
+Reviewed: 12 December 2026 (v6.0.0 source candidate)
 
 This record must be refreshed from official upstream release and security
 pages before each PDW release. A newer version is not adopted until it passes
 the complete Win32 and x64 gates and preserves legacy support.
+
+## 12 December 2026 candidate review
+
+This is a source and supplier review, not a penetration test, blanket finding
+of safety or release approval. The dashboard uses bundled project assets and
+browser APIs, not a new web server, CDN, telemetry client or script runtime.
+Playwright is an optional development test tool, not installed by Setup.
+
+| Component | Evidence checked | Decision and remaining risks |
+| --- | --- | --- |
+| curl/libcurl | [8.23.0](https://curl.se/docs/vuln-8.23.0.html) lists 19 published issues; [8.24.0](https://curl.se/docs/vuln-8.24.0.html), released 9 December, lists none at review. | Pin 8.24.0 for both targets. Matched the [upstream release asset digest](https://api.github.com/repos/curl/curl/releases/tags/curl-8_24_0) to the [tar.xz](https://curl.se/download/curl-8.24.0.tar.xz) SHA-256 `FC2186817A3966CC99567DA5D7284BCD5ED0538D654A634F666EBEEEEBE4B174`. Keep Schannel, libssh2 and the existing protocol gates. The upstream count is not a count of reachable PDW issues. |
+| OpenSSL and libssh2 | [OpenSSL releases](https://github.com/openssl/openssl/releases) and [3.5 notices](https://openssl-library.org/news/vulnerabilities-3.5/); [libssh2 releases](https://github.com/libssh2/libssh2/releases) and [advisories](https://github.com/libssh2/libssh2/security/advisories). | Retain the 3.5.10 LTS and 1.11.1 pins. Both cached archives matched the recipe SHA-256 values. Keep certificate and SSH host-key checks mandatory. Live services require separate acceptance. |
+| Platform and build | [SQLite changes](https://sqlite.org/changes.html), [defensive guidance](https://sqlite.org/security.html), [Windows API list](https://learn.microsoft.com/en-us/uwp/win32-and-com/win32-extension-apis), [VS servicing](https://learn.microsoft.com/en-us/visualstudio/releases/2026/release-notes), [CMake VS 18](https://cmake.org/cmake/help/latest/generator/Visual%20Studio%2018%202026.html), [Inno 6 revisions](https://jrsoftware.org/files/is6-whatsnew.htm). | Keep OS-serviced Windows SQLite, VS 2026/v145 release CI and Inno 6.7.4. Developer v143 runs do not qualify the VC145 runtime, Setup or installed OS patch level. Do not switch installer major versions without upgrade tests. |
+| Apprise | [API](https://github.com/caronc/apprise-api/releases), [library](https://github.com/caronc/apprise/releases) and [library advisories](https://github.com/caronc/apprise/security/advisories). Both projects published 2.4.0 on 6 December. | The prior API 2.2.0 / library 2.3.0 compatibility evidence is not a deployment recommendation. The library fix for GHSA-rmjg-h4cf-m74j is in 2.3.0. Validate current operator-managed versions against both notify routes before use. No service contacted. |
+| Receiver and audio integrations | [Airspy](https://airspy.com/download/), [VB-Audio](https://vb-audio.com/Cable/), [RTL-SDR Blog](https://github.com/rtlsdrblog/rtl-sdr-blog/releases), [Zadig](https://zadig.akeo.ie/) and [libwdi](https://github.com/pbatard/libwdi/releases). | SDR# production 1921, beta 1922; VB-CABLE Windows Pack 46 is now listed. No automatic driver change. Keep Pack 45 as the previous test reference. Retain the x86 receiver 1.4.0 with matching source and Zadig 2.9/libwdi 1.5.1 until refreshed hardware, licensing and packaging acceptance, including receiver 1.4.1. |
+| MySQL ODBC | [Official tags](https://github.com/mysql/mysql-connector-odbc/tags) list 26.10.0. Checked [Oracle security notices](https://www.oracle.com/security-alerts/) and [December update](https://www.oracle.com/security-alerts/cspudec2026.html). The download and release-note pages returned HTTP 403 to the reviewer. | No driver shipped. Verify current vendor remediation, architecture, credentials and a disposable DSN before enabling. No claim about the installed driver. |
+
+Remaining gates: exact-commit dual CI, source and package integrity, supported
+Windows servicing, Setup, signatures, Defender, live integrations and physical
+device checks. See `HANDOVER.md` for observed builds and tests.
+
+## Historical 5 December 2026 review table (v5.5.7)
 
 | Component | Pinned | Official status reviewed | Decision |
 | --- | --- | --- | --- |

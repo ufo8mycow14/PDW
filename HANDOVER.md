@@ -1,4 +1,62 @@
-# PDW v5.5.7 2026 Release handover
+# PDW v6.0.0 2026 Release handover
+
+## Local history and dashboard — 12 December 2026
+
+The v6.0.0 source candidate keeps the native application, local-only listener,
+existing archive schema, legacy receivers and both architectures. The embedded
+dashboard is generated from `utils/dashboard` at CMake configure time. Message
+History and CSV share alias selection. No new output is enabled by default.
+
+### Local evidence, not publication approval
+
+- `scripts/audit-release.ps1` and the synthetic immutable-input, manifest,
+  privacy and destination checks in `tests/release_provenance_smoke.ps1` passed.
+  See [audit scope](docs/REPOSITORY_AUDIT.md) and the [supplier review](docs/DEPENDENCY_SECURITY.md).
+- Built the pinned OpenSSL 3.5.10, libssh2 1.11.1 and curl 8.24.0 recipes for
+  x64 and x86. Both recipe and toolchain locks matched on recheck. The local
+  compiler is MSVC v143, not release v145. Dependency builds emitted warnings.
+- Both Release targets and the WinMM and WASAPI smoke programs compiled.
+  Checked PE `8664` / `014C`, `6.0.0.0` file and manifest versions, product
+  version and filenames. The synthetic light/dark fixtures verified the main
+  title, About version and architecture, Settings navigation, nested history,
+  listener state and empty API response. They do not assess painted text.
+- The first full `ctest -C Release --output-on-failure` runs passed 49/49 on
+  each architecture. Two additional regression cases first failed on a
+  label-only alias and signed or space-prefixed page numbers. Both passed
+  after correction, including the label search and CSV checks. The final
+  reruns with fresh pinned libraries passed 49/49 on x64 (229.04 s) and
+  49/49 on Win32 (268.21 s). The expanded native identity and navigation
+  fixture also passed independently on both builds in both themes.
+- Repeated `message-archive` and `local-dashboard-core` 20 times per target
+  with `ctest --repeat until-fail:20`. All passed. Each iteration read 20
+  pages of 500 synthetic rows (125–156 ms x64; 172–188 ms Win32), and eight
+  clients made 256 loopback requests (16–47 ms x64; 31–62 ms Win32). These
+  are local observations. The listener fixture stubs archive responses; it
+  does not measure combined database and network capacity.
+- `tests/dashboard_browser.cjs` passed with Chromium against both synthetic
+  executables. Checked 320/375/768/1366 px in light and dark, keyboard focus,
+  forced colours, table semantics, delayed and failed requests, 500-row
+  paging, retention, simulated tab visibility and the privacy cover. Sampled
+  text contrast was at least 8.11:1 light and 8.64:1 dark, without measured
+  horizontal overflow. This is not a full WCAG conformance assessment.
+
+### Release boundary
+
+Local builds report `state=dirty` based on `8da6078`. They include pre-existing
+decoder and signal work that is not part of this source change. Seventeen
+modified files and twelve untracked analysis scripts stayed outside the
+candidate. Both `scripts/package-release.ps1` and `scripts/stage-installer-input.ps1`
+refused both local targets at the clean-source gate. No live installation was
+changed. Neither local executable is signed or suitable for distribution.
+
+Require clean exact-commit v145 CI, security checks, portable/source rebuilds,
+Setup installation, upgrade, removal and Defender evidence before considering
+promotion. Separately require trusted signatures, post-sign checks, updated
+F1 material, [manual UI checks](docs/WINDOWS_UI_ACCEPTANCE.md), physical
+receiver and external service acceptance. Do not infer those from synthetic
+tests or the historical v5 records.
+
+## Previous v5.5.7 handover
 
 Updated: 5 December 2026 (v5.5.7 direct RTL-SDR USB FIFO drop elimination, simulcast Sync-1 null attenuation, exact zero-crossing slicer timing, edge reassembly fixes, dual-arch verification & 77-minute live soak)
 

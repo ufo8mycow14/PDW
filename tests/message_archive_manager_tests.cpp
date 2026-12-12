@@ -143,6 +143,17 @@ int main()
 	Profile.liveDashboardPort = 8090;
 
 	MessageArchiveManagerInitialize();
+	Expect(MessageArchiveDashboardPort() == 0, "disabled dashboard does not advertise a configured port");
+	Profile.liveDashboardEnabled = 1;
+	for (int port = 49210; port < 49230 && !MessageArchiveDashboardPort(); ++port)
+	{
+		Profile.liveDashboardPort = port;
+		MessageArchiveSettingsChanged();
+	}
+	Expect(MessageArchiveDashboardPort() == Profile.liveDashboardPort, "dashboard advertises only its bound port");
+	Profile.liveDashboardEnabled = 0;
+	MessageArchiveSettingsChanged();
+	Expect(MessageArchiveDashboardPort() == 0, "stopping the dashboard clears the browser destination");
 	std::string error;
 	pdw::archive::CapcodeEntry alias;
 	alias.protocol = "POCSAG";

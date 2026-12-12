@@ -477,8 +477,11 @@ int main()
 		"exported multiline notes import as one logical CSV record");
 
 	pdw::archive::CapcodeEntry exportAlias;
-	exportAlias.protocol = "FLEX";
 	exportAlias.address = "1110002";
+	exportAlias.displayName = "Generic directory entry";
+	Expect(archive.UpsertCapcode(exportAlias, error), "generic alias predates protocol-specific alias");
+	exportAlias.protocol = "FLEX";
+	exportAlias.color = RGB(17, 51, 85);
 	exportAlias.displayName = " \t=Formula Name";
 	exportAlias.agency = std::string("Agency, \"West\" ") + "\xE2\x82\xAC";
 	Expect(archive.UpsertCapcode(exportAlias, error),
@@ -541,12 +544,38 @@ int main()
 		tiedOrderRows[0].event.id == "export-order-b" &&
 		tiedOrderRows[1].event.id == "export-order-a",
 		"interactive history and CSV export use the same stable tie ordering");
+	pdw::archive::HistoryQuery pageQuery;
+	pageQuery.search = "bulk export";
+	pageQuery.protocol = "FLEX";
+	pageQuery.filteredOnly = true;
+	pageQuery.limit = 501;
+	const ULONGLONG pageStart = GetTickCount64();
+	for (int repeat = 0; repeat < 20; ++repeat)
+	{
+		Expect(archive.QueryHistory(pageQuery, rows, total, error) && total == 504 && rows.size() == 500,
+			"history limits each full page and counts all matching records");
+		for (const auto& row : rows)
+			Expect(row.displayName == exportAlias.displayName && row.agency == exportAlias.agency &&
+				row.color == exportAlias.color, "history uses most specific enabled name, agency and colour");
+	}
+	std::cout << "20 x 500 history rows: " << (GetTickCount64() - pageStart) << " ms\n";
+	pageQuery.offset = 500;
+	Expect(archive.QueryHistory(pageQuery, rows, total, error) && total == 504 && rows.size() == 4 &&
+		rows.back().event.id == "export-bulk-0000", "history last page contains the remaining rows");
+	pageQuery.offset = 504;
+	Expect(archive.QueryHistory(pageQuery, rows, total, error) && total == 504 && rows.empty(),
+		"history offsets past the last row retain the total");
 
 	pdw::publishing::PublishEvent excluded(edge);
 	excluded.id = "export-excluded-protocol";
 	excluded.mode = "POCSAG-1200";
 	excluded.message = "bulk export wrong protocol";
 	Expect(archive.StoreEvent(excluded, true, error), "protocol-excluded CSV event stores");
+	pdw::archive::HistoryQuery fallback;
+	fallback.search = "bulk export wrong protocol";
+	Expect(archive.QueryHistory(fallback, rows, total, error) && total == 1 && rows.size() == 1 &&
+		rows.front().displayName == "Generic directory entry" && rows.front().agency.empty(),
+		"history falls back to the generic mapping outside the specific protocol");
 	excluded.id = "export-excluded-filtered";
 	excluded.mode = "FLEX-A";
 	excluded.filtered = false;
@@ -556,6 +585,10 @@ int main()
 	excluded.filtered = true;
 	excluded.message = "unrelated message";
 	Expect(archive.StoreEvent(excluded, true, error), "search-excluded CSV event stores");
+	pdw::archive::HistoryQuery allRows;
+	allRows.limit = 1;
+	Expect(archive.QueryHistory(allRows, rows, total, error) && total == 510 && rows.size() == 1,
+		"unfiltered count includes all stored events without applying the page limit");
 
 	pdw::archive::HistoryQuery exportQuery;
 	exportQuery.search = "bulk export";
@@ -615,6 +648,26 @@ int main()
 	}
 	Expect(parsedRows == exported && foundEdge,
 		"CSV history row count and multiline edge row round trip completely");
+
+	pdw::archive::CapcodeEntry labelOnly;
+	labelOnly.address = "1110003";
+	labelOnly.filterLabel = "Synthetic label only";
+	Expect(archive.UpsertCapcode(labelOnly, error), "label-only alias stores");
+	pdw::publishing::PublishEvent legacyLabelEvent(orderA);
+	legacyLabelEvent.id = "legacy-label";
+	legacyLabelEvent.address = labelOnly.address;
+	legacyLabelEvent.message = "legacy name check";
+	Expect(archive.StoreEvent(legacyLabelEvent, true, error), "event with a label-only alias stores");
+	pdw::archive::HistoryQuery byLabel;
+	byLabel.search = legacyLabelEvent.message;
+	Expect(archive.QueryHistory(byLabel, rows, total, error) && total == 1 && rows.size() == 1 &&
+		rows.front().displayName == labelOnly.filterLabel, "history retains the directory's legacy label fallback");
+	byLabel.search = labelOnly.filterLabel;
+	Expect(archive.QueryHistory(byLabel, rows, total, error) && total == 1 && rows.size() == 1 &&
+		rows.front().event.id == legacyLabelEvent.id, "legacy label is searchable by its displayed name");
+	std::ostringstream legacyOutput;
+	Expect(pdw::archive::ExportHistoryCsv(databasePath, byLabel, legacyOutput, exported, error) && exported == 1 &&
+		legacyOutput.str().find(labelOnly.filterLabel) != std::string::npos, "CSV and history agree on legacy labels");
 
 	pdw::publishing::PublishEvent embeddedNul(edge);
 	embeddedNul.id = "export-embedded-nul";

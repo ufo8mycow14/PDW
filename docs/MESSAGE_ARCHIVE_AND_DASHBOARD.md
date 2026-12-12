@@ -48,7 +48,16 @@ repaired or replaced. PDW also stamps its archive application ID and schema
 version; a valid SQLite file containing unrelated tables is rejected unchanged
 instead of being converted into a PDW archive.
 
+## Review a live or historical page
+
+In the native history window, **Alt+S** focuses Search, **Alt+R** refreshes
+the first page and **Alt+F** clears Search, Protocol and Filtered together.
+If retention removes the current page, refreshing the page returns to the
+first available results. A failed query clears the old list and paging state.
+
 Open **Outputs > Local live dashboard** to enable a read-only browser view.
+Use **Message history...** there to configure retention without leaving setup.
+**Open dashboard** uses the actual listener, not an unsaved or inactive port.
 The dashboard is disabled by default, requires message history, binds only to
 `127.0.0.1`, and rejects Host headers other than `localhost` or `127.0.0.1` on
 its configured port. It cannot accept remote connections or change PDW. The
@@ -58,6 +67,57 @@ live-only routing metadata that is not stored is omitted rather than reported
 with invented default values. Archive writes use a bounded best-effort queue.
 On shutdown, PDW completes at most the write already in progress and discards
 the queued tail so a locked archive cannot hold the application open.
+
+The browser requests 50 rows initially; choose 25, 50, 100, 250 or 500.
+Search matches addresses, protocol, type, retained message text, filter labels,
+names and agencies. **Clear filters** keeps the page size. **Pause live** stops
+automatic updates; searches, paging and manual refresh still work. **Older**
+and **Newer** pause polling. Each page is a new query, not a frozen snapshot:
+new arrivals and purges can shift offsets. **Resume live** starts at the newest
+page. Live mode waits three seconds after a request finishes before polling
+again. A newer search supersedes the previous request. Hidden tabs suspend
+polling. A failed request is not reported as an empty archive.
+
+**Hide screen** removes rendered rows, hides the search controls and suspends
+requests in this tab. **Show screen** fetches the page again. This is only a
+display aid: it does not authenticate the user, erase the archive, hide other
+tabs, stop decoding or prevent other local programs from reading the API.
+
+## API v1
+
+Use the saved port on `127.0.0.1` (default `8090`). Only GET is supported.
+Query strings use standard URL encoding. Keep real queries out of command
+history, logs and issue reports. Responses have `Cache-Control: no-store`.
+
+| Route | Inputs | Successful JSON |
+| --- | --- | --- |
+| `/health` | None | `status: "ok"` and `local_only: true` describe the listener, not database health. |
+| `/api/v1/messages` | `limit` 1–500 (default 200), `offset` 0–100000000 (default 0), `q`, `protocol` prefix, `filtered=1` | `version`, total matches before paging, `offset` and `events` ordered by descending received UTC then descending ID. |
+| `/api/v1/capcodes` | Optional `q` | `version` and `capcodes` with directory metadata, enabled state and output routing. |
+
+For example, requesting `/api/v1/messages?protocol=FLEX&limit=25&offset=0`
+against an empty archive returns:
+
+```json
+{"version":1,"total":0,"offset":0,"events":[]}
+```
+
+Events contain `id`, `timestamp`, `source`, `address`, `address_name`, `agency`,
+`alias_color`, `time`, `date`, `mode`, `message_type`, `bitrate`, `message`,
+`filter_label`, `filtered`, `rejected`, `blocked_duplicate`, `fragmented` and
+`assembled`. Text not retained is an empty string. Aliases are resolved at
+query time, using the legacy directory label if its display name is empty.
+Page parameters accept decimal digits only; missing, malformed or out-of-range
+values use the corresponding defaults. No write or control endpoints are available.
+
+For compatibility, an archive failure may return HTTP 200 with an `error`
+field and an empty array. Check for `error` before reading counts or events.
+Malformed requests return 400, non-local hosts 403, unknown paths 404 and
+headers exceeding 8 KiB 431. The request target is limited to 2048 bytes.
+`/` and `/index.html` use `/dashboard.js` and `/dashboard.css` embedded by
+CMake; no working-directory files or third-party assets are served.
+
+## Privacy
 
 Capcodes, names, agencies, notes, and message text may identify people or
 services. Only collect and retain data that you are authorised to monitor. The

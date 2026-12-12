@@ -1,6 +1,6 @@
 # PDW product roadmap
 
-Updated: 5 December 2026
+Updated: 12 December 2026
 
 This is the concise delivery roadmap. `MODERNIZATION.md` contains the detailed
 technical strategy, while the root `HANDOVER.md` records exact repository,
@@ -11,6 +11,13 @@ build, package, and publication state.
 Deliver one dependable Windows PDW application that keeps the proven legacy
 decoders, hardware paths, layout, and outputs while adding current Windows
 input, diagnostics, secure delivery, and maintainable test boundaries.
+
+## Major candidate (v6.0.0)
+
+The local review workflow now spans native History, dashboard setup and a
+responsive read-only browser. Preserve the decoder pipeline and API v1.
+Before promotion, complete clean dual-architecture CI, assistive-technology
+and physical input acceptance, installer verification and trusted signing.
 
 ## December maintenance release (v5.5.7)
 
@@ -68,12 +75,12 @@ delivery stages and do not establish acceptance of the current development tree.
 | Repository hygiene | File-by-file x64/Win32 audit complete; obsolete VC6/VS2017 state, caches, duplicate archive, and unused code/assets removed; CMake is authoritative | Enforce `scripts/audit-release.ps1` and repeat the review when adding native dependencies or release-only assets |
 | Local operations | Capcode Directory with CSV upsert/deduplication, independent lower-panel filtering, explicit multi-output routing, optional bounded history, loopback-only dashboard, one-way Local Gateway Outbox, spectrum/waterfall, isolated multi-channel workers, and optional RTL conditioning are implemented | Complete operator UI and physical multi-receiver/output acceptance without changing decoder behavior |
 | Named local-input profile | Public Beta 2 retains the explicit clean-install Adelaide FLEX profile, stable exact endpoint identity, fail-closed capture, default-No verified-backup apply action and passing automated installer/profile smoke; SDR# and VB-CABLE remain external | Collect licensed physical-workflow and dual native-UI feedback without changing operator data |
-| Release packaging | v5.5.7 metadata aligned; OpenSSL 3.5.10 & 48-test suite verified | Complete exact-commit CI, package/source-tamper, Setup, signing and acceptance gates |
+| Release packaging | v6.0.0 source candidate; curl 8.24.0 | Complete exact-commit CI, package/source-tamper, Setup, signing and acceptance gates |
 | x64 | Full local v143 build and 38/38 tests pass before the November dependency refresh | Final clean-commit v145 CI and physical receiver/UI acceptance while keeping Win32 available |
 
 ## Safe integration sequence
 
-The v5.5.7 maintenance candidate is maintained on canonical `master`; publication
+The v6.0.0 major candidate is maintained on canonical `master`; publication
 requires the gates recorded in `HANDOVER.md`. The approved
 interface, defaults, and legacy behavior remain authoritative. The `spiral` remote is
 fetch-only; work is selectively adopted and independently tested rather than

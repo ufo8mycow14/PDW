@@ -13,9 +13,12 @@ The implementation therefore uses an explicitly configured Apprise API rather
 than introducing an undisclosed hosted service or requiring Python on the PDW
 computer.
 
-The client request contract is validated against Apprise API 1.5.1 with
-Apprise 1.12.0. Deploy and pin those versions, or regression-test a newer
-release before upgrading. The API request is an HTTPS JSON `POST` containing
+The earlier Apprise API 1.5.1 / Apprise 1.12.0 checks are historical. The
+compatibility label describes the previously reviewed API 2.2.0 / library
+2.3.0 contract, not versions to install. Check current vendor advisories and
+test both delivery modes against the patched operator-managed service before
+enabling it. See [dependency review](DEPENDENCY_SECURITY.md).
+The API request is an HTTPS JSON `POST` containing
 the documented `body`, `title`, `type`, `format`, and optional `urls` fields.
 
 Apprise API does not enable authentication or TLS by default. Never expose its

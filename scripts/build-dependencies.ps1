@@ -70,7 +70,7 @@ Write-Host "Using CMake $cmakeVersion generator '$cmakeGenerator' and MSVC $msvc
 $recipeSha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
 $versions = [ordered]@{
     openssl = "3.5.10"
-    curl = "8.23.0"
+    curl = "8.24.0"
     libssh2 = "1.11.1"
     architecture = $Architecture
     visualStudioMajor = $VisualStudioMajor
@@ -94,9 +94,9 @@ $archives = @(
         Sha256 = "9954CB54C4F548198A7CBEBAD248BDC87DD64BD26185708A294B2B50771E3769"
     },
     @{
-        Name = "curl-8.23.0.tar.xz"
-        Uri = "https://curl.se/download/curl-8.23.0.tar.xz"
-        Sha256 = "8DADD7D2536A314F982AD05A651B713F426BF7D02CC2C76CFFB9796F2218E6C5"
+        Name = "curl-8.24.0.tar.xz"
+        Uri = "https://curl.se/download/curl-8.24.0.tar.xz"
+        Sha256 = "FC2186817A3966CC99567DA5D7284BCD5ED0538D654A634F666EBEEEEBE4B174"
     }
 )
 
@@ -401,7 +401,6 @@ Invoke-CMake -Description "Configuring curl $($versions.curl) for $cmakePlatform
     "-DCURL_USE_LIBUV=OFF",
     "-DCURL_DISABLE_LDAP=ON",
     "-DCURL_DISABLE_LDAPS=ON",
-    "-DHTTP_ONLY=OFF",
     "-DCURL_USE_CMAKECONFIG=ON"
 )
 Invoke-CMake -Description "Building and installing curl $($versions.curl)" -Arguments @(

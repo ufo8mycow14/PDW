@@ -52,6 +52,7 @@ std::string MessageArchiveBuildMessagesJson(int limit, int offset,
 	const std::string& search, const std::string& protocol, bool filteredOnly);
 std::string MessageArchiveBuildCapcodesJson(const std::string& search);
 std::string MessageArchiveStatusText(void);
+unsigned short MessageArchiveDashboardPort(void);
 
 #ifdef PDW_MESSAGE_ARCHIVE_MANAGER_TEST_HOOKS
 enum MessageArchiveManagerTestHookStage

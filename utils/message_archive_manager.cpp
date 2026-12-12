@@ -1257,3 +1257,8 @@ std::string MessageArchiveStatusText(void)
 {
 	return g_status.Get();
 }
+
+unsigned short MessageArchiveDashboardPort(void)
+{
+	return g_dashboard.IsRunning() ? g_dashboard.BoundPort() : 0;
+}

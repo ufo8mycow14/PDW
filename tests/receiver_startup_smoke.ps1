@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory = $true)][string]$TestRoot,
     [string]$FlexFixture,
     [string]$PocsagFixture,
+    [switch]$Dashboard,
     [switch]$RecoveryCycle
 )
 
@@ -101,7 +102,7 @@ function Assert-FixtureIdleHealth($Application, [int]$ExpectedRows) {
 
 try {
     [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_SYNTHETIC_IQ', $null, 'Process')
-    $scenarios = if ($RecoveryCycle) { 'nominal' } elseif ($FlexFixture) { 'fast', 'nominal', 'delayed' } else { 'delayed-device', 'delayed-library' }
+    $scenarios = if ($Dashboard) { 'light', 'dark' } elseif ($RecoveryCycle) { 'nominal' } elseif ($FlexFixture) { 'fast', 'nominal', 'delayed' } else { 'delayed-device', 'delayed-library' }
     foreach ($scenario in $scenarios) {
         $directory = Join-Path $root $scenario
         $receiverDirectory = Join-Path $directory 'Receivers\RTL-SDR'
@@ -114,6 +115,13 @@ try {
         Copy-Item -LiteralPath (Join-Path $sourceRoot 'Receivers\RTL-SDR\receiver.ini') -Destination $receiverDirectory
         $settings = Get-Content -LiteralPath (Join-Path $sourceRoot 'packaging\PDW.INI') -Raw
         $settings = $settings.Replace('AudioSource=0', 'AudioSource=2').Replace('ConfirmExit=1', 'ConfirmExit=0')
+        if ($Dashboard) {
+            $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+            $listener.Start()
+            try { $port = $listener.LocalEndpoint.Port } finally { $listener.Stop() }
+            $theme = if ($scenario -eq 'light') { 1 } else { 2 }
+            $settings = $settings.Replace('Theme=0', "Theme=$theme").Replace('EnableHistory=0', 'EnableHistory=1').Replace('Port=8090', "Port=$port")
+        }
         if ($FlexFixture) {
             [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_CADENCE', $scenario, 'Process')
             if ($settings -notmatch '(?m)^RtlBandwidthHz=12500\r?$') { throw 'Native test requires the shipping 12500 Hz default' }
@@ -146,7 +154,7 @@ try {
         $library = Join-Path $receiverDirectory 'rtlsdr.dll'
         [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_READY_FILE', $ready, 'Process')
         [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_CALLBACK_MARKER', $marker, 'Process')
-        if ($FlexFixture) {
+        if ($FlexFixture -or $Dashboard) {
             Copy-Item -LiteralPath $mockPath -Destination $library
             [IO.File]::WriteAllText($ready, 'synthetic device ready')
         } elseif ($scenario -eq 'delayed-device') {
@@ -157,6 +165,11 @@ try {
         $startupArgs = if ($scenario -eq 'delayed-device') { '/startup' } else { '' }
         $process = Start-FixtureApplication -FilePath $program -WorkingDirectory $directory -Arguments $startupArgs
         try {
+            if ($Dashboard) {
+                & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port $port
+                Write-Output "Dashboard window and API passed ($scenario)"
+                continue
+            }
             if ($FlexFixture) {
                 $expected = @(' SYNTHETIC PAGER A: 12345',' SYNTHETIC PAGER B: 12345',' SYNTHETIC PAGER C: 12345',' SYNTHETIC PAGER D: 12345',' PDW SYNTHETIC TEST')
                 $log = Join-Path $directory 'fixture-rows.log'

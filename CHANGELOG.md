@@ -1,5 +1,19 @@
 # Changelog
 
+## PDW v6.0.0 2026 Release
+
+**12 December 2026 — source candidate, not a signed release**
+
+- `feat(dashboard)`: review older pages, choose 25–500 rows, pause or resume live updates, reset filters and hide the screen without changing reception or retention.
+- `feat(windows)`: open Message History from dashboard setup, use keyboard shortcuts to clear filters and open only a running PDW listener.
+- `fix(history)`: keep legacy directory labels searchable and consistent in history and CSV. Clear stale results on failure and recover when retention removes a page.
+- `fix(http)`: enforce the 8 KiB request header ceiling, accept only decimal page parameters and ports, and bound the final socket drain.
+- `perf(archive)`: use the same indexed alias selection as CSV export and skip filter scans for unfiltered totals.
+- `refactor(ui)`: embed separately maintained local HTML, CSS and JavaScript in both executables, with no inline scripts or third-party assets.
+- `build(deps)`: pin the curl 8.24.0 source digest. Keep the existing native TLS, SSH and Windows SQLite boundaries.
+- `test(qa)`: cover the loopback API, archive paging, listener lifecycle and browser journeys with synthetic fixtures.
+- `build(setup)`: recognise the exact v5.5.7 executable on upgrade. Existing settings and the legacy Win32 receiver path remain supported.
+
 ## PDW v5.5.7 2026 Release
 
 **5 December 2026 - direct RTL-SDR USB bulk FIFO drop elimination, simulcast Sync-1 null recovery, exact zero-crossing slicer timing, and edge reassembly fixes**

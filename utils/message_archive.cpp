@@ -11,6 +11,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <utility>
 
 namespace pdw
 {
@@ -254,6 +255,17 @@ namespace
 		return true;
 	}
 
+	const char HistoryAliasNameSql[] = "COALESCE(NULLIF(current_alias.display_name,''),current_alias.filter_label,'')";
+
+	const char* HistoryWithAliasSql()
+	{
+		return " FROM message_history h LEFT JOIN capcode_directory current_alias "
+			"ON current_alias.id=(SELECT candidate.id FROM capcode_directory candidate "
+			"WHERE candidate.address=h.address AND candidate.enabled=1 AND "
+			"(candidate.protocol='' OR h.mode LIKE candidate.protocol || '%') "
+			"ORDER BY CASE WHEN candidate.protocol='' THEN 1 ELSE 0 END,candidate.id LIMIT 1)";
+	}
+
 	const char* HistoryFilterWhereSql()
 	{
 		return
@@ -261,7 +273,8 @@ namespace
 			"OR lower(h.message_type) LIKE ? ESCAPE '\\' OR lower(h.message) LIKE ? ESCAPE '\\' OR lower(h.filter_label) LIKE ? ESCAPE '\\' "
 			"OR EXISTS(SELECT 1 FROM capcode_directory searched WHERE searched.address=h.address "
 			"AND searched.enabled=1 AND (searched.protocol='' OR h.mode LIKE searched.protocol || '%') AND "
-			"(lower(searched.display_name) LIKE ? ESCAPE '\\' OR lower(searched.agency) LIKE ? ESCAPE '\\'))) "
+			"(lower(COALESCE(NULLIF(searched.display_name,''),searched.filter_label)) LIKE ? ESCAPE '\\' "
+			"OR lower(searched.agency) LIKE ? ESCAPE '\\'))) "
 			"AND (?='' OR h.mode LIKE ? || '%') AND (?=0 OR h.filtered=1)";
 	}
 
@@ -595,14 +608,8 @@ namespace
 	bool ExportHistoryCsvFromDatabase(sqlite3* database, const HistoryQuery& query,
 		std::ostream& output, int& exported, std::string& error)
 	{
-		const std::string selectSql = std::string(
-			"SELECT h.received_utc,h.mode,h.address,COALESCE(current_alias.display_name,''),"
-			"COALESCE(current_alias.agency,''),h.message_type,h.message,h.filter_label "
-			"FROM message_history h LEFT JOIN capcode_directory current_alias "
-			"ON current_alias.id=(SELECT candidate.id FROM capcode_directory candidate "
-			"WHERE candidate.address=h.address AND candidate.enabled=1 AND "
-			"(candidate.protocol='' OR h.mode LIKE candidate.protocol || '%') "
-			"ORDER BY CASE WHEN candidate.protocol='' THEN 1 ELSE 0 END,candidate.id LIMIT 1)") +
+		const std::string selectSql = std::string("SELECT h.received_utc,h.mode,h.address,") + HistoryAliasNameSql +
+			",COALESCE(current_alias.agency,''),h.message_type,h.message,h.filter_label" + HistoryWithAliasSql() +
 			HistoryFilterWhereSql() + " ORDER BY h.received_utc DESC,h.id DESC;";
 		ProgressDeadline deadline(EXPORT_LIMIT_MS);
 		ProgressGuard progress(database, &deadline);
@@ -1593,17 +1600,13 @@ bool MessageArchive::QueryHistory(const HistoryQuery& query,
 	ProgressGuard progress(database_, &deadline);
 	const int limit = (std::max)(1, (std::min)(500, query.limit));
 	const int offset = (std::max)(0, query.offset);
-	const std::string where = " FROM message_history h" +
-		std::string(HistoryFilterWhereSql());
-	const std::string countSql = "SELECT COUNT(*)" + where + ";";
-	const std::string selectSql =
-		"SELECT h.id,h.received_utc,h.source,h.address,h.local_time,h.local_date,h.mode,h.message_type,"
-		"h.bitrate,h.message,h.filter_label,h.filtered,h.rejected,h.blocked_duplicate,h.fragmented,h.assembled" +
-		where + " ORDER BY h.received_utc DESC,h.id DESC LIMIT ? OFFSET ?;";
+	const bool filtered = !query.search.empty() || !query.protocol.empty() || query.filteredOnly;
+	const std::string where = filtered ? HistoryFilterWhereSql() : "";
+	const std::string countSql = "SELECT COUNT(*) FROM message_history h" + where + ";";
 
 	sqlite3_stmt* countStatement = NULL;
 	if (sqlite3_prepare_v2(database_, countSql.c_str(), -1, &countStatement, NULL) != SQLITE_OK ||
-		!BindHistoryFilter(countStatement, query) || sqlite3_step(countStatement) != SQLITE_ROW)
+		(filtered && !BindHistoryFilter(countStatement, query)) || sqlite3_step(countStatement) != SQLITE_ROW)
 	{
 		error = deadline.expired ? "Message archive query exceeded three seconds." :
 			sqlite3_errmsg(database_);
@@ -1612,11 +1615,18 @@ bool MessageArchive::QueryHistory(const HistoryQuery& query,
 	}
 	total = sqlite3_column_int(countStatement, 0);
 	sqlite3_finalize(countStatement);
+	if (offset >= total) return true;
 
+	const std::string selectSql = std::string(
+		"SELECT h.id,h.received_utc,h.source,h.address,h.local_time,h.local_date,h.mode,h.message_type,"
+		"h.bitrate,h.message,h.filter_label,h.filtered,h.rejected,h.blocked_duplicate,h.fragmented,h.assembled,") +
+		HistoryAliasNameSql + ",current_alias.agency,current_alias.color" + HistoryWithAliasSql() +
+		where + " ORDER BY h.received_utc DESC,h.id DESC LIMIT :page_limit OFFSET :page_offset;";
 	sqlite3_stmt* statement = NULL;
 	if (sqlite3_prepare_v2(database_, selectSql.c_str(), -1, &statement, NULL) != SQLITE_OK ||
-		!BindHistoryFilter(statement, query) ||
-		sqlite3_bind_int(statement, 12, limit) != SQLITE_OK || sqlite3_bind_int(statement, 13, offset) != SQLITE_OK)
+		(filtered && !BindHistoryFilter(statement, query)) ||
+		sqlite3_bind_int(statement, sqlite3_bind_parameter_index(statement, ":page_limit"), limit) != SQLITE_OK ||
+		sqlite3_bind_int(statement, sqlite3_bind_parameter_index(statement, ":page_offset"), offset) != SQLITE_OK)
 	{
 		error = deadline.expired ? "Message archive query exceeded three seconds." :
 			sqlite3_errmsg(database_);
@@ -1643,15 +1653,11 @@ bool MessageArchive::QueryHistory(const HistoryQuery& query,
 		row.event.blockedDuplicate = sqlite3_column_int(statement, 13) != 0;
 		row.event.fragmented = sqlite3_column_int(statement, 14) != 0;
 		row.event.assembled = sqlite3_column_int(statement, 15) != 0;
-		CapcodeEntry alias;
-		std::string lookupError;
-		if (LookupCapcodeUnlocked(row.event.mode, row.event.address, alias, lookupError))
-		{
-			row.displayName = alias.displayName;
-			row.agency = alias.agency;
-			row.color = alias.color;
-		}
-		rows.push_back(row);
+		row.displayName = ColumnText(statement, 16);
+		row.agency = ColumnText(statement, 17);
+		if (sqlite3_column_type(statement, 18) != SQLITE_NULL)
+			row.color = static_cast<unsigned long>(sqlite3_column_int64(statement, 18));
+		rows.push_back(std::move(row));
 		result = sqlite3_step(statement);
 	}
 	if (result != SQLITE_DONE) error = deadline.expired ?

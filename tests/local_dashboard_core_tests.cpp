@@ -6,9 +6,18 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <thread>
+#include <vector>
 
-std::string MessageArchiveBuildMessagesJson(int, int, const std::string&,
-	const std::string&, bool) { return "{\"events\":[]}"; }
+std::string MessageArchiveBuildMessagesJson(int limit, int offset, const std::string& search,
+	const std::string& protocol, bool filtered)
+{
+	if (limit == 50 && offset == 100 && search == "Test & check" && protocol == "FLEX" && filtered)
+		return "{\"version\":1,\"total\":100,\"offset\":100,\"events\":[]}";
+	if (search == "defaults" && (limit != 200 || offset != 0))
+		return "{\"version\":1,\"error\":\"unexpected pagination\",\"events\":[]}";
+	return "{\"version\":1,\"total\":0,\"offset\":0,\"events\":[]}";
+}
 std::string MessageArchiveBuildCapcodesJson(const std::string&) { return "{\"capcodes\":[]}"; }
 
 namespace
@@ -21,9 +30,33 @@ namespace
 			std::exit(1);
 		}
 	}
+
+	std::string Exchange(const sockaddr_in& endpoint, const std::string& request)
+	{
+		SOCKET client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+		Expect(client != INVALID_SOCKET && connect(client, reinterpret_cast<const sockaddr*>(&endpoint),
+			sizeof(endpoint)) == 0, "loopback request connects");
+		const DWORD timeout = 5000;
+		Expect(setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout),
+			sizeof(timeout)) == 0, "client timeout set");
+		std::size_t sent = 0;
+		while (sent < request.size())
+		{
+			const int count = send(client, request.data() + sent, static_cast<int>(request.size() - sent), 0);
+			Expect(count > 0, "request sent");
+			sent += count;
+		}
+		std::string response;
+		char buffer[2048];
+		int count = 0;
+		while ((count = recv(client, buffer, sizeof(buffer), 0)) > 0) response.append(buffer, count);
+		closesocket(client);
+		Expect(count == 0, "response completes without socket error");
+		return response;
+	}
 }
 
-int main()
+int main(int argc, char** argv)
 {
 	std::string path, query;
 	Expect(pdw::dashboard::ParseRequestTarget(
@@ -43,6 +76,9 @@ int main()
 		"GET / HTTP/1.1\r\nHost: localhost:9000\r\n\r\n", 8090),
 		"wrong local port rejected");
 	Expect(!pdw::dashboard::HasAllowedHostHeader(
+		"GET / HTTP/1.1\r\nHost: localhost:+8090\r\n\r\n", 8090),
+		"only decimal digits are accepted in the local port");
+	Expect(!pdw::dashboard::HasAllowedHostHeader(
 		"GET / HTTP/1.1\r\nHost: localhost\r\nHost: 127.0.0.1\r\n\r\n", 8090),
 		"duplicate Host header rejected");
 	Expect(pdw::dashboard::QueryValue(query, "q") == "Station Alpha", "query value decoded");
@@ -51,8 +87,8 @@ int main()
 	Expect(!pdw::dashboard::ParseRequestTarget("GET /../secret HTTP/1.1\r\n\r\n", path, query),
 		"path traversal rejected");
 	const std::string html = pdw::dashboard::BuildDashboardHtml();
-	Expect(html.find("/api/v1/messages") != std::string::npos, "dashboard uses versioned messages API");
-	Expect(html.find("address_name") != std::string::npos, "dashboard renders directory names");
+	Expect(html.find("/dashboard.js") != std::string::npos && html.find("/dashboard.css") != std::string::npos,
+		"dashboard references embedded assets");
 
 	pdw::dashboard::LocalDashboardServer server;
 	std::string error;
@@ -60,52 +96,70 @@ int main()
 	for (unsigned short candidate = 49190; candidate < 49210 && !port; ++candidate)
 		if (server.Start(candidate, error)) port = candidate;
 	Expect(port != 0 && server.IsRunning(), "loopback dashboard listener starts");
+	if (argc == 2 && std::string(argv[1]) == "--serve-fixture")
+	{
+		std::cout << port << std::endl;
+		std::cin.get();
+		return 0;
+	}
 	WSADATA sockets = {};
 	Expect(WSAStartup(MAKEWORD(2, 2), &sockets) == 0, "test client sockets start");
-	SOCKET client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 	sockaddr_in endpoint = {};
 	endpoint.sin_family = AF_INET;
 	endpoint.sin_port = htons(port);
 	inet_pton(AF_INET, "127.0.0.1", &endpoint.sin_addr);
-	Expect(client != INVALID_SOCKET && connect(client, reinterpret_cast<sockaddr*>(&endpoint),
-		sizeof(endpoint)) == 0, "health client connects through loopback");
-	const char request[] = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
-	Expect(send(client, request, sizeof(request) - 1, 0) == sizeof(request) - 1,
-		"health request sends");
-	std::string response;
-	char buffer[2048];
-	int received = 0;
-	while ((received = recv(client, buffer, sizeof(buffer), 0)) > 0) response.append(buffer, received);
-	closesocket(client);
-	Expect(response.find("HTTP/1.1 200 OK") == 0 &&
-		response.find("\"local_only\":true") != std::string::npos,
+	const std::string script = Exchange(endpoint, "GET /dashboard.js HTTP/1.1\r\nHost: localhost\r\n\r\n");
+	Expect(script.find("Content-Type: text/javascript") != std::string::npos &&
+		script.find("/api/v1/messages") != std::string::npos && script.find("address_name") != std::string::npos,
+		"dashboard script renders directory names using the versioned API");
+	const std::string home = Exchange(endpoint, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+	Expect(home.find("Content-Security-Policy: default-src 'none'") != std::string::npos &&
+		home.find("unsafe-inline") == std::string::npos && home.find(html) != std::string::npos,
+		"dashboard content uses the local asset policy");
+	const std::string prefix = "GET /health HTTP/1.1\r\nHost: localhost\r\nX-Test: ";
+	const std::string exact = prefix + std::string(8192 - prefix.size() - 4, 'A') + "\r\n\r\n";
+	Expect(Exchange(endpoint, exact).find("HTTP/1.1 200 OK") == 0, "8 KiB header is accepted");
+	Expect(Exchange(endpoint, prefix + "A" + exact.substr(prefix.size())).find("HTTP/1.1 431 ") == 0,
+		"a complete header one byte above 8 KiB is rejected");
+	const std::string page = Exchange(endpoint, "GET /api/v1/messages?limit=50&offset=100&q=Test+%26+check"
+		"&protocol=FLEX&filtered=1 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+	Expect(page.find("HTTP/1.1 200 OK") == 0 && page.find("Cache-Control: no-store") != std::string::npos &&
+		page.find("\"offset\":100") != std::string::npos, "versioned API forwards every typed page parameter");
+	for (const char* invalid : { "limit=501&offset=100000001", "limit=2%00a&offset=1%00b",
+		"limit=%2B10&offset=+50", "limit=-1&offset=99999999999999999999" })
+	{
+		const std::string request = std::string("GET /api/v1/messages?q=defaults&") + invalid +
+			" HTTP/1.1\r\nHost: localhost\r\n\r\n";
+		Expect(Exchange(endpoint, request).find("\"offset\":0,\"events\":[]") != std::string::npos,
+			"invalid pagination uses documented defaults");
+	}
+	const std::string directory = Exchange(endpoint, "GET /api/v1/capcodes HTTP/1.1\r\nHost: localhost\r\n\r\n");
+	Expect(directory.find("\"capcodes\":[]") != std::string::npos, "capcodes endpoint returns the directory");
+	Expect(Exchange(endpoint, "GET /missing HTTP/1.1\r\nHost: localhost\r\n\r\n").find("HTTP/1.1 404 ") == 0,
+		"only fixed asset and API routes are served");
+	const ULONGLONG started = GetTickCount64();
+	std::vector<std::thread> clients;
+	for (int worker = 0; worker < 8; ++worker)
+	{
+		clients.emplace_back([&endpoint]() {
+			for (int iteration = 0; iteration < 32; ++iteration)
+			{
+				const std::string reply = Exchange(endpoint, "GET /api/v1/messages HTTP/1.1\r\nHost: localhost\r\n\r\n");
+				Expect(reply.find("HTTP/1.1 200 OK") == 0 && reply.find("\"events\":[]") != std::string::npos,
+					"concurrent synthetic requests preserve the response contract");
+			}
+		});
+	}
+	for (auto& worker : clients) worker.join();
+	std::cout << "256 synthetic loopback requests with 8 clients: " << (GetTickCount64() - started) << " ms\n";
+	const std::string health = Exchange(endpoint, "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+	Expect(health.find("HTTP/1.1 200 OK") == 0 && health.find("\"local_only\":true") != std::string::npos,
 		"health endpoint confirms loopback-only listener");
-	client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-	Expect(client != INVALID_SOCKET && connect(client, reinterpret_cast<sockaddr*>(&endpoint),
-		sizeof(endpoint)) == 0, "rejected-host client connects through loopback");
-	const char rejectedRequest[] = "GET /health HTTP/1.1\r\nHost: attacker.example\r\nConnection: close\r\n\r\n";
-	Expect(send(client, rejectedRequest, sizeof(rejectedRequest) - 1, 0) == sizeof(rejectedRequest) - 1,
-		"rejected Host request sends");
-	response.clear();
-	while ((received = recv(client, buffer, sizeof(buffer), 0)) > 0) response.append(buffer, received);
-	closesocket(client);
-	Expect(response.find("HTTP/1.1 403 Forbidden") == 0,
+	Expect(Exchange(endpoint, "GET /health HTTP/1.1\r\nHost: attacker.example\r\n\r\n").find("HTTP/1.1 403 ") == 0,
 		"live dashboard rejects a DNS-rebinding Host header");
-
-	client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-	Expect(client != INVALID_SOCKET && connect(client, reinterpret_cast<sockaddr*>(&endpoint),
-		sizeof(endpoint)) == 0, "oversized-header client connects through loopback");
-	std::string oversized = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Padding: ";
-	oversized.append(9000, 'A');
-	oversized += "\r\n\r\n";
-	Expect(send(client, oversized.data(), static_cast<int>(oversized.size()), 0) ==
-		static_cast<int>(oversized.size()), "oversized header request sends");
-	response.clear();
-	while ((received = recv(client, buffer, sizeof(buffer), 0)) > 0) response.append(buffer, received);
-	closesocket(client);
-	WSACleanup();
-	Expect(response.find("HTTP/1.1 431 Request Header Fields Too Large") == 0,
+	Expect(Exchange(endpoint, prefix + std::string(9000, 'A') + "\r\n\r\n").find("HTTP/1.1 431 ") == 0,
 		"live dashboard delivers HTTP 431 without TCP reset when headers exceed 8 KiB");
+	WSACleanup();
 
 	server.Stop();
 	Expect(!server.IsRunning(), "dashboard listener stops cleanly");

@@ -1,7 +1,7 @@
 # Windows UI acceptance
 
-This checklist records the manual evidence required to maintain the stable
-PDW v5.5.2 2026 Release candidate. A successful resource compile, startup
+This checklist records the manual evidence required before promoting the
+PDW v6.0.0 2026 Release candidate. A successful resource compile, startup
 smoke, or unit suite does not prove that every legacy dialog remains readable
 and operable at every Windows scale.
 
@@ -9,6 +9,25 @@ Do not use live pager traffic during UI acceptance. Use an empty profile,
 synthetic messages, or the documented configuration-only test actions. Do not
 include credentials, decoded addresses, message text, queues, or recordings in
 screenshots or issue reports.
+
+## Dashboard and history
+
+`dashboard-window` uses a synthetic receiver in an isolated profile to check
+the main title, About version and architecture, Settings page navigation,
+light and dark setup flow, nested history window and local read API.
+`tests/dashboard_browser.cjs` checks the embedded frontend with synthetic
+results. Neither test establishes complete accessibility conformance.
+
+- [ ] Confirm the painted Settings version and **About me** layout are legible.
+- [ ] At standard and high DPI, verify the dashboard setup steps and status
+  are fully visible. Verify Open dashboard remains unavailable until the
+  saved listener is active. Test opening with the default browser.
+- [ ] Use Alt+S, Alt+R and Alt+F in Message History. Verify the cleared form
+  returns focus to Search. Confirm the status is announced on database error.
+- [ ] With a screen reader, navigate the desktop table and narrow cards.
+  Check focus and announcements while paging, pausing and hiding the feed.
+- [ ] At 400% zoom and in forced colours, verify long unbroken messages,
+  filters and keyboard focus. Confirm pausing and hiding do not affect capture.
 
 ## Predecessor automated and static evidence
 

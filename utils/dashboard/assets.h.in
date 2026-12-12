@@ -1,0 +1,11 @@
+#pragma once
+
+namespace pdw
+{
+namespace dashboard
+{
+	const char DashboardHtml[] = R"pdw(@DASHBOARD.html@)pdw";
+	const char DashboardStyles[] = R"pdw(@DASHBOARD.css@)pdw";
+	const char DashboardScript[] = R"pdw(@DASHBOARD.js@)pdw";
+}
+}

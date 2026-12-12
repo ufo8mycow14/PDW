@@ -128,6 +128,16 @@ add_subdirectory(GFX)
 add_subdirectory(Headers)
 add_subdirectory(utils)
 
+set(PDW_DASHBOARD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/utils/dashboard")
+foreach(ASSET IN ITEMS index.html dashboard.css dashboard.js)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PDW_DASHBOARD_DIR}/${ASSET}")
+  get_filename_component(EXTENSION "${ASSET}" LAST_EXT)
+  file(READ "${PDW_DASHBOARD_DIR}/${ASSET}" "DASHBOARD${EXTENSION}")
+endforeach()
+configure_file("${PDW_DASHBOARD_DIR}/assets.h.in" "generated/dashboard_assets.h" @ONLY)
+set_property(SOURCE utils/local_dashboard_server.cpp APPEND PROPERTY
+  INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
 set(PDW_DEPENDENCY_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/out/dependencies/${PDW_TARGET_ARCH}"
   CACHE PATH "Path to the dependency set built by scripts/build-dependencies.ps1")
 
@@ -147,7 +157,7 @@ endif()
 list(PREPEND CMAKE_PREFIX_PATH "${PDW_DEPENDENCY_ROOT}")
 set(CURL_USE_STATIC_LIBS TRUE)
 set(LIBSSH2_USE_STATIC_LIBS TRUE)
-find_package(CURL 8.23.0 EXACT CONFIG REQUIRED
+find_package(CURL 8.24.0 EXACT CONFIG REQUIRED
   PATHS "${PDW_DEPENDENCY_ROOT}/lib/cmake/CURL"
   NO_DEFAULT_PATH)
 
@@ -654,6 +664,12 @@ if(BUILD_TESTING)
 	set_target_properties(PDWMockRtlSdr PROPERTIES PREFIX "")
 	target_compile_options(PDWMockRtlSdr PRIVATE /W4 /WX)
 	find_program(PDW_TEST_POWERSHELL NAMES pwsh powershell REQUIRED)
+	add_test(NAME dashboard-window
+		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -File
+		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1" -Dashboard
+		-Executable $<TARGET_FILE:PDW> -MockReceiver $<TARGET_FILE:PDWMockRtlSdr>
+		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/dashboard-window")
+	set_tests_properties(dashboard-window PROPERTIES TIMEOUT 90)
 	add_test(NAME receiver-startup-recovery
 		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
 		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1"
@@ -884,6 +900,7 @@ target_compile_definitions(PDWMessageArchiveManagerTests PRIVATE
 	)
 	target_link_libraries(PDWLocalDashboardCoreTests PRIVATE Ws2_32.lib)
 	add_test(NAME local-dashboard-core COMMAND PDWLocalDashboardCoreTests)
+	set_tests_properties(local-dashboard-core PROPERTIES TIMEOUT 45)
 
 	add_executable(PDWMultiChannelCoreTests
 		tests/multi_channel_core_tests.cpp

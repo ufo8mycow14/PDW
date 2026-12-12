@@ -1646,12 +1646,12 @@ BEGIN
     EDITTEXT        IDC_HISTORY_PATH,72,49,274,16,ES_AUTOHSCROLL
     PUSHBUTTON      "Browse...",IDC_HISTORY_BROWSE,354,47,74,18
 
-    LTEXT           "Search",IDC_STATIC,12,94,34,10
+    LTEXT           "&Search",IDC_STATIC,12,94,34,10
     EDITTEXT        IDC_HISTORY_SEARCH,50,90,154,16,ES_AUTOHSCROLL
     LTEXT           "Protocol",IDC_STATIC,214,94,42,10
     COMBOBOX        IDC_HISTORY_PROTOCOL,260,90,82,90,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     CONTROL         "Filtered",IDC_HISTORY_FILTERED,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,350,93,58,12
-    PUSHBUTTON      "Refresh",IDC_HISTORY_REFRESH,12,112,58,18
+    PUSHBUTTON      "&Refresh",IDC_HISTORY_REFRESH,12,112,58,18
     PUSHBUTTON      "Purge expired",IDC_HISTORY_PURGE,76,112,72,18
     PUSHBUTTON      "E&xport CSV...",IDC_HISTORY_EXPORT,154,112,78,18
     PUSHBUTTON      "&Copy row",IDC_HISTORY_COPY,238,112,64,18
@@ -1659,7 +1659,8 @@ BEGIN
     CONTROL         "",IDC_HISTORY_LIST,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP,10,136,430,156
     PUSHBUTTON      "Previous",IDC_HISTORY_PREVIOUS,12,300,60,18
     PUSHBUTTON      "Next",IDC_HISTORY_NEXT,78,300,48,18
-    LTEXT           "Page 1",IDC_HISTORY_PAGE,138,304,220,12
+    LTEXT           "Page 1",IDC_HISTORY_PAGE,138,304,210,12
+    PUSHBUTTON      "Clear &filters",IDC_HISTORY_CLEAR,354,300,84,18
     LTEXT           "Ready.",IDC_HISTORY_STATUS,12,326,350,16
     DEFPUSHBUTTON   "Close",IDOK,374,320,64,22
 END
@@ -1669,17 +1670,19 @@ STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Local Live Dashboard"
 FONT 9, "Segoe UI", 0, 0, 0x0
 BEGIN
-    GROUPBOX        "Read-only browser feed",IDC_STATIC,8,8,414,92
-    CONTROL         "Enable local dashboard",IDC_DASHBOARD_ENABLE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,18,26,126,12
-    LTEXT           "Port",IDC_STATIC,164,27,24,10
-    EDITTEXT        IDC_DASHBOARD_PORT,192,23,58,16,ES_NUMBER | ES_AUTOHSCROLL
-    PUSHBUTTON      "Save",IDC_DASHBOARD_SAVE,266,21,56,20
-    PUSHBUTTON      "Open dashboard",IDC_DASHBOARD_OPEN,328,21,84,20
-    LTEXT           "The listener is permanently restricted to 127.0.0.1. It accepts GET requests only and cannot control PDW. Enable Message History first.",IDC_STATIC,18,54,390,36
-    GROUPBOX        "Status",IDC_STATIC,8,108,414,72
-    LTEXT           "Local dashboard is disabled.",IDC_DASHBOARD_STATUS,18,126,390,40
-    LTEXT           "Endpoints: /api/v1/messages, /api/v1/capcodes and /health",IDC_STATIC,18,162,390,10
-    DEFPUSHBUTTON   "Close",IDOK,350,200,62,22
+    GROUPBOX        "1. Choose what to keep",IDC_STATIC,10,6,410,56
+    LTEXT           "Enable Message History first. Only stored messages are shown. Message text is off by default.",IDC_STATIC,20,22,270,32
+    PUSHBUTTON      "Message &history...",IDC_DASHBOARD_HISTORY,302,22,106,22
+    GROUPBOX        "2. Start the read-only feed",IDC_STATIC,10,68,410,72
+    CONTROL         "&Enable local dashboard",IDC_DASHBOARD_ENABLE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,20,88,138,12
+    LTEXT           "&Port",IDC_STATIC,168,89,24,10
+    EDITTEXT        IDC_DASHBOARD_PORT,198,85,60,18,ES_NUMBER | ES_AUTOHSCROLL
+    PUSHBUTTON      "&Save settings",IDC_DASHBOARD_SAVE,302,82,106,22
+    LTEXT           "Only on this computer (127.0.0.1). Local apps can read the feed. The dashboard cannot change PDW settings or send messages.",IDC_STATIC,20,110,390,24
+    GROUPBOX        "Connection",IDC_STATIC,10,146,410,50
+    LTEXT           "Local dashboard is disabled.",IDC_DASHBOARD_STATUS,20,160,388,30
+    PUSHBUTTON      "&Open dashboard",IDC_DASHBOARD_OPEN,222,204,112,22
+    DEFPUSHBUTTON   "Close",IDOK,342,204,78,22
 END
 
 USB_SDR_CATALOG_DLGBOX DIALOGEX 0, 0, 580, 396

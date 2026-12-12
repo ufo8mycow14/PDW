@@ -1,4 +1,5 @@
 #include "local_dashboard_server.h"
+#include "dashboard_assets.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -20,6 +21,8 @@ namespace dashboard
 {
 namespace
 {
+	const std::size_t MaxHeaderBytes = 8192;
+
 	bool SendAll(SOCKET client, const char* data, std::size_t size)
 	{
 		std::size_t sent = 0;
@@ -45,7 +48,7 @@ namespace
 			<< "X-Frame-Options: DENY\r\n"
 			<< "Cross-Origin-Resource-Policy: same-origin\r\n"
 			<< "Referrer-Policy: no-referrer\r\n"
-			<< "Content-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'\r\n"
+			<< "Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n"
 			<< "Connection: close\r\n\r\n";
 		const std::string head = header.str();
 		SendAll(client, head.data(), head.size());
@@ -56,10 +59,10 @@ namespace
 		int minimum, int maximum)
 	{
 		const std::string text = QueryValue(query, name);
-		if (text.empty()) return defaultValue;
+		if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos) return defaultValue;
 		char* end = NULL;
 		const long value = std::strtol(text.c_str(), &end, 10);
-		if (!end || *end || value < minimum || value > maximum) return defaultValue;
+		if (end != text.c_str() + text.size() || value < minimum || value > maximum) return defaultValue;
 		return static_cast<int>(value);
 	}
 }
@@ -146,9 +149,8 @@ bool HasAllowedHostHeader(const std::string& request, unsigned short boundPort)
 			if (host != "localhost" && host != "127.0.0.1") return false;
 			if (!portText.empty())
 			{
-				char* end = NULL;
-				const unsigned long port = std::strtoul(portText.c_str(), &end, 10);
-				if (!end || *end || port != boundPort) return false;
+				if (portText.find_first_not_of("0123456789") != std::string::npos ||
+					std::strtoul(portText.c_str(), NULL, 10) != boundPort) return false;
 			}
 			else if (portSeparator != std::string::npos) return false;
 		}
@@ -196,23 +198,7 @@ std::string QueryValue(const std::string& query, const std::string& name)
 
 std::string BuildDashboardHtml()
 {
-	return
-		"<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-		"<title>PDW Live Dashboard</title><style>"
-		":root{color-scheme:light dark;font-family:Segoe UI,system-ui,sans-serif}body{margin:0;background:#0b1220;color:#e5eefc}"
-		"header{position:sticky;top:0;background:#111b2e;padding:16px 20px;border-bottom:1px solid #2a3954;z-index:2}"
-		"h1{font-size:20px;margin:0 0 10px}.controls{display:flex;gap:8px;flex-wrap:wrap}input,select,button{font:inherit;padding:8px 10px;border-radius:6px;border:1px solid #415273;background:#15223a;color:inherit}"
-		"input{min-width:240px}button{cursor:pointer;background:#1f6feb;border-color:#1f6feb}main{padding:14px 20px}.status{margin:0 0 10px;color:#a9bad7}"
-		"table{width:100%;border-collapse:collapse;background:#111b2e}th,td{padding:9px;border-bottom:1px solid #263754;text-align:left;vertical-align:top}th{position:sticky;top:103px;background:#16233b}"
-		".cap{font-variant-numeric:tabular-nums;white-space:nowrap}.name{font-weight:600}.muted{color:#9aacc8}.filtered{border-left:3px solid #22c55e}.message{white-space:pre-wrap;word-break:break-word}"
-		"@media(max-width:760px){.hide-small{display:none}header{position:static}th{position:static}main{padding:8px}input{min-width:150px}}"
-		"</style></head><body><header><h1>PDW Live Dashboard</h1><div class=\"controls\">"
-		"<input id=\"q\" placeholder=\"Search capcode, name, agency or message\"><select id=\"protocol\"><option value=\"\">All protocols</option><option>POCSAG</option><option>FLEX</option><option>ERMES</option><option>ACARS</option><option>MOBITEX</option></select>"
-		"<label><input id=\"filtered\" type=\"checkbox\"> Filtered only</label><button id=\"refresh\">Refresh</button></div></header>"
-		"<main><p class=\"status\" id=\"status\">Connecting to PDW...</p><table><thead><tr><th>Received</th><th>Protocol</th><th>Capcode</th><th>Name / agency</th><th class=\"hide-small\">Type</th><th>Message</th></tr></thead><tbody id=\"rows\"></tbody></table></main>"
-		"<script>const e=s=>document.getElementById(s);const esc=v=>String(v??'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));"
-		"async function load(){const p=new URLSearchParams({limit:'250',q:e('q').value,protocol:e('protocol').value,filtered:e('filtered').checked?'1':'0'});try{const r=await fetch('/api/v1/messages?'+p);if(!r.ok)throw Error(r.status);const d=await r.json();e('status').textContent=d.total+' matching messages - local read-only feed - refreshes every 3 seconds';e('rows').innerHTML=d.events.map(x=>'<tr class=\"'+(x.filtered?'filtered':'')+'\"><td>'+esc(x.timestamp)+'</td><td>'+esc(x.mode)+'</td><td class=\"cap\">'+esc(x.address)+'</td><td><span class=\"name\">'+esc(x.address_name||'')+'</span><br><span class=\"muted\">'+esc(x.agency||'')+'</span></td><td class=\"hide-small\">'+esc(x.message_type)+'</td><td class=\"message\">'+esc(x.message)+'</td></tr>').join('');}catch(err){e('status').textContent='PDW dashboard unavailable: '+err;}}"
-		"let timer;function soon(){clearTimeout(timer);timer=setTimeout(load,250)}e('q').addEventListener('input',soon);e('protocol').addEventListener('change',load);e('filtered').addEventListener('change',load);e('refresh').addEventListener('click',load);load();setInterval(load,3000);</script></body></html>";
+	return DashboardHtml;
 }
 
 namespace
@@ -247,7 +233,7 @@ namespace
 			const ULONGLONG headerDeadline = GetTickCount64() + 3000ULL;
 			std::string request;
 			char buffer[2048];
-			while (request.size() < 8193 && request.find("\r\n\r\n") == std::string::npos)
+			while (request.size() < MaxHeaderBytes && request.find("\r\n\r\n") == std::string::npos)
 			{
 				const ULONGLONG now = GetTickCount64();
 				if (now >= headerDeadline) break;
@@ -255,14 +241,14 @@ namespace
 				setsockopt(client, SOL_SOCKET, SO_RCVTIMEO,
 					reinterpret_cast<const char*>(&remainingMs), sizeof(remainingMs));
 				const int maxChunk = static_cast<int>((std::min)(
-					sizeof(buffer), static_cast<std::size_t>(8193) - request.size()));
+					sizeof(buffer), MaxHeaderBytes - request.size()));
 				const int count = recv(client, buffer, maxChunk, 0);
 				if (count <= 0) break;
 				request.append(buffer, static_cast<std::size_t>(count));
 			}
 			const bool headerComplete = request.find("\r\n\r\n") != std::string::npos;
 			std::string path, query;
-			if (!headerComplete && request.size() >= 8192)
+			if (!headerComplete && request.size() == MaxHeaderBytes)
 				SendResponse(client, 431, "Request Header Fields Too Large", "text/plain; charset=utf-8", "Request header fields are too large.\n");
 			else if (!headerComplete || !ParseRequestTarget(request, path, query))
 				SendResponse(client, 400, "Bad Request", "text/plain; charset=utf-8", "Invalid read-only dashboard request.\n");
@@ -270,6 +256,10 @@ namespace
 				SendResponse(client, 403, "Forbidden", "text/plain; charset=utf-8", "The dashboard only accepts a local Host header.\n");
 			else if (path == "/" || path == "/index.html")
 				SendResponse(client, 200, "OK", "text/html; charset=utf-8", BuildDashboardHtml());
+			else if (path == "/dashboard.css")
+				SendResponse(client, 200, "OK", "text/css; charset=utf-8", DashboardStyles);
+			else if (path == "/dashboard.js")
+				SendResponse(client, 200, "OK", "text/javascript; charset=utf-8", DashboardScript);
 			else if (path == "/api/v1/messages")
 			{
 				const int limit = IntegerQuery(query, "limit", 200, 1, 500);
@@ -289,13 +279,15 @@ namespace
 			if (state->activeClient == client) state->activeClient = INVALID_SOCKET;
 			LeaveCriticalSection(&state->lock);
 			shutdown(client, SD_SEND);
-			if (!headerComplete || request.size() >= 8192)
+			if (!headerComplete || request.size() == MaxHeaderBytes)
 			{
 				DWORD drainTimeoutMs = 50;
 				setsockopt(client, SOL_SOCKET, SO_RCVTIMEO,
 					reinterpret_cast<const char*>(&drainTimeoutMs), sizeof(drainTimeoutMs));
 				std::size_t drained = 0;
-				while (drained < 65536)
+				const ULONGLONG drainDeadline = GetTickCount64() + 100ULL;
+				while (drained < 65536 && GetTickCount64() < drainDeadline &&
+					WaitForSingleObject(state->stopEvent, 0) != WAIT_OBJECT_0)
 				{
 					const int extra = recv(client, buffer, sizeof(buffer), 0);
 					if (extra <= 0) break;

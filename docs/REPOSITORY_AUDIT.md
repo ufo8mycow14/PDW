@@ -1,6 +1,34 @@
 # Repository file audit
 
-Audited: 11 August 2026
+## v6.0.0 source candidate — 12 December 2026
+
+The candidate index contained 391 tracked files. Git object verification
+covered all 391; this checks integrity, not the behaviour of each file.
+All 126 tracked C++ translation unit filenames appeared in the CMake inputs.
+The C++ and header files, Windows resources, PowerShell, JavaScript, Python
+and CMake sources comprised 92,957 lines. The 24 PowerShell files, two Python
+scripts, dashboard JavaScript, browser test, application manifest and JSON
+parsed successfully. The relative Markdown links in the changed documentation
+resolved in the index. The release audit checked tracked-file hygiene, release
+identity, dependency notices, SQL safeguards and legacy compatibility rules.
+
+Manual review concentrated on archive queries and exports, dashboard request
+limits and privacy, native setup and history flows, dependency pins and
+release inputs. The risk checks paired each change with a synthetic fixture:
+
+| Boundary | Expected result | Check |
+| --- | --- | --- |
+| Local listener | Accept 8,192 header bytes, refuse 8,193, enforce local Host and fixed routes, finish concurrent requests | `local-dashboard-core` |
+| Archive | Stable page order, matching CSV names, legacy labels, generic fallback, correct counts after paging | `message-archive` |
+| Settings | Advertise only the bound port, validate title and About, return from nested history in both themes | `message-archive-manager`, `dashboard-window` |
+| Browser | No stale results after cancellation, pause and privacy stop polling, retention recovery, keyboard access and narrow layouts | `tests/dashboard_browser.cjs` |
+| Output integrity | Reject mutated or unexpected synthetic release inputs; refuse dirty packaging | `tests/release_provenance_smoke.ps1`, `scripts/package-release.ps1` |
+
+This was not a manual review of every line, a penetration test, an exhaustive
+OWASP assessment or accessibility certification. See [handover](../HANDOVER.md)
+for build provenance, observed results and outstanding acceptance gates.
+
+## File inventory — 11 August 2026
 
 This audit defines the files intentionally maintained for PDW v5 2026 Release and later.
 PDW is one native C++ source tree with two CMake build targets: x64 and Win32.

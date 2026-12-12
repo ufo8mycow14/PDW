@@ -1,0 +1,213 @@
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const path = require('node:path');
+const { createInterface } = require('node:readline');
+const { createRequire } = require('node:module');
+const { chromium } = createRequire(process.env.NODE_PATH ? process.execPath : __filename)('playwright');
+
+function fixture(index) {
+    const examples = [
+        ['FLEX-A', 'North Station', 'Training group', 'Radio check complete. All test channels are clear.'],
+        ['POCSAG-1200', 'Workshop', 'Engineering', 'Equipment test scheduled for the afternoon shift.'],
+        ['ERMES', 'West Station', 'Training group', ''],
+        ['ACARS', 'Test flight', 'Simulator', 'Simulator paused. Waiting for the next exercise.'],
+        ['MOBITEX', 'Operations', 'Training group', 'Exercise log saved.']
+    ];
+    const [mode, name, agency, message] = examples[index % examples.length];
+    return {
+        timestamp: new Date(Date.UTC(2026, 11, 12, 4, 18, 25) - index * 68000).toISOString(),
+        mode, address: String(9000000 + index), address_name: name, agency, message,
+        message_type: 'ALPHA', filtered: index % 4 === 0, filter_label: 'Training', assembled: index === 1
+    };
+}
+
+async function checkLayout(page, width, colorScheme) {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    await page.setViewportSize({ width, height: 850 });
+    const result = await page.evaluate(() => {
+        const luminance = color => color.match(/[\d.]+/g).slice(0, 3).reduce((sum, value, index) => {
+            const linear = Number(value) / 255;
+            const channel = linear <= .04045 ? linear / 12.92 : ((linear + .055) / 1.055) ** 2.4;
+            return sum + channel * [.2126, .7152, .0722][index];
+        }, 0);
+        const ratios = [];
+        const clipped = [];
+        for (const node of document.querySelectorAll('button, input, select, label, h1, p, td, th, span, a, strong')) {
+            if (!node.getClientRects().length || node.closest('thead') && innerWidth <= 896) continue;
+            if (node.clientWidth && node.scrollWidth > node.clientWidth + 1) clipped.push(node.id || node.tagName);
+            let backdrop = node;
+            while (backdrop && getComputedStyle(backdrop).backgroundColor === 'rgba(0, 0, 0, 0)') backdrop = backdrop.parentElement;
+            if (backdrop && node.type !== 'checkbox') {
+                const ink = luminance(getComputedStyle(node).color);
+                const background = luminance(getComputedStyle(backdrop).backgroundColor);
+                ratios.push((Math.max(ink, background) + .05) / (Math.min(ink, background) + .05));
+            }
+        }
+        return { minimum: Math.min(...ratios), clipped, overflow: document.documentElement.scrollWidth - innerWidth };
+    });
+    console.log(width, colorScheme, result);
+    assert.equal(result.overflow, 0);
+    assert.deepEqual(result.clipped, []);
+    assert.ok(result.minimum >= 7 && Number.isFinite(result.minimum));
+    if (process.env.PDW_SCREENSHOTS === '1') {
+        await page.screenshot({ path: path.resolve(__dirname, `../out/dashboard-${colorScheme}-${width}.png`) });
+    }
+}
+
+async function check(browser, origin) {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 820 } });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    const requests = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => {
+        const url = new URL(request.url());
+        if (url.origin !== origin || request.method() !== 'GET') errors.push('Unexpected network request');
+        if (url.pathname === '/api/v1/messages') requests.push(url.searchParams);
+    });
+    await page.goto(origin);
+    await page.getByText(/No messages yet/).waitFor();
+    await page.route('**/api/v1/messages?*', route => route.fulfill({
+        json: { version: 1, total: 0, error: 'synthetic failure', events: [] }
+    }));
+    await page.locator('#refresh').click();
+    await page.getByText(/archive unavailable/i).first().waitFor();
+    assert.doesNotMatch(await page.locator('body').innerText(), /synthetic failure/);
+    await page.locator('#pause').click();
+    await page.getByText(/then select Refresh/).waitFor();
+    assert.equal(await page.locator('#mode').innerText(), 'Unavailable');
+    await page.unroute('**/api/v1/messages?*');
+    let total = 56;
+    let release;
+    const delayed = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/v1/messages?*', async route => {
+        const params = new URL(route.request().url()).searchParams;
+        const offset = Number(params.get('offset'));
+        const query = params.get('q');
+        const count = query === 'empty' ? 0 : query ? 1 : total;
+        const events = Array.from({ length: Math.min(Number(params.get('limit')), count - offset) },
+            (_, index) => fixture(index + offset));
+        if (query === 'slow') await delayed;
+        if (query && events.length) events[0].message = query;
+        await route.fulfill({ json: { version: 1, total: count, offset, events } });
+    });
+    const first = page.locator('#rows tr').first();
+    const search = page.getByRole('searchbox', { name: 'Search' });
+    await page.locator('#pause').click();
+    await first.getByText('North Station').waitFor();
+    assert.equal(await page.locator('#rows tr').count(), 50);
+    for (const width of [1366, 768, 375, 320]) {
+        for (const theme of ['light', 'dark']) await checkLayout(page, width, theme);
+        assert.equal(await page.getByRole('table').getByRole('columnheader').count(), 5);
+        assert.equal(await first.getByRole('cell').count(), 5);
+    }
+    total = 501;
+    await page.locator('#limit').selectOption('500');
+    await page.locator('#rows tr').nth(499).getByText('9000499').waitFor();
+    assert.ok(await page.locator('#older').isEnabled());
+    total = 56;
+    await page.locator('#limit').selectOption('50');
+    await page.locator('#rows tr').nth(49).waitFor();
+    await page.locator('#older').click();
+    await first.getByText('9000050').waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'results');
+    assert.equal(await page.locator('#rows tr').count(), 6);
+    assert.equal(await page.locator('#mode').innerText(), 'Paused');
+    assert.ok(await page.locator('#older').isDisabled());
+    const pausedCount = requests.length;
+    await page.waitForTimeout(3250);
+    assert.equal(requests.length, pausedCount);
+    total = 2;
+    await page.locator('#refresh').click();
+    await first.getByText('9000000').waitFor();
+    assert.equal(requests.at(-1).get('offset'), '0');
+    total = 56;
+    await page.locator('#limit').selectOption('25');
+    await page.locator('#rows tr').nth(24).waitFor();
+    await page.locator('#older').click();
+    await first.getByText('9000025').waitFor();
+    await page.locator('#newer').click();
+    await first.getByText('9000000').waitFor();
+    await page.locator('#protocol').selectOption('FLEX');
+    await page.locator('#filtered').check();
+    const slow = page.waitForRequest(request => new URL(request.url()).searchParams.get('q') === 'slow');
+    await search.fill('slow');
+    await slow;
+    const literal = '<b>sample & test</b> ' + 'W'.repeat(100);
+    await search.fill(literal);
+    await first.getByText(literal).waitFor();
+    release();
+    assert.equal(await first.locator('b').count(), 0);
+    assert.equal(requests.at(-1).get('protocol'), 'FLEX');
+    assert.equal(requests.at(-1).get('filtered'), '1');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    await search.fill('empty');
+    await page.getByText(/No matching messages/).waitFor();
+    await page.locator('#clear').click();
+    await first.getByText('9000000').waitFor();
+    assert.equal(await search.inputValue(), '');
+    assert.equal(await page.locator('#protocol').inputValue(), '');
+    assert.equal(await page.locator('#filtered').isChecked(), false);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'q');
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'protocol');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle), 'solid');
+    await page.locator('#pause').click();
+    await first.getByText('9000000').waitFor();
+    await page.waitForRequest('**/api/v1/messages?*');
+    await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+    });
+    const backgroundCount = requests.length;
+    await page.waitForTimeout(3250);
+    assert.equal(requests.length, backgroundCount);
+    const foreground = page.waitForRequest('**/api/v1/messages?*');
+    await page.evaluate(() => {
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await foreground;
+    await page.locator('#privacy').focus();
+    await page.keyboard.press('Enter');
+    assert.ok(await page.locator('#workspace').isHidden());
+    assert.equal(await page.locator('#rows tr').count(), 0);
+    const hiddenCount = requests.length;
+    await page.waitForTimeout(3250);
+    assert.equal(requests.length, hiddenCount);
+    await page.keyboard.press('Enter');
+    await first.getByText('9000000').waitFor();
+    await page.emulateMedia({ forcedColors: 'active' });
+    await page.getByRole('button', { name: 'Pause live' }).click();
+    assert.equal(await page.locator('#mode').innerText(), 'Paused');
+    assert.deepEqual(errors, []);
+    console.log('Dashboard browser checks passed');
+}
+
+async function run() {
+    const server = spawn(path.resolve(process.argv[2]), ['--serve-fixture'], {
+        stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true
+    });
+    const lines = createInterface({ input: server.stdout });
+    const exited = once(server, 'exit');
+    const limit = setTimeout(() => server.kill(), 60000);
+    let browser;
+    try {
+        const [port] = await Promise.race([once(lines, 'line'), exited.then(() => [])]);
+        assert.match(port, /^49\d{3}$/);
+        browser = await chromium.launch({ executablePath: process.env.PDW_BROWSER });
+        await check(browser, `http://127.0.0.1:${port}`);
+    } finally {
+        server.stdin.end();
+        if (browser) await browser.close();
+        const [code] = await exited;
+        clearTimeout(limit);
+        assert.equal(code, 0);
+    }
+}
+
+run().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});

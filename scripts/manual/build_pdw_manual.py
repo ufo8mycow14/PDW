@@ -1331,7 +1331,7 @@ class ManualBuilder:
         )
         self.add_heading("Operate an Apprise API", 3)
         self.add_link_paragraph("PDW expects an operator-managed Apprise API. Deployment instructions and the container are maintained at ", "the official Apprise API project", LINKS["apprise_api"], ".")
-        self.add_bullet("The beta client contract is Apprise API 1.5.1 with Apprise 1.12.0. Pin those versions or regression-test a newer release before changing it.")
+        self.add_bullet("Check the operator-managed Apprise API and library against current vendor advisories. Test both notification modes with synthetic data before enabling delivery.")
         self.add_bullet("Place the API behind HTTPS and a reverse proxy that enforces Basic authentication. Do not expose the default container port to an untrusted network.")
         self.add_bullet("Use /notify for stateless delivery and supply one or more Destination URLs in PDW.")
         self.add_bullet("Use /notify/{key} for destinations stored on the server and leave PDW Destination URLs blank.")

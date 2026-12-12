@@ -8,7 +8,7 @@ the generated dependency set.
 | Component | Version | SHA-256 source archive | License |
 | --- | --- | --- | --- |
 | OpenSSL | 3.5.10 | `809C73022DFBDA5DC7C6C6908CB838D59CBBACE61C02F4E6B5CBF0B3C456CA03` | Apache License 2.0 |
-| curl/libcurl | 8.23.0 | `8DADD7D2536A314F982AD05A651B713F426BF7D02CC2C76CFFB9796F2218E6C5` | curl license |
+| curl/libcurl | 8.24.0 | `FC2186817A3966CC99567DA5D7284BCD5ED0538D654A634F666EBEEEEBE4B174` | curl license |
 | libssh2 | 1.11.1 | `9954CB54C4F548198A7CBEBAD248BDC87DD64BD26185708A294B2B50771E3769` | Revised BSD license |
 
 Official sources and license information:
