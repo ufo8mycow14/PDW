@@ -1,5 +1,21 @@
 # PDW v6.0.0 2026 Release handover
 
+## Whole-message review — 13 December 2026
+
+Use **Ctrl+Shift+M** for the newest entry, or **Ctrl+Shift+F** and Enter
+on a match. Refresh explicitly to include new arrivals. Compare the position
+and **Reception details** before treating visual wraps as incomplete messages.
+The reader changes no decoder thresholds, filters, retention or tuning.
+
+Both developer Release targets passed 63/63 CTest cases, 18 transfer scenarios
+and the dashboard browser checks including 400% zoom and forced colours.
+The incremental v143 analysis reported no new warnings. Both passed the
+[30-message native text check](docs/REPOSITORY_AUDIT.md#whole-message-reader).
+Use the [acceptance matrix](docs/WINDOWS_UI_ACCEPTANCE.md#message-reader-and-find)
+for remaining manual checks. Synthetic replay does not establish the total
+number of messages transmitted, including entirely missed frames. Keep
+physical, screen-reader, signed-release and exact-commit checks separate.
+
 ## Paired endings and timed checks — 13 December 2026
 
 Win32 and x64 developer Release builds each passed 63/63 CTest cases,

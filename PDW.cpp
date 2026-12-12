@@ -2063,6 +2063,7 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 					MessageBoxA(commandOwner,
 						"Ctrl+1 / 2 / 3  Split, monitor only or filtered only\n"
 						"Ctrl+Shift+F    Find in scrollback without enabling history\n"
+						"Ctrl+Shift+M    Read newest message (Alt+O older, Alt+N newer)\n"
 						"Ctrl+H          Review local Message History\n"
 						"Ctrl+Shift+H    Hide or show text without stopping reception\n"
 						"Ctrl+Shift+R    Reception details and incomplete messages\n"

@@ -60,6 +60,13 @@
 #define IDC_RECEPTION_REFRESH      2233
 #define IDC_RECEPTION_CHECK        2234
 #define IDC_RECEPTION_CLEAR        2235
+#define IDC_FIND_READ              2236
+#define IDC_FIND_NEWER             2237
+#define IDC_FIND_OLDER             2238
+#define IDC_FIND_SMALLER           2239
+#define IDC_FIND_LARGER            2240
+#define IDC_FIND_QUERY_LABEL       2241
+#define IDC_FIND_RESULTS_LABEL     2242
 #define IDC_UPDATE_VERSION 1800
 #define IDC_UPDATE_FOLDER 1801
 #define IDC_UPDATE_LATEST 1802
@@ -155,6 +162,7 @@
 #define IDM_FOCUS_WORKSPACE        309
 #define IDM_VIEW_ACTIVITY          310
 #define IDM_RECEPTION_DETAILS      311
+#define IDM_READ_MESSAGE           312
 
 #define IDS_APPNAME                591
 #define IDS_SHORT_APPNAME          592

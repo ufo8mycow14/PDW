@@ -4,6 +4,9 @@
 
 **13 December 2026 — source candidate, not a signed release**
 
+- `feat(reader)`: open the newest message with Ctrl+Shift+M or read a selected Find result. Navigate whole entries at 100–250% without enabling History or losing the selection when traffic arrives.
+- `fix(find)`: fit a narrower window, enlarge actions and apply a pending search before reading. Reuse normalised search text until the snapshot changes.
+- `test(reader)`: check exact accessible text, keyboard navigation, reflow, zoom limits, filter selection, live arrivals, privacy and GDI resources with synthetic receivers.
 - `fix(flex)`: recover two damaged words together when the second is the ending and the fragment and whole-message checks identify just one pair. Keep ties incomplete.
 - `perf(flex)`: find the third damaged bit by syndrome lookup and reject invalid parity tables.
 - `feat(reception)`: start and finish a timed, counts-only comparison in Reception details without changing capture or resetting session totals.

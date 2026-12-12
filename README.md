@@ -56,6 +56,7 @@ new arrivals. No scroll animation is required.
 | Split, Monitor or Filtered | Ctrl+1, Ctrl+2, Ctrl+3 | Select both panes or give one the full window. F11 switches single panes. Returning to Split preserves the divider setting. |
 | Focus workspace | F6 | Navigate the action strip with Tab or arrow keys. Enter or Space activates a button. Escape returns to the monitor. |
 | Find | Ctrl+Shift+F | Search complete message blocks without recording to disk. A space can span a line break. Choose Filtered pane or Match case, and Refresh for new arrivals. |
+| Read newest message | Ctrl+Shift+M | Open the newest Monitor entry, or the newest Filtered entry in Filtered-only view. Use Alt+O for Older and Alt+N for Newer. |
 | History | Ctrl+H | Search the optional archive. Choose **Last hour** and **Incomplete** to inspect fragments, then **Joined** to review recovered chains. |
 | Reception details | Ctrl+Shift+R | Inspect pending parts, incomplete rows, frame continuity, recovered syncs and audio drops. Refresh for a new snapshot. No archive or message text is required. |
 | Hide text / Show text | Ctrl+Shift+H | Cover the panes and title in this window. Does not lock the computer, stop reception or change logs, notifications, other windows or network outputs. |
@@ -122,6 +123,35 @@ same version. It is off by default. This is not a signed release channel.
 Only the registered Setup copy can opt in. Reception pauses during the
 backup, installation and restart. [Trust, timing and recovery](docs/INSTALLATION.md#daily-github-checks).
 
+## Read one message at a time
+
+Press **Ctrl+Shift+M** to see one entry at 150% text size. To read a specific
+entry instead, use **Ctrl+Shift+F**, select a result and press Enter, choose
+**Read message** or double-click. **Smaller** and **Larger** change the reader
+from 100% to 250% without changing the feed. Use the arrow keys or Page Down
+in the text. **Results** returns to the same selection. Escape closes the window.
+
+The position counts messages, not screen lines. If several lines stay at the
+same position when you resize the window, they belong to one entry. The
+reader cannot fill in missing radio data. For separate entries marked
+incomplete, follow [Investigating a split](docs/FLEX_FRAGMENTS.md#investigating-a-split).
+
+Find and the reader share a snapshot of up to 2,000 entries or 512 KiB of
+text from one pane. New arrivals do not move your selection. **Refresh**
+takes a new snapshot and selects the newest match. Neither feature needs
+History or adds a log. Both are unavailable while message text is hidden.
+
+```mermaid
+flowchart LR
+    Pane[Recent messages in one pane] -->|Find| Results[Matching entries, newest first]
+    Pane -->|Read newest| Reader[One read-only entry]
+    Results -->|Read selection| Reader
+    Reader -->|Results| Results
+    Reader -->|Older or Newer within matches| Reader
+    Reader -->|Refresh| Fresh[Reapply search to current pane snapshot]
+    Fresh -->|Newest match or empty state| Reader
+```
+
 ## Review messages locally
 
 1. In **View > Message History**, choose the retention period and enable history.
@@ -176,7 +206,7 @@ flowchart LR
     Missing --> Batch
     Seen -->|Yes| Suppress
     Batch --> Display[Newest-first circular pane storage]
-    Display --> Snapshot[Whole-message search and multiline preview]
+    Display --> Snapshot[Bounded snapshot for Find and Message reader]
     Worker --> Metrics[Content-free receiver metrics]
     Decode --> Metrics
     Integrity --> Metrics

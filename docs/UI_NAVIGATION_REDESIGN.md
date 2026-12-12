@@ -1,8 +1,25 @@
 # PDW navigation and settings redesign
 
-Updated: 10 August 2026
+## Implemented navigation — 13 December 2026
 
-## Implementation status
+The [current controls](../README.md#configure-pdw) supersede the modeless
+Settings proposal below. **File > Settings** opens a normal owned, modal
+window sized for its category and the display work area. Editors return focus
+to the action that opened them. It is neither a side panel nor a detachable
+toolbox. The main window keeps the message panes and compact action strip.
+
+**View > Read newest message** and **Find in scrollback** share one resizable
+window. Results and reading are two states of that window. At narrow widths
+the query uses its own row. Reading hides the search controls and gives the
+space to the text. Returning to Results restores the query and selection.
+See [Windows acceptance](WINDOWS_UI_ACCEPTANCE.md#message-reader-and-find).
+
+## Historical proposal — 10 August 2026
+
+The remainder records the original design and acceptance plan, not current
+instructions for operators.
+
+## Implementation status in August
 
 Implemented locally on 10 August 2026 against the approved redesign images.
 The Release build and all 24 automated tests pass. Native-window smoke verifies

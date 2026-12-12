@@ -15,6 +15,6 @@ void WorkspaceObserve(const PdwLiveSignalSnapshot& signal);
 bool WorkspaceCovered();
 int WorkspaceHeaderHeight(HWND parent);
 std::vector<std::string> WorkspaceSnapshot(bool filtered);
-void WorkspaceFind(HWND parent, bool filtered);
+void WorkspaceFind(HWND parent, bool filtered, bool reading);
 
 #endif

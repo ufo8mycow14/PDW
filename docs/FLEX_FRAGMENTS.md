@@ -343,9 +343,15 @@ Never use the percentage of passing fragment checks as that success rate.
    Compare with **Joined** for the same interval. Earlier versions did not flag
    every expired start or numbered half. Do not compare raw percentages across
    versions or infer that a line wrapped to the next screen row is a fragment.
-3. With History off, **Ctrl+Shift+F** searches each committed message as one
-   result. Use a space across a line break. **Message detail** retains the
-   original lines. Refresh after the timeout. Do not share operator text.
+3. With History off, press **Ctrl+Shift+M** for the newest Monitor entry
+   (Filtered if that is the only visible pane). For an older entry use
+   **Ctrl+Shift+F**, select the pane, search and press Enter on the result.
+   A space in the query can span a line break. Resize the reader or change
+   text size: one position with several lines is one display entry. **Older**
+   and **Newer** move between entries, not lines. **Refresh** after the
+   timeout. Separate entries need not be related; compare incomplete markers
+   and the counters below rather than joining nearby text by eye. Do not
+   share operator text.
 4. Open **View > Reception details** (`Ctrl+Shift+R`) or **Settings > Health >
    Reception details**. Refresh to compare the number still waiting with
    partials already released. A change of frame sequence can also be a pause

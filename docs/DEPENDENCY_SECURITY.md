@@ -6,6 +6,16 @@ This record must be refreshed from official upstream release and security
 pages before each PDW release. A newer version is not adopted until it passes
 the complete Win32 and x64 gates and preserves legacy support.
 
+## 13 December 2026 reader follow-up
+
+Find and Message reader use the same bounded in-memory pane snapshot and
+standard Windows edit, list and button controls. There is no new endpoint,
+retention setting, external dependency or clipboard automation. As with Find,
+local accessibility clients can read visible text. The main-window cover
+blocks opening either view; it does not secure the Windows account. Rechecked
+all three cached source archive digests against `scripts/build-dependencies.ps1`.
+No pin, credential, integration or driver change.
+
 ## 13 December 2026 decoder follow-up
 
 Paired-ending recovery and timed checks require no new runtime or endpoint.

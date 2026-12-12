@@ -15,7 +15,9 @@ input, diagnostics, secure delivery, and maintainable test boundaries.
 ## Major candidate (v6.0.0)
 
 The native monitor now switches views, covers text, searches scrollback without
-retention and shows join and queue health. Native History, CSV and the optional
+retention and shows join and queue health. Find and Message reader share a
+fixed snapshot so wrapping, zoom and arriving traffic do not change which
+message the operator is reviewing. Native History, CSV and the optional
 read-only browser share assembly and received-time predicates. Keep API v1
 compatible and preserve original text when a chain cannot be completed.
 New arrivals are committed at the top of each routed pane without an animated

@@ -46,6 +46,28 @@ parity, wrong timing, excess damage, disabled mode, invalid block or reset.
 before using dynamic control handles. Neither change adds an endpoint or
 requires a new service. The release package still requires a clean checkout.
 
+### Whole-message reader
+
+With the same Windows display settings, the preceding Win32 Find window
+stopped at 748 px when resized to 510 px. Refresh was 36 px high. The
+new layout accepted 510 px and displayed a 47 px Refresh button. Search
+keeps a bounded copy of one pane under the existing pane guard. Folding
+for case-insensitive matching is deferred until the first non-empty query,
+then reused for that snapshot. Result indices select the original text, not
+the single-line summary. Search does not hold the pane guard while waiting
+for user input. The dialog releases its zoom font on replacement or close.
+
+Separate dark-mode synthetic Win32 and x64 developer runs passed a known-text
+check through mock receiver, assembly, log, pane and reader. Each replay
+contained 30 FLEX messages over 105 frames, with 25 multi-part chains. The
+test deliberately selected damaged pairs with a unique whole-message answer.
+All 30 payloads matched in log order and newest-first in the reader. At
+510 px width and 250% text size, 30 forward and 29 return observations per
+target matched the expected body and the entire displayed value through
+MSAA and native UI Automation. The managed UI Automation handle probe
+reported a generic pane; the native COM check required a named read-only Edit.
+Neither observation is evidence of speech output or an on-air accuracy rate.
+
 ### Paired endings
 
 An isolated Win32 copy of `7f2715d` produced four non-empty synthetic log

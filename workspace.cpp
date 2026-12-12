@@ -356,7 +356,7 @@ namespace
 			NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, button, OBJID_CLIENT, CHILDID_SELF);
 		}
 		SetDlgItemTextA(bar, IDM_HIDE_MESSAGES, covered ? "Show text" : "Hide text");
-		for (int command : {IDM_FIND_SCROLLBACK, IDM_MESSAGE_HISTORY, IDM_LIVE_DASHBOARD})
+		for (int command : {IDM_FIND_SCROLLBACK, IDM_READ_MESSAGE, IDM_MESSAGE_HISTORY, IDM_LIVE_DASHBOARD})
 		{
 			if (HWND button = GetDlgItem(bar, command)) EnableWindow(button, !covered);
 			EnableMenuItem(menu, command, MF_BYCOMMAND | (covered ? MF_GRAYED : MF_ENABLED));
@@ -449,7 +449,7 @@ void WorkspaceObserve(const PdwLiveSignalSnapshot& signal)
 
 bool WorkspaceCommand(HWND parent, UINT command)
 {
-	if (covered && (command == IDM_FIND_SCROLLBACK || command == IDM_MESSAGE_HISTORY || command == IDM_LIVE_DASHBOARD ||
+	if (covered && (command == IDM_FIND_SCROLLBACK || command == IDM_READ_MESSAGE || command == IDM_MESSAGE_HISTORY || command == IDM_LIVE_DASHBOARD ||
 		(command >= IDM_COPY_SELECTION && command <= IDM_COPY_PRINT) || command == IDT_TOOLBAR_BTN1 ||
 		command == IDT_TOOLBAR_BTN2 || command == IDT_TOOLBAR_BTN3 || command == IDT_TOOLBAR_BTN4 ||
 		command == IDT_TOOLBAR_BTN5)) return true;
@@ -475,7 +475,14 @@ bool WorkspaceCommand(HWND parent, UINT command)
 			if (covered) SetWindowTextA(parent, "PDW - Message text hidden");
 			else SetNewWindowText(nullptr);
 			break;
-		case IDM_FIND_SCROLLBACK: WorkspaceFind(parent, view == View::Filtered); return true;
+		case IDM_FIND_SCROLLBACK:
+		case IDM_READ_MESSAGE:
+		{
+			const HWND origin = GetFocus();
+			WorkspaceFind(parent, view == View::Filtered, command == IDM_READ_MESSAGE);
+			if (IsChild(bar, origin) && IsWindowEnabled(origin)) SetFocus(origin);
+			return true;
+		}
 		case IDM_FOCUS_WORKSPACE:
 			SetFocus(IsChild(bar, GetFocus()) ? parent : GetDlgItem(bar, Selected()));
 			return true;

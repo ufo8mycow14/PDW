@@ -121,12 +121,13 @@ BEGIN
         MENUITEM "Focus &workspace\tF6",              IDM_FOCUS_WORKSPACE
         MENUITEM SEPARATOR
         MENUITEM "Fi&nd in scrollback...\tCtrl+Shift+F", IDM_FIND_SCROLLBACK
+        MENUITEM "Read newest m&essage...\tCtrl+Shift+M", IDM_READ_MESSAGE
         MENUITEM "Message &history...\tCtrl+H",        IDM_MESSAGE_HISTORY
         MENUITEM "Hide message te&xt\tCtrl+Shift+H",  IDM_HIDE_MESSAGES
 		MENUITEM SEPARATOR
-        MENUITEM "&Switch focused pane\tF11",        IDM_PANE_SWITCH
-        MENUITEM "View and &columns...",             IDM_SCREENOPTIONS
-        MENUITEM "&Scrollback...",                   IDM_SCROLLBACK
+        MENUITEM "Switch focused &pane\tF11",        IDM_PANE_SWITCH
+        MENUITEM "View and col&umns...",             IDM_SCREENOPTIONS
+        MENUITEM "Scroll&back...",                   IDM_SCROLLBACK
         MENUITEM SEPARATOR
         POPUP "&Theme"
         BEGIN
@@ -134,9 +135,9 @@ BEGIN
             MENUITEM "&Light",                       IDM_THEME_LIGHT
             MENUITEM "&Dark",                        IDM_THEME_DARK
         END
-        MENUITEM "&Text and colours...",             IDM_COLOR
-        MENUITEM "&Font...\tAlt+F",                  IDM_FONT
-        MENUITEM "System &tray...\tCtrl+T",          IDM_SYSTEMTRAY
+        MENUITEM "Text and co&lours...",             IDM_COLOR
+        MENUITEM "F&ont...\tAlt+F",                  IDM_FONT
+        MENUITEM "System tra&y...\tCtrl+T",          IDM_SYSTEMTRAY
         MENUITEM SEPARATOR
         POPUP "&Character set"
         BEGIN
@@ -214,6 +215,7 @@ BEGIN
     "2",            IDM_VIEW_MONITOR,       VIRTKEY, CONTROL, NOINVERT
     "3",            IDM_VIEW_FILTERED,      VIRTKEY, CONTROL, NOINVERT
     "F",            IDM_FIND_SCROLLBACK,    VIRTKEY, CONTROL, SHIFT, NOINVERT
+    "M",            IDM_READ_MESSAGE,       VIRTKEY, CONTROL, SHIFT, NOINVERT
     "H",            IDM_MESSAGE_HISTORY,    VIRTKEY, CONTROL, NOINVERT
     "H",            IDM_HIDE_MESSAGES,      VIRTKEY, CONTROL, SHIFT, NOINVERT
     VK_F6,          IDM_FOCUS_WORKSPACE,    VIRTKEY, NOINVERT
@@ -1647,17 +1649,22 @@ STYLE DS_SETFONT | WS_THICKFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MAXIM
 CAPTION "Find in scrollback"
 FONT 9, "Segoe UI"
 BEGIN
-    LTEXT           "&Find in recent messages",IDC_STATIC,12,9,182,10
-    EDITTEXT        IDC_FIND_QUERY,12,23,183,18,ES_AUTOHSCROLL
-    CONTROL         "Filtered &pane",IDC_FIND_FILTERED,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,202,25,72,13
-    CONTROL         "Match &case",IDC_FIND_CASE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,278,25,60,13
-    DEFPUSHBUTTON   "&Refresh",IDC_FIND_REFRESH,344,22,62,19
-    LTEXT           "&Results, newest first",IDC_STATIC,12,49,200,10
-    LISTBOX         IDC_FIND_RESULTS,12,62,394,98,LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP | WS_BORDER
-    LTEXT           "Message &detail",IDC_FIND_PREVIEW_LABEL,12,166,165,10
-    EDITTEXT        IDC_FIND_DETAIL,12,179,394,50,ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "",IDC_FIND_STATUS,12,237,320,22
-    PUSHBUTTON      "Close",IDCANCEL,344,237,62,19
+    LTEXT           "&Find in recent messages",IDC_FIND_QUERY_LABEL,12,8,394,12
+    EDITTEXT        IDC_FIND_QUERY,12,22,168,25,ES_AUTOHSCROLL
+    CONTROL         "Filtered &pane",IDC_FIND_FILTERED,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,186,22,78,25
+    CONTROL         "Match &case",IDC_FIND_CASE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,270,22,68,25
+    PUSHBUTTON      "&Newer",IDC_FIND_NEWER,12,22,74,25,NOT WS_VISIBLE
+    PUSHBUTTON      "&Older",IDC_FIND_OLDER,92,22,74,25,NOT WS_VISIBLE
+    PUSHBUTTON      "&Smaller",IDC_FIND_SMALLER,172,22,74,25,NOT WS_VISIBLE
+    PUSHBUTTON      "&Larger",IDC_FIND_LARGER,252,22,74,25,NOT WS_VISIBLE
+    PUSHBUTTON      "&Refresh",IDC_FIND_REFRESH,344,22,62,25
+    LTEXT           "Res&ults, newest first",IDC_FIND_RESULTS_LABEL,12,54,394,12
+    LISTBOX         IDC_FIND_RESULTS,12,67,394,89,LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP | WS_BORDER
+    LTEXT           "Message &detail",IDC_FIND_PREVIEW_LABEL,12,162,394,12
+    EDITTEXT        IDC_FIND_DETAIL,12,175,394,51,ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "",IDC_FIND_STATUS,12,232,240,25
+    DEFPUSHBUTTON   "Read &message",IDC_FIND_READ,258,232,80,25
+    PUSHBUTTON      "Close",IDCANCEL,344,232,62,25
 END
 
 MESSAGE_HISTORY_DLGBOX DIALOGEX 0, 0, 474, 356

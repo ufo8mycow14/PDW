@@ -75,6 +75,16 @@ public static class DashboardFixture {
     public static void Query(IntPtr dialog, string text) {
         SendMessageW(GetDlgItem(dialog, 2220), 12, IntPtr.Zero, text);
     }
+    public static int DetailLines(IntPtr dialog) {
+        return SendMessageW(GetDlgItem(dialog,2225),0xBA,IntPtr.Zero,IntPtr.Zero).ToInt32();
+    }
+    [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process, uint type);
+    public static void ExerciseReader(IntPtr dialog) {
+        for (int count = 0; count < 40; ++count) {
+            SendMessageW(dialog,0x111,new IntPtr(2239),IntPtr.Zero);
+            SendMessageW(dialog,0x111,new IntPtr(2240),IntPtr.Zero);
+        }
+    }
     public static void SetFrequency(IntPtr dialog, string text) {
         SendMessageW(GetDlgItem(dialog, 1373), 12, IntPtr.Zero, text);
     }
@@ -215,6 +225,32 @@ public static class DashboardFixture {
     public static bool Within(IntPtr parent, int control) {
         return Inside(Client(parent),Rect(GetDlgItem(parent,control)));
     }
+    public static bool VisibleStyle(IntPtr dialog, int control) {
+        return (GetWindowLong(GetDlgItem(dialog,control),-16) & 0x10000000) != 0;
+    }
+    [DllImport("user32.dll")] public static extern int GetDpiForWindow(IntPtr window);
+    public static bool ReviewLayout(IntPtr dialog, bool reading) {
+        int[] search = {2241,2220,2221,2222,2242,2224};
+        int[] reader = {2237,2238,2239,2240};
+        foreach (int control in search) if (VisibleStyle(dialog,control) == reading) return false;
+        foreach (int control in reader) if (VisibleStyle(dialog,control) != reading) return false;
+        int[] shared = {2223,2231,2225,2226,2236,2};
+        foreach (int control in shared) if (!VisibleStyle(dialog,control)) return false;
+        var placed = new System.Collections.Generic.List<Bounds>();
+        foreach (int[] group in new int[][] {shared,reading ? reader : search}) {
+            foreach (int control in group) {
+                Bounds area = Rect(GetDlgItem(dialog,control));
+                if (!Within(dialog,control)) return false;
+                if (control != 2226 && control != 2231 && control != 2241 && control != 2242 &&
+                    (area.bottom - area.top < 44 || area.right - area.left < 44)) return false;
+                foreach (Bounds prior in placed) {
+                    if (prior.right > area.left && area.right > prior.left && prior.bottom > area.top && area.bottom > prior.top) return false;
+                }
+                placed.Add(area);
+            }
+        }
+        return !reading || Rect(GetDlgItem(dialog,2225)).bottom - Rect(GetDlgItem(dialog,2225)).top > 200;
+    }
     public static bool DirectoryPage(IntPtr directory, int page) {
         int[] fields = {1523,1599,910};
         for (int index=0;index<fields.Length;++index) {
@@ -343,7 +379,26 @@ if ($BeginCheck) {
     $null = Wait-For 'check begins at zero' { [DashboardFixture]::Text($reception,2232).Contains('New rows: 0') }
     [DashboardFixture]::Click($reception,2)
     $null = Wait-For 'check continues with dialog closed' { -not (Find-Window 2232) }
+    [DashboardFixture]::Command($main,312)
+    $reader = Wait-For 'reader before mock traffic' { Find-Window 2220 }
+    $null = Wait-For 'empty reader focuses Refresh' {
+        [DashboardFixture]::HasFocus($reader,2223) -and [DashboardFixture]::Text($reader,2226).Contains('No messages') -and
+        ![DashboardFixture]::Enabled($reader,2237) -and ![DashboardFixture]::Enabled($reader,2238)
+    }
     return
+}
+if ($CheckStarted) {
+    $reader = Wait-For 'same reader after replay' { Find-Window 2220 }
+    if (![DashboardFixture]::Text($reader,2226).Contains('No messages') -or [DashboardFixture]::Text($reader,2225)) {
+        throw 'New arrivals replaced the active snapshot.'
+    }
+    [DashboardFixture]::Click($reader,2223)
+    $null = Wait-For 'explicit refresh selects latest and keeps the result list hidden' {
+        [DashboardFixture]::Text($reader,2226).Contains('Message 1 of 3') -and [DashboardFixture]::Text($reader,2225).Contains('PDW SYNTHETIC TEST') -and
+        [DashboardFixture]::HasFocus($reader,2225) -and [DashboardFixture]::ReviewLayout($reader,$true)
+    }
+    [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($reader,2225),0x1B)
+    $null = Wait-For 'Escape closes the reader' { -not (Find-Window 2220) }
 }
 if ($FirstRun) {
     [DashboardFixture]::Command($main,239)
@@ -405,6 +460,20 @@ $null = Wait-For 'keyboard activation of monitor' {
 [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($bar,305),0x1B)
 [DashboardFixture]::Press($main,0x7A)
 $null = Wait-For 'F11 switches single panes' { [DashboardFixture]::Layout($main,306) }
+if ($WithFilters) {
+    [DashboardFixture]::Command($main,312)
+    $reader = Wait-For 'filtered reader' { Find-Window 2220 }
+    $null = Wait-For 'only the two matching complete messages, newest first' {
+        [DashboardFixture]::Text($reader,2226).StartsWith('Filtered   /   Message 1 of 2') -and
+        [DashboardFixture]::Text($reader,2225).Contains('SYNTHETIC TEXT COMPLETE')
+    }
+    [DashboardFixture]::Click($reader,2238)
+    $null = Wait-For 'older filtered message' {
+        [DashboardFixture]::Text($reader,2225).Contains('SYNTHETIC FLEX COMPLETE') -and ![DashboardFixture]::Enabled($reader,2238)
+    }
+    [DashboardFixture]::Click($reader,2)
+    $null = Wait-For 'closed filtered reader' { -not (Find-Window 2220) }
+}
 [DashboardFixture]::Command($main,304)
 $null = Wait-For 'back to split' { [DashboardFixture]::Layout($main,304) }
 [DashboardFixture]::Click($bar,308)
@@ -492,24 +561,105 @@ $null = Wait-For 'clear keeps session results and focus' {
 [DashboardFixture]::Click($reception,2)
 $null = Wait-For 'return to privacy action' { -not (Find-Window 2232) -and [DashboardFixture]::HasFocus($bar,308) }
 [DashboardFixture]::Command($main,307)
+[DashboardFixture]::Command($main,312)
 [DashboardFixture]::Command($main,299)
 [DashboardFixture]::Command($main,300)
 [DashboardFixture]::Command($main,308)
 $null = Wait-For 'restored panes' { [DashboardFixture]::Layout($main,304) -and [DashboardFixture]::Enabled($bar,307) }
+if (Find-Window 2220) { throw 'Privacy cover allowed access to a message snapshot' }
 [DashboardFixture]::Click($bar,307)
 $find = Wait-For 'scrollback search' { Find-Window 2220 }
-[DashboardFixture]::Resize($find,920,580)
+foreach ($size in @(@(510,525),@(660,580),@(920,580))) {
+    $scale = [DashboardFixture]::GetDpiForWindow($find) / 96.0
+    $desired = [int]($size[0] * $scale)
+    [DashboardFixture]::Resize($find,$desired,[int]($size[1] * $scale))
+    $outer = [DashboardFixture]::Rect($find)
+    $refresh = [DashboardFixture]::Rect([DashboardFixture]::GetDlgItem($find,2223))
+    if ($outer.right - $outer.left -gt $desired) {
+        throw "Find requested $desired px, got $($outer.right-$outer.left) px. Refresh height: $($refresh.bottom-$refresh.top) px."
+    }
+    $null = Wait-For "find layout at $($size[0])" { [DashboardFixture]::ReviewLayout($find,$false) }
+    if ($size[0] -eq 510) { Save-SyntheticWindow $find 'find-compact' }
+}
 Assert-AccessibleControl $find 2220 'Edit' 'Find in recent messages'
 Assert-AccessibleControl $find 2224 'List' 'Results, newest first'
 Assert-AccessibleControl $find 2225 'Edit' 'Message detail'
 [DashboardFixture]::Query($find,'test string that is not in this fixture')
-$null = Wait-For 'no search results' { [DashboardFixture]::Text($find,2226).StartsWith('0 of ') }
+$null = Wait-For 'no search results' { [DashboardFixture]::Text($find,2226).StartsWith('0 of ') -and ![DashboardFixture]::Enabled($find,2236) }
 if ($ReviewOnly) {
     if ($SplitMessages) {
         [DashboardFixture]::Query($find,'synthetic')
         $null = Wait-For 'monitor starts with the newest control, then both joined messages' {
             [DashboardFixture]::Text($find,2226).StartsWith('3 of 3 messages') -and [DashboardFixture]::Text($find,2225).Contains('PDW SYNTHETIC TEST')
         }
+        Assert-AccessibleControl $find 2236 'Button' 'Read message'
+        [DashboardFixture]::Focus($find,[DashboardFixture]::GetDlgItem($find,2224))
+        [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($find,2224),0x0D)
+        $null = Wait-For 'Enter reads the selected message' {
+            [DashboardFixture]::HasFocus($find,2225) -and [DashboardFixture]::Text($find,2226).Contains('Message 1 of 3   /   Text 150%') -and
+            ![DashboardFixture]::Enabled($find,2237) -and [DashboardFixture]::ReviewLayout($find,$true)
+        }
+        Assert-AccessibleControl $find 2225 'Edit' 'Message detail'
+        Assert-AccessibleControl $find 2238 'Button' 'Older'
+        Assert-AccessibleControl $find 2236 'Button' 'Results'
+        Assert-AccessibleControl $find 2239 'Button' 'Smaller'
+        Assert-AccessibleControl $find 2240 'Button' 'Larger'
+        [DashboardFixture]::Click($find,2238)
+        $null = Wait-For 'older joined text' { [DashboardFixture]::Text($find,2225).Contains('SYNTHETIC TEXT COMPLETE') }
+        Assert-AccessibleControl $find 2237 'Button' 'Newer'
+        [DashboardFixture]::Click($find,2238)
+        $null = Wait-For 'oldest result does not wrap' {
+            [DashboardFixture]::Text($find,2225).Contains('SYNTHETIC FLEX COMPLETE') -and ![DashboardFixture]::Enabled($find,2238)
+        }
+        [DashboardFixture]::Resize($find,[int](510*$scale),[int](525*$scale))
+        $null = Wait-For 'compact reader' { [DashboardFixture]::ReviewLayout($find,$true) }
+        $original = [DashboardFixture]::Text($find,2225)
+        $lines = [DashboardFixture]::DetailLines($find)
+        foreach ($zoom in 175,200,225,250) {
+            [DashboardFixture]::Click($find,2240)
+            $null = Wait-For "larger $zoom%" { [DashboardFixture]::Text($find,2226).EndsWith("Text $zoom%") }
+        }
+        if ([DashboardFixture]::Enabled($find,2240) -or [DashboardFixture]::DetailLines($find) -le $lines -or
+            [DashboardFixture]::Text($find,2225) -cne $original) { throw 'Zoom did not reflow the same complete message' }
+        $accessible = [DashboardFixture]::Accessible([DashboardFixture]::GetDlgItem($find,2225))
+        if (!($accessible.accState(0) -band 0x40) -or $accessible.accValue(0) -cne $original) {
+            throw 'The read-only accessible value must match the displayed synthetic message'
+        }
+        if ($CheckStarted) {
+            $baseline = [DashboardFixture]::GetGuiResources($Application.Handle,0)
+            [DashboardFixture]::ExerciseReader($find)
+            $after = [DashboardFixture]::GetGuiResources($Application.Handle,0)
+            if (!$baseline -or !$after -or $after -gt $baseline + 3 -or ![DashboardFixture]::Text($find,2226).EndsWith('Text 250%')) {
+                throw "Check reader font lifetime after 80 resizes: $baseline to $after GDI objects"
+            }
+            Write-Output "80 reader text size changes: $baseline to $after GDI objects"
+        }
+        Save-SyntheticWindow $find 'reader-large'
+        foreach ($zoom in 225,200,175,150,125,100) {
+            [DashboardFixture]::Click($find,2239)
+            $null = Wait-For "smaller $zoom%" { [DashboardFixture]::Text($find,2226).EndsWith("Text $zoom%") }
+        }
+        if ([DashboardFixture]::Enabled($find,2239)) { throw 'Reader below minimum size' }
+        [DashboardFixture]::Click($find,2237)
+        $null = Wait-For 'newer result keeps text size' { [DashboardFixture]::Text($find,2226).Contains('Message 2 of 3   /   Text 100%') }
+        [DashboardFixture]::Click($find,2236)
+        $null = Wait-For 'results retain the same selection, focus and query' {
+            [DashboardFixture]::HasFocus($find,2224) -and [DashboardFixture]::Text($find,2225).Contains('SYNTHETIC TEXT COMPLETE') -and
+            [DashboardFixture]::Text($find,2220) -ceq 'synthetic' -and [DashboardFixture]::ReviewLayout($find,$false)
+        }
+        if ($CheckStarted) {
+            [DashboardFixture]::Query($find,'synthetic flex')
+            [DashboardFixture]::Click($find,2236)
+            $null = Wait-For 'Read uses the new query without a debounce wait' {
+                [DashboardFixture]::Text($find,2226).Contains('Message 1 of 1') -and [DashboardFixture]::Text($find,2225).Contains('SYNTHETIC FLEX COMPLETE') -and
+                ![DashboardFixture]::Enabled($find,2237) -and ![DashboardFixture]::Enabled($find,2238)
+            }
+            [DashboardFixture]::Click($find,2236)
+            $null = Wait-For 'one selected result' { [DashboardFixture]::HasFocus($find,2224) }
+            [DashboardFixture]::Query($find,'synthetic')
+            $null = Wait-For 'search restored after debounce' { [DashboardFixture]::Text($find,2226).StartsWith('3 of 3 messages') }
+        }
+        [DashboardFixture]::Resize($find,[int](920*$scale),[int](580*$scale))
         if ($FilteredRepeat) {
             [DashboardFixture]::Query($find,'synthetic flex')
             $null = Wait-For 'monitor retains the first unfiltered join only' {

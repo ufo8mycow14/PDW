@@ -84,6 +84,28 @@ both dark About pages for visible version, platform, label and actions.
   when changing displays. Verify labels, state changes and errors with a
   screen reader, including while message text is covered.
 
+## Message reader and Find
+
+`receiver-native-paired-ending` opens the empty reader before synthetic
+traffic. It checks focus on Refresh, an unchanged snapshot while messages
+arrive, then the newest complete entry after Refresh. The native review
+fixture also tests search with no matches, Enter from the list, navigation
+limits, a pending query, returning to results, Escape and privacy. A
+filtered-only replay exercises the other pane. At compact width it checks
+that visible controls stay inside the window without intersecting, and
+that interactive controls are at least 44 physical pixels on the test host.
+It compares the read-only MSAA value with the display and checks GDI counts
+over 80 font changes. These tests are not a screen-reader session.
+
+- [ ] With a screen reader, open **Ctrl+Shift+M** with and without results.
+  Verify the pane, position, name, text, unavailable actions and focus.
+  Navigate using Alt+O and Alt+N. Confirm announcements after Refresh and
+  verify that a new arrival alone does not interrupt reading.
+- [ ] Move a long entry between displays and change text size from 100% to
+  250%. Test selection, scrolling, focus visibility, High Contrast, theme
+  changes, Results and closing back to the invoking control. Check that
+  visual wraps do not introduce separate entries or lose the ending.
+
 ## Settings and configuration
 
 `dashboard-window` exercises **General > Monitor logfile** in both themes
