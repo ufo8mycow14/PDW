@@ -1,5 +1,12 @@
 # PDW v6.0.0 2026 Release handover
 
+Run `flex-adjacent-frame-continuation`, `flex-fragment-integrity` and
+`receiver-native-frame-recovery` on both targets. Only exact predicted timing
+and verified extended sync allow a damaged frame information word during weak
+sync recovery. `correctedAdjacent` is part of `recoveredSync`. Check clipped
+alpha text is labelled incomplete and never joined. For the Windows Chrome
+zoom check see [UI acceptance](docs/WINDOWS_UI_ACCEPTANCE.md#dashboard-and-history).
+
 ## Block recovery and whole-message review — 12 December 2026
 
 Run `flex-fragment-integrity` before `receiver-native-frame-recovery`.

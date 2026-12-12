@@ -50,21 +50,31 @@ expires.
 
 The fast path needs a unique enabled sync with at most two bit errors. For
 two-level FLEX-1600 only, three to six errors in the 64-bit sync start a
-48-symbol verification window. The uncorrected frame information must pass
-BCH, parity, the four-bit checksum and the cycle range check. Either polarity
+48-symbol verification window. The frame information must pass BCH, parity,
+the four-bit checksum and the cycle range check. Either polarity
 is supported. A failed check does not switch polarity or start a frame.
 
 - **Adjacent:** after a checked block, a candidate **3,000 ± 2 symbols** later
-  must identify the exact next cycle and frame, including rollover.
+  must identify the exact next cycle and frame, including rollover. Normally
+  the frame information must be error-free. At **exactly 3,000 symbols**,
+  PDW can also accept one or two correctable bits if the previous frame
+  information was clean, all 16 remaining sync bits match and the combined
+  damage across sync and frame information is at most six bits. The decoder
+  still processes the original bits and counts the corrections. A corrected
+  frame cannot authorise another such correction or block-header recovery.
 - **Separate burst:** without that prediction, PDW also checks the remaining
   16 sync bits. At most two can differ, and the total across all 80 bits must
-  still be six or less. This can recover a start as well as a continuation.
+  still be six or less. The frame information must be error-free. This can
+  recover a start as well as a continuation.
 
 End of transmission and reset clear the prediction. Neither recovery path
 invents missing data, changes the recipient key or uses a different address's
 copy. Long-address vectors count the header held in the second vector word
 before limiting the payload to word 87. Short numeric messages can also use
-word 87, including when it is their only word.
+word 87, including when it is their only word. Alpha and secure vectors
+pointing into control words or lacking a body are invalid. If a declared body
+extends beyond word 87, any readable text stays incomplete and cannot enter
+either assembly queue. These invalid extents count towards `badVectors`.
 
 ## Recovering a damaged block header
 
@@ -206,6 +216,8 @@ different recipient or nearby timestamp. Mismatched brackets are not markers.
    uncorrectable words and resets alongside these counters.
    `weakSync` counts candidates. `recoveredSync` and `recoveredBurst` count
    accepted adjacent and independently verified candidates respectively.
+   `correctedAdjacent` is the subset of `recoveredSync` that needed frame
+   information correction, not another set of recovered messages.
    `flexFrames`, `frameGaps`, `badFrameInfo`, `badBlocks`,
    `badVectors`, `badAddresses` and `badHeaders` describe decoder observations.
    `flexStarts`, `flexTails`, `flexCompleted`, `flexConflicts` (including
@@ -247,6 +259,9 @@ polarity, invalid frame information, disabled decoding and reset.
 It also runs 1,024 seeded two-frame trials at the symbol boundary and 1,024
 invalid-header controls. A valid case must yield the exact fixture once with
 no pending parts. A negative case must not produce a header or alter polarity.
+Across cycle rollover, another 1,056 trials exercise both polarities and
+all one- and two-bit errors in the 32-bit information word with four sync
+errors. Fourteen controls check prediction, timing, checksum and damage limits.
 `flex-fragment-integrity` exhausts the 4,960 three-bit patterns in each of a
 synthetic block header, fragment header and text word. It also checks 4,096
 seeded paired errors, delayed joins, the last
@@ -254,7 +269,8 @@ padded word, non-contiguous long-address vectors, invalid extents, multiple
 bad words, even parity and the handling of ambiguous results by the decoder.
 `receiver-native-frame-recovery` feeds four modulated frames through the
 application, with a three-bit error in the initial sync, a four-bit error in
-the adjacent sync, two damaged words in each of the first two fragments and
+the adjacent sync, two errors in its frame information, two damaged words
+in each of the first two fragments and
 a damaged block header in a third frame. It requires both sync recoveries,
 one block recovery, two exact K repairs, two matched checks, two exact joined
 rows in order, one POCSAG control row and no pending or incomplete parts.

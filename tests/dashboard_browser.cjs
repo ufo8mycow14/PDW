@@ -56,7 +56,7 @@ async function checkLayout(page, width, colorScheme) {
 }
 
 async function checkCompactKeyboard(page) {
-    await page.setViewportSize({ width: 320, height: 200 });
+    if (page.viewportSize()) await page.setViewportSize({ width: 320, height: 200 });
     await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
     await page.locator('.skip').focus();
     await page.keyboard.press('Enter');
@@ -77,6 +77,47 @@ async function checkCompactKeyboard(page) {
     }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
     await page.emulateMedia({ forcedColors: 'none' });
+}
+
+async function checkChromeZoom(origin) {
+    const context = await chromium.launchPersistentContext('', {
+        executablePath: process.env.PDW_BROWSER, viewport: null,
+        args: ['--window-size=1296,895', '--force-device-scale-factor=1']
+    });
+    try {
+        context.setDefaultTimeout(5000);
+        const settings = context.pages()[0];
+        await settings.goto('chrome://settings/appearance');
+        await settings.locator('#zoomLevel').selectOption('4');
+        const page = await context.newPage();
+        const message = 'W'.repeat(4095);
+        const events = Array.from({ length: 50 }, (_, index) => fixture(index));
+        events[0].message = message;
+        await page.route('**/api/v1/messages?*', route => route.fulfill({
+            json: { version: 1, total: 56, offset: 0, events }
+        }));
+        await page.goto(origin);
+        await page.getByText(message, { exact: true }).waitFor();
+        assert.deepEqual(await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio, visualViewport.scale]),
+            [320, 200, 4, 1]);
+        await checkCompactKeyboard(page);
+        await page.emulateMedia({ forcedColors: 'active' });
+        await page.locator('#pause').click();
+        assert.equal(await page.locator('#mode').innerText(), 'Paused');
+        const reload = page.waitForRequest(request => new URL(request.url()).searchParams.get('protocol') === 'FLEX');
+        await page.locator('#protocol').selectOption('FLEX');
+        await reload;
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+        await page.locator('#privacy').click();
+        assert.equal(await page.getByRole('table').count(), 0);
+        assert.equal(await page.locator('#rows tr').count(), 0);
+        await page.getByRole('button', { name: 'Show screen' }).click();
+        await page.getByText(message, { exact: true }).waitFor();
+        assert.equal(await page.locator('#protocol').inputValue(), 'FLEX');
+        console.log('400% Chrome zoom, forced colours, 4095-character message and keyboard controls passed');
+    } finally {
+        await context.close();
+    }
 }
 
 async function check(browser, origin) {
@@ -236,7 +277,9 @@ async function run() {
         const [port] = await Promise.race([once(lines, 'line'), exited.then(() => [])]);
         assert.match(port, /^49\d{3}$/);
         browser = await chromium.launch({ executablePath: process.env.PDW_BROWSER });
-        await check(browser, `http://127.0.0.1:${port}`);
+        const origin = `http://127.0.0.1:${port}`;
+        if (process.env.PDW_CHROME_ZOOM === '1') await checkChromeZoom(origin);
+        await check(browser, origin);
     } finally {
         server.stdin.end();
         if (browser) await browser.close();

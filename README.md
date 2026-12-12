@@ -68,7 +68,8 @@ To join FLEX headers, open **Settings > Display > View and columns** and enable
 the other recipient's copy. [Timing, limits and troubleshooting](docs/FLEX_FRAGMENTS.md).
 
 **View > Reception details** separates recovered adjacent frames from recovered
-bursts. **Block headers** counts damaged headers and the subset recovered
+bursts. The next line shows how many adjacent recoveries also needed frame
+information correction. **Block headers** counts damaged headers and the subset recovered
 from independently checked frames. **FLEX alpha checksum** shows how many
 received fragments passed, including unique repairs of one or two damaged
 words. A failed text repair stays incomplete rather than creating a plausible
@@ -109,7 +110,11 @@ flowchart LR
     Legacy[Serial and legacy inputs] --> Decode
     Decode -->|Damaged FLEX-1600 block| Block[Unique header plus independent vector and text checks]
     Block -->|Verified| Integrity[Fragment checksum and bounded repair]
+    Decode -->|Weak adjacent sync| Predict[Check timing, frame number and error budget]
+    Predict -->|Verified FLEX alpha| Integrity
     Decode -->|Eligible FLEX alpha| Integrity
+    Decode -->|Clipped FLEX body| Incomplete[Mark incomplete]
+    Incomplete --> Route
     Integrity -->|Unambiguous| Join[Optional FLEX and numbered text assembly]
     Integrity -->|Ambiguous or unrepaired body| Route[Filters and routing]
     Decode -->|Other messages| Join

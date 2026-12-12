@@ -100,6 +100,15 @@ checks visible focus and 44-pixel targets, and checks the skip destination.
 The covered state excludes the skip link, table and search field. This
 viewport exercises reflow, not the browser's actual zoom control.
 
+For the separate Windows Chrome zoom check, set `PDW_CHROME_ZOOM=1` when
+running `tests/dashboard_browser.cjs`. The check uses a disposable browser
+profile and the Chrome Appearance setting, not a CSS transform. On 12 December
+2026 both native dashboard fixtures passed in Chrome 159 at 400% (320 by 200
+CSS pixels, device pixel ratio 4, visual viewport scale 1). Forced colours,
+keyboard focus, a 4,095-character unbroken message, filtering, Pause and
+Hide/Show passed. This does not test native Windows contrast themes, a screen
+reader or physical receiver activity.
+
 - [ ] Confirm the painted Settings version and **About me** layout are legible.
 - [ ] At standard and high DPI, verify the dashboard setup steps and status
   are fully visible. Verify Open dashboard remains unavailable until the
@@ -108,8 +117,9 @@ viewport exercises reflow, not the browser's actual zoom control.
   returns focus to Search. Confirm the status is announced on database error.
 - [ ] With a screen reader, navigate the desktop table and narrow cards.
   Check focus and announcements while paging, pausing and hiding the feed.
-- [ ] At 400% zoom and in forced colours, verify long unbroken messages,
-  filters and keyboard focus. Confirm pausing and hiding do not affect capture.
+- [x] At 400% zoom and in forced colours, verify long unbroken messages,
+  filters and keyboard focus in the Windows Chrome fixture.
+- [ ] Confirm pausing and hiding do not affect physical capture.
 
 ## Predecessor automated and static evidence
 

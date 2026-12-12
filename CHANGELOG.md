@@ -4,6 +4,8 @@
 
 **12 December 2026 — source candidate, not a signed release**
 
+- `fix(flex)`: recover a correctable frame information word alongside weak sync at exact predicted timing. Count these recoveries separately. Keep clipped bodies out of both join queues and reject payloads overlapping control words.
+- `test(dashboard)`: exercise 400% browser zoom, long text, forced colours, keyboard focus, filters and privacy in a temporary Chrome profile.
 - `fix(flex)`: recover a uniquely verified damaged FLEX-1600 block header and jointly check up to two damaged words per alpha fragment. Keep ambiguous or unrepaired text out of assembly. Show checksum coverage and block recoveries in Reception details.
 - `fix(review)`: search a whole message across explicit line breaks and labels. Keep the original multiline preview and omit cut-off results.
 - `fix(accessibility)`: retain native button roles for monitor and Settings actions, show the Search shortcut in its label, keep compact dashboard keyboard focus visible and hide the skip link when the screen is covered.

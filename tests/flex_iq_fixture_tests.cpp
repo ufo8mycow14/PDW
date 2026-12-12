@@ -560,6 +560,29 @@ void CheckPairedDamage() {
             "Unrecoverable payload damage must not be presented as a good joined row");
     }
 }
+void CheckInvalidAlphaExtents() {
+    for (const bool longAddress:{false,true}) for (const bool continued:{false,true}) {
+        ResetFixture(5);
+        compareFixture=false;
+        Profile.flexFragmentReassemblyEnabled=true;
+        const int vector=longAddress?3:2;
+        const int header=longAddress?4:86;
+        const unsigned body=longAddress?87u:86u;
+        phase_A.frame[0]=WithChecksum(static_cast<unsigned>(vector)<<10);
+        phase_A.frame[1]=longAddress?123:32768+123456;
+        if (longAddress) phase_A.frame[2]=0x1ffffe;
+        phase_A.frame[vector]=WithChecksum((MODE_ALPHA<<4)|(body<<7)|(3u<<14));
+        phase_A.frame[header]=(3u<<11)|(continued?1u<<10:0u);
+        phase_A.frame[87]=('O'<<7)|('K'<<14);
+        phase_A.showframe(1,vector);
+        Require(displayedMessages.size()==1 && displayedMessages.front()=="OK" && incompleteRows==1 &&
+            !g_flexFragmentReassembler.ActiveCount(),"Text clipped at the frame boundary must bypass both join queues");
+        phase_A.frame[vector]=WithChecksum((MODE_ALPHA<<4)|(static_cast<unsigned>(vector)<<7)|(3u<<14));
+        phase_A.showframe(1,vector);
+        Require(displayedMessages.size()==1 && !g_flexFragmentReassembler.ActiveCount(),
+            "A vector pointing into its own control area must not emit text or hold a fragment");
+    }
+}
 void CheckDamagedBlockHeader() {
     ResetFixture(5);
     const auto original=MessageFrame(0);
@@ -616,6 +639,7 @@ void CheckDamagedFragmentWords() {
     CheckEveryTriple();
     CheckPairedDamage();
     CheckDamagedBlockHeader();
+    CheckInvalidAlphaExtents();
     for (bool paired:{false,true}) for (unsigned damagedWord:{4u,3u}) for (int damagedPart:{0,1}) {
         ResetFixture(5);
         compareFixture=false;
@@ -645,7 +669,11 @@ std::vector<unsigned char> AdjacentIq() {
         if (part==0) { DamageCodeword(symbols,256,4); DamageCodeword(symbols,256,5); }
         if (part==1) { DamageCodeword(symbols,32,3); DamageCodeword(symbols,32,4); }
         if (part==2) DamageCodeword(symbols,32,0);
-        if (part==0) for (int bit=0;bit<16;++bit) symbols[320+bit]=((0x5939u>>(15-bit))&1)?0:3;
+        if (part<2) {
+            const size_t sync=part?32:256;
+            for (int bit=0;bit<16;++bit) symbols[sync+64+bit]=((0x5939u>>(15-bit))&1)?0:3;
+            if (part==1) for (int bit:{9,22}) symbols[sync+80+bit]^=3;
+        }
         stream.insert(stream.end(),symbols.begin(),symbols.end());
     }
     for (int index=0;index<128;++index) stream.push_back((index % 2) ? 0 : 3);
@@ -731,6 +759,61 @@ void CheckSplitAccuracy() {
             !g_flexFragmentReassembler.ActiveCount(),"Damaged-header stress case did not deliver a single exact message");
     }
     std::cout<<"1024/1024 exact synthetic FLEX joins; 0/1024 invalid headers accepted"<<std::endl;
+    nativeSplitFixture=false;
+    fragmentFixture=false;
+    messageFixture=false;
+}
+void CheckDamagedFrameInformation() {
+    messageFixture=true;
+    fragmentFixture=true;
+    nativeSplitFixture=true;
+    const auto start=AdjacentFrame(0,14,127,0);
+    const auto tail=AdjacentFrame(1,0,0,4);
+    unsigned recovered=0, rejected=0;
+    const auto check=[&](unsigned first,unsigned second,bool inverted,unsigned fault) {
+        ResetFixture(5);
+        compareFixture=false;
+        Profile.flexFragmentReassemblyEnabled=true;
+        auto prefix=start;
+        auto symbols=tail;
+        if (fault==1) prefix[256+80]^=3;
+        if (fault==2) symbols=AdjacentFrame(1,0,1,4);
+        if (fault==3) symbols=AdjacentFrame(1,0,0,4,1);
+        if (fault==4) symbols=AdjacentFrame(1,0,0,6);
+        const size_t sync=fault==3?33:32;
+        for (int bit=0;bit<16;++bit) symbols[sync+64+bit]=((0x5939u>>(15-bit))&1)?0:3;
+        if (fault==5) symbols[sync+64]^=3;
+        if (fault==6) symbols[sync+103]^=3;
+        if (fault==7) {
+            const auto invalid=Codeword((WithChecksum(0)^1u)^0x1fffffu);
+            for (unsigned bit=0;bit<32;++bit) symbols[sync+80+bit]=invalid[bit]?0:3;
+        }
+        symbols[sync+80+first]^=3;
+        if (first!=second) symbols[sync+80+second]^=3;
+        for (int symbol:prefix) frame_flex(static_cast<char>(symbol));
+        for (size_t index=0;index<symbols.size();++index) {
+            const bool flip=inverted && (fault || index<sync+112);
+            frame_flex(static_cast<char>(flip?symbols[index]^3:symbols[index]));
+        }
+        if (fault) {
+            Require(headers==1 && Profile.invert && displayedMessages.empty() &&
+                g_flexFragmentReassembler.ActiveCount()==1 && !bFlexActive,
+                "Unverified frame information must not commit a continuation or switch polarity");
+            ++rejected;
+        } else {
+            Require(headers==2 && Profile.invert!=inverted && errorsByCount[first==second?1:2]==1 &&
+                !errorsByCount[3] && !flexContinuity.VerifiedInfo() && displayedMessages.size()==1 &&
+                displayedMessages.front()=="SYNTHETIC FLEX COMPLETE" && !g_flexFragmentReassembler.ActiveCount(),
+                "Correctable frame information and a damaged sync split a verified adjacent continuation");
+            ++recovered;
+        }
+    };
+    for (bool inverted:{false,true}) {
+        for (unsigned first=0;first<32;++first) for (unsigned second=first;second<32;++second)
+            check(first,second,inverted,0);
+        for (unsigned fault=1;fault<=7;++fault) check(1,13,inverted,fault);
+    }
+    std::cout<<"Adjacent frame information: "<<recovered<<" exact, "<<rejected<<" rejected controls"<<std::endl;
     nativeSplitFixture=false;
     fragmentFixture=false;
     messageFixture=false;
@@ -1072,7 +1155,7 @@ int main(int argc,char** argv) {
         if (argc==2 && std::string(argv[1])=="--stream-boundaries") { CheckStreamBoundaries(); return 0; }
         if (argc==2 && std::string(argv[1])=="--fragment-integrity") { CheckDamagedFragmentWords(); return 0; }
         if (argc==2 && std::string(argv[1])=="--consecutive-frames") {
-            CheckConsecutiveSplitFrames(); CheckIsolatedSplitFrames(); CheckSplitAccuracy(); return 0;
+            CheckConsecutiveSplitFrames(); CheckIsolatedSplitFrames(); CheckSplitAccuracy(); CheckDamagedFrameInformation(); return 0;
         }
         messageFixture=true;
         std::cout<<"FLEX 1600 two-level payload with bounded edge jitter"<<std::endl;

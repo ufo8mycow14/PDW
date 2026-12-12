@@ -17,7 +17,7 @@ inline bool ValidControlWord(long word)
 struct ReceptionCounters
 {
 	std::atomic<unsigned long> frames{0}, discontinuities{0}, recoveredSync{0}, badFrameInfo{0};
-	std::atomic<unsigned long> weakSync{0}, recoveredBurst{0}, recoveredBlocks{0};
+	std::atomic<unsigned long> weakSync{0}, recoveredBurst{0}, recoveredBlocks{0}, correctedAdjacent{0};
 	std::atomic<unsigned long> kMatched{0}, kRepaired{0}, kFailed{0};
 	std::atomic<unsigned long> badBlocks{0}, badVectors{0}, badAddresses{0}, badHeaders{0};
 	std::atomic<unsigned long> starts{0}, continuations{0}, completed{0}, conflicts{0}, duplicates{0};
@@ -87,13 +87,15 @@ public:
 		return true;
 	}
 
-	bool VerifyNext(const unsigned short (&words)[4], const unsigned int* parityMasks, char* output, bool& inverted)
+	bool VerifyNext(const unsigned short (&words)[4], const unsigned int (&parityMasks)[25],
+		const unsigned int (&corrections)[1025], char* output, bool& inverted)
 	{
 		if (countdown_ != 1) return false;
 		countdown_ = 0;
+		const unsigned int extended = words[1] ^ (inverted_ ? 0xa6c6u : 0x5939u);
 		if (!adjacent_)
 		{
-			unsigned int difference = words[1] ^ (inverted_ ? 0xa6c6u : 0x5939u);
+			unsigned int difference = extended;
 			int errors = 0;
 			while (difference) { difference &= difference - 1; ++errors; }
 			if (errors > 2 || errors + syncErrors_ > 6) return false;
@@ -109,12 +111,26 @@ public:
 			if (bit) check ^= parityMasks[index];
 			else info |= 1u << index;
 		}
+		const unsigned syndrome = check ^ ((raw >> 1) & 1023u);
+		if (syndrome || parity)
+		{
+			if (!adjacent_ || !verifiedInfo_ || extended || elapsed_ != frameSymbols + infoDelay) return false;
+			const unsigned entry = syndrome ? corrections[syndrome] : 0;
+			if (syndrome && !entry) return false;
+			const unsigned errors = entry >> 12;
+			const unsigned total = errors + (parity ^ (errors & 1u));
+			if (total > 2 || total + static_cast<unsigned>(syncErrors_) > 6) return false;
+			const unsigned first = entry & 31u, second = (entry >> 5) & 31u;
+			if (entry && first < 21) info ^= 1u << first;
+			if (entry && second < 21) info ^= 1u << second;
+		}
 		const int number = static_cast<int>(((info >> 4) & 15u) * 128u + ((info >> 8) & 127u));
-		if (parity || check != ((raw >> 1) & 1023u) || number >= 15 * 128 || !ValidControlWord(info)) return false;
+		if (number >= 15 * 128 || !ValidControlWord(info)) return false;
 		if (adjacent_ && number != expected_) return false;
 		inverted = inverted_;
 		for (unsigned int index = 0; index < 32; ++index)
 			output[index] = static_cast<char>((raw >> (31 - index)) & 1u);
+		if (syndrome || parity) ++Reception().correctedAdjacent;
 		if (adjacent_) ++Reception().recoveredSync;
 		else ++Reception().recoveredBurst;
 		return true;

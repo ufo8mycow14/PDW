@@ -84,6 +84,23 @@ Both incremental MSVC `/analyze` builds reported 15 C6244, five C6246 and
 clock-API advisories remain in the surrounding legacy code. An incremental
 analysis does not establish that unrelated code has become warning-free.
 
+### Adjacent frame information and clipped bodies
+
+On `5949220`, a weak sync and a single correctable bit in the following
+frame information lost an otherwise exact continuation. The verifier now
+previews the existing BCH correction table without mutating the input or
+polarity. The normal decoder counts the actual corrections. On both targets,
+1,056/1,056 synthetic rollover cases delivered one exact message and 14/14
+invalid controls were withheld. The independent 1,024-pair and 1,024-negative
+matrix also passed. These are deterministic fixtures, not a reception rate.
+
+The decoder also previously accepted a clipped vector as a complete message.
+Short and long addresses now have tests for a standalone and a continued
+message ending past word 87. The readable prefix is incomplete; a pointer
+into the control area emits no text. The native IQ replay requires exactly
+one adjacent correction as well as both existing text repairs and a separate
+block recovery. These changes add no new persistent data or network path.
+
 ### Defensive review by OWASP Top 10:2025 category
 
 The [OWASP categories](https://owasp.org/Top10/2025/) organise the review;

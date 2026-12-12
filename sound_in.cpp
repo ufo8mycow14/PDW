@@ -768,7 +768,8 @@ void PublishReceiverHealthIfRequested()
 			"\"badBlocks\":%lu,\"recoveredBlocks\":%lu,\"badVectors\":%lu,\"badAddresses\":%lu,\"badHeaders\":%lu,"
 			"\"flexStarts\":%lu,\"flexTails\":%lu,\"flexCompleted\":%lu,\"flexConflicts\":%lu,"
 			"\"flexDuplicates\":%lu,\"flexPending\":%lu,\"textPending\":%lu,"
-			"\"weakSync\":%lu,\"recoveredBurst\":%lu,\"kMatched\":%lu,\"kRepaired\":%lu,\"kFailed\":%lu}",
+			"\"weakSync\":%lu,\"recoveredBurst\":%lu,\"correctedAdjacent\":%lu,"
+			"\"kMatched\":%lu,\"kRepaired\":%lu,\"kFailed\":%lu}",
 			GetCurrentProcessId(), g_modernCaptureKind, bCapturing ? 1 : 0, bPauseFlag ? 1 : 0,
 			iq ? 1 : 0, iq ? now - iq : 0, worker.running ? 1 : 0,
 			worker.quarantined || g_modernCaptureQuarantined ? 1 : 0,
@@ -789,7 +790,7 @@ void PublishReceiverHealthIfRequested()
 			counts.badBlocks.load(), counts.recoveredBlocks.load(), counts.badVectors.load(), counts.badAddresses.load(), counts.badHeaders.load(),
 			counts.starts.load(), counts.continuations.load(), counts.completed.load(), counts.conflicts.load(),
 			counts.duplicates.load(), counts.pending.load(), counts.pendingText.load(),
-			counts.weakSync.load(), counts.recoveredBurst.load(), counts.kMatched.load(),
+			counts.weakSync.load(), counts.recoveredBurst.load(), counts.correctedAdjacent.load(), counts.kMatched.load(),
 			counts.kRepaired.load(), counts.kFailed.load());
 		InterlockedExchange(stamp, written > 0 && static_cast<DWORD>(written) < capacity - sizeof(LONG) ? static_cast<LONG>(sequence) : 0);
 		UnmapViewOfFile(view);

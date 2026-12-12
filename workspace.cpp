@@ -58,6 +58,7 @@ namespace
 			"FLEX reception\r\n"
 			"%lu frame numbers read   /   %lu sequence changes\r\n"
 			"%lu weak syncs   /   recovered: %lu adjacent, %lu separate bursts\r\n"
+			"Adjacent recoveries needing frame information correction: %lu\r\n"
 			"Alpha fragment checks: %lu matched, %lu repaired, %lu failed\r\n"
 			"Block headers: %lu initially unreadable, %lu recovered\r\n"
 			"Unreadable: %lu frame info, %lu vectors, %lu addresses, %lu headers\r\n"
@@ -68,7 +69,7 @@ namespace
 			signal.acceptedDecodeRows, signal.joinedRows, signal.incompleteRows,
 			counts.pending.load(), counts.pendingText.load(), checks, signal.flexPrefixes, signal.unmatchedContinuations,
 			signal.numberedParts, counts.frames.load(), counts.discontinuities.load(), counts.weakSync.load(),
-			counts.recoveredSync.load(), counts.recoveredBurst.load(),
+			counts.recoveredSync.load(), counts.recoveredBurst.load(), counts.correctedAdjacent.load(),
 			matched, repaired, failed,
 			counts.badBlocks.load(), counts.recoveredBlocks.load(),
 			counts.badFrameInfo.load(), counts.badVectors.load(), counts.badAddresses.load(),

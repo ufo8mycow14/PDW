@@ -512,10 +512,19 @@ void FLEX::showframe(int asa, int vsa)
 				w2 = w1 >> 7;
 				w1 = w1 & 0x7f;
 				w2 = (w2 & 0x7f) + w1 - (bLongAddress ? 2 : 1);
-				const bool withinFrame = w2 <= 87 && w1 >= vsa + (vsa - asa);
-				if (w1 <= 0 || w1 >= 88) { if (bLongAddress) j++; continue; }
-				if (w2 > 87) w2 = 87;
-				if (w1 > w2) { if (bLongAddress) j++; continue; }
+				const int firstBody = vsa + (vsa - asa);
+				if (w1 < firstBody || w1 >= 88 || w2 < w1 + (bLongAddress ? 0 : 1))
+				{
+					++pdw::flex::Reception().badVectors;
+					if (bLongAddress) ++j;
+					continue;
+				}
+				if (w2 > 87)
+				{
+					++pdw::flex::Reception().badVectors;
+					unreliableAlpha = true;
+					w2 = 87;
+				}
 
 				show_address(frame[j], frame[j+1], bLongAddress);	// show address
 				show_phase_speed(vt);
@@ -524,7 +533,7 @@ void FLEX::showframe(int asa, int vsa)
 				// if != 3 then this is a continued message
 				const int headerIndex = bLongAddress ? vb + 1 : w1++;
 				pdw::flex::FragmentCheck check;
-				if (vt == MODE_ALPHA && withinFrame && !Profile.FlexGroupMode && !bFLEX_groupmessage &&
+				if (vt == MODE_ALPHA && !unreliableAlpha && !Profile.FlexGroupMode && !bFLEX_groupmessage &&
 					strchr(Current_MSG[MSG_CAPCODE], '?') == NULL)
 				{
 					check = pdw::flex::CheckAlphaFragment(frame, damagedWords, headerIndex, w1, w2, ecs);
@@ -904,7 +913,8 @@ void FLEX::showframe(int asa, int vsa)
 					(pdw::flex::ShouldHoldOriginalFragment(flexFragmentResult.status) ||
 					 flexFragmentResult.heldInBuffer);
 				if (suppressOriginalFlex) SuppressCurrentMessage();
-				else if (unreliableAlpha || rawFragment >= 0 || flexFragmentResult.status == pdw::flex::FRAGMENT_CONFLICT ||
+				else if (unreliableAlpha) ShowIncompleteFlexMessage(-1);
+				else if (rawFragment >= 0 || flexFragmentResult.status == pdw::flex::FRAGMENT_CONFLICT ||
 					flexFragmentResult.status == pdw::flex::FRAGMENT_CAPACITY_REACHED) ShowIncompleteFlexMessage(rawFragment);
 				else ShowMessage();
 				if (bFlexAssembledCopyReady)
@@ -1119,7 +1129,7 @@ void FLEX::showwordhex(int wordnum)
 
 void frame_flex(char gin)
 {
-	extern unsigned int ecs[25];
+	extern unsigned int ecs[25], bch[1025];
 	flexContinuity.Advance();
 	int cer, i, nh, j, reflex_flag=0;
 	auto& slr = flexSyncWords;
@@ -1168,7 +1178,7 @@ void frame_flex(char gin)
 		const int centreErrors = invertedCandidate ? 32 - nh : nh;
 		const bool track = !flex_bc && Profile.flex_1600 && !bFlexActive;
 		bool invertRecovered = false;
-		const bool recovered = track && flexContinuity.VerifyNext(slr, ecs, ob, invertRecovered);
+		const bool recovered = track && flexContinuity.VerifyNext(slr, ecs, bch, ob, invertRecovered);
 		const int firstWord = slr[0] ^ (invertedCandidate ? 0xFFFF : 0);
 		const int lastWord = slr[3] ^ (invertedCandidate ? 0xFFFF : 0);
 		if (track && !recovered && centreErrors <= 6 && flexContinuity.Consider(centreErrors +
