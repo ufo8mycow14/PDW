@@ -29,6 +29,7 @@
 #include "utils\debug.h"
 #include "utils\audio_signal_core.h"
 #include "utils\flex_fragment_reassembly_core.h"
+#include "utils\flex_fragment_integrity.h"
 #include "utils\flex_frame_tracking.h"
 
 #define min(a,b) (((a) < (b)) ? (a) : (b))
@@ -431,6 +432,7 @@ void FLEX::FlexTIME()
 // Each address field is then processed according to the information in the vector field.
 void FLEX::showframe(int asa, int vsa)
 {
+	extern unsigned int ecs[25];
 	int vb, vt, tt, w1, w2, j, k, l, m, n=0, i, c=0;
 	long int cc, cc2, cc3, fragmentHeader=0;
 	bool bLongAddress=false, bXsumError=false, bFlexAssembledCopyReady=false;
@@ -465,6 +467,7 @@ void FLEX::showframe(int asa, int vsa)
 			flexFragmentResult = pdw::flex::FragmentResult();
 			fragmentHeader = 0;
 			int rawFragment = -1;
+			bool ambiguousAlpha = false;
 			iContinuationFlag = 0;
 			cc2 = frame[j] & 0x1fffffl;	// Check if this can be the low part of a long address
 
@@ -509,6 +512,7 @@ void FLEX::showframe(int asa, int vsa)
 				w2 = w1 >> 7;
 				w1 = w1 & 0x7f;
 				w2 = (w2 & 0x7f) + w1 - (bLongAddress ? 2 : 1);
+				const bool withinFrame = w2 <= 87 && w1 >= vsa + (vsa - asa);
 				if (w1 <= 0 || w1 >= 88) { if (bLongAddress) j++; continue; }
 				if (w2 > 87) w2 = 87;
 				if (w1 > w2) { if (bLongAddress) j++; continue; }
@@ -518,20 +522,22 @@ void FLEX::showframe(int asa, int vsa)
 
 				// get message fragment number (bits 11 and 12) from first header word
 				// if != 3 then this is a continued message
-				if (!bLongAddress)
+				const int headerIndex = bLongAddress ? vb + 1 : w1++;
+				pdw::flex::FragmentCheck check;
+				if (vt == MODE_ALPHA && withinFrame && !Profile.FlexGroupMode && !bFLEX_groupmessage &&
+					strchr(Current_MSG[MSG_CAPCODE], '?') == NULL)
 				{
-					fragmentHeader = frame[w1];
-					iFragmentNumber = (int) (fragmentHeader >> 11) & 0x03;
-					iContinuationFlag = (int) (fragmentHeader >> 10) & 0x01;
-					w1++;
+					check = pdw::flex::CheckAlphaFragment(frame, damagedWords, headerIndex, w1, w2, ecs);
+					ambiguousAlpha = check.result == pdw::flex::CheckResult::Ambiguous;
+					auto& counters = pdw::flex::Reception();
+					if (check.result == pdw::flex::CheckResult::Matched) ++counters.kMatched;
+					else if (check.result == pdw::flex::CheckResult::Repaired) ++counters.kRepaired;
+					else if (check.result != pdw::flex::CheckResult::Unchecked) ++counters.kFailed;
 				}
-				else
-				{
-					fragmentHeader = frame[vb+1];
-					iFragmentNumber = (int) (fragmentHeader >> 11) & 0x03;
-					iContinuationFlag = (int) (fragmentHeader >> 10) & 0x01;
-				}
-				const bool reassemblyEligible = Profile.flexFragmentReassemblyEnabled &&
+				fragmentHeader = check.Read(frame, headerIndex);
+				iFragmentNumber = static_cast<int>((fragmentHeader >> 11) & 3);
+				iContinuationFlag = static_cast<int>((fragmentHeader >> 10) & 1);
+				const bool reassemblyEligible = Profile.flexFragmentReassemblyEnabled && !ambiguousAlpha &&
 					!Profile.FlexGroupMode && !bFLEX_groupmessage && capcode >= 0 &&
 					(capcode < 2029568 || capcode > 2029583) &&
 					strchr(Current_MSG[MSG_CAPCODE], '?') == NULL;
@@ -572,8 +578,9 @@ void FLEX::showframe(int asa, int vsa)
 
 				for (k=w1; k<=w2; k++)				// dump all message characters onto screen
 				{
-					const bool wordClean = frame[k] <= 0x3fffffl;
-					if (wordClean && (frame[k] & 0x1fffffl) == 0x1fffffl) break;
+					const long payload = check.Read(frame, k);
+					const bool wordClean = payload <= 0x3fffffl;
+					if (wordClean && (payload & 0x1fffffl) == 0x1fffffl) break;
 					bool hasCleanWordAfter = false;
 					if (!wordClean)
 					{
@@ -595,7 +602,7 @@ void FLEX::showframe(int asa, int vsa)
 					// skip over header info (depends on fragment number)
 					if (vt == MODE_SECURE || k > w1 || iFragmentNumber != 0x03)
 					{
-						c = (int) frame[k] & 0x7fl;
+						c = (int) payload & 0x7fl;
 						if ((c == 0x03 || c == 0x00) && stopOnTerminator) break;
 						if (c != 0x03 && c != 0x00)
 						{
@@ -605,7 +612,7 @@ void FLEX::showframe(int asa, int vsa)
 						}
 					}
 
-					cc = (long) frame[k] >> 7;
+					cc = payload >> 7;
 					c = (int) cc & 0x7fl;
 					if ((c == 0x03 || c == 0x00) && stopOnTerminator) break;
 
@@ -616,7 +623,7 @@ void FLEX::showframe(int asa, int vsa)
 						daily_char [flex_speed][STAT_ALPHA]++;
 					}
 
-					cc = (long) frame[k] >> 14;
+					cc = payload >> 14;
 					c = (int) cc & 0x7fl;
 					if ((c == 0x03 || c == 0x00) && stopOnTerminator) break;
 
@@ -892,7 +899,7 @@ void FLEX::showframe(int asa, int vsa)
 					(pdw::flex::ShouldHoldOriginalFragment(flexFragmentResult.status) ||
 					 flexFragmentResult.heldInBuffer);
 				if (suppressOriginalFlex) SuppressCurrentMessage();
-				else if (rawFragment >= 0 || flexFragmentResult.status == pdw::flex::FRAGMENT_CONFLICT ||
+				else if (ambiguousAlpha || rawFragment >= 0 || flexFragmentResult.status == pdw::flex::FRAGMENT_CONFLICT ||
 					flexFragmentResult.status == pdw::flex::FRAGMENT_CAPACITY_REACHED) ShowIncompleteFlexMessage(rawFragment);
 				else ShowMessage();
 				if (bFlexAssembledCopyReady)
@@ -925,6 +932,7 @@ void FLEX::showblock(int blknum)
 	if (blknum == 0)
 	{
 		memset(frame, 0, sizeof(frame));
+		memset(damagedWords, 0, sizeof(damagedWords));
 	}
 
 	for (int i=0; i<8; i++)	// format 32 bit frame into output buffer to do error correction
@@ -959,7 +967,17 @@ void FLEX::showblock(int blknum)
 			if (ob[j] == 0) cc ^= 0x100000l;
 		}
 
-		if (err == 3) cc ^= 0x400000l; // flag uncorrectable errors
+		if (err == 3)
+		{
+			cc |= 0x400000l;
+			if (k >= 0 && k < 88)
+			{
+				unsigned raw = 0;
+				for (unsigned bit = 0; bit < 32; ++bit)
+					if (block[8 * bit + i]) raw |= 1u << bit;
+				damagedWords[k] = raw;
+			}
+		}
 
 		if (k >= 0 && k < 200) frame[k] = cc;
 	}

@@ -1,5 +1,15 @@
 # PDW v6.0.0 2026 Release handover
 
+## FLEX text integrity — 12 December 2026
+
+The previous native decoder could return one joined row with altered text.
+Run `flex-fragment-integrity` on both targets, then `receiver-native-frame-recovery`
+through the application. The first test requires a delayed pair to match
+exactly even when one of its headers or text words is damaged. The second
+requires both sync recovery and checksum repair, not just a row count.
+Compare [fragment checks](docs/FLEX_FRAGMENTS.md#checking-the-text-not-just-the-join)
+separately from completed chains, display filtering and dropped audio.
+
 ## Independent bursts and daily test builds — 12 December 2026
 
 The direct-symbol test reproduced two clipping faults at word 87. A new

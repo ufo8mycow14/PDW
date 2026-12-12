@@ -4,6 +4,7 @@
 
 **12 December 2026 — source candidate, not a signed release**
 
+- `fix(flex)`: use the alpha fragment checksum to repair a single damaged header or text word when only one three-bit solution fits. Keep ambiguous results incomplete. Show matched, repaired and failed checks in Reception details.
 - `fix(flex)`: recover damaged isolated and inverted FLEX-1600 headers with extended validation. Preserve the last word of long-address and numeric messages. Track continuation position separately from bitrate, and keep missing-part notices inline.
 - `feat(updates)`: add opt-in daily checks for verified owner pushes, protected same-architecture installation, file backup, restart and failure recovery. The CI channel is unsigned and off by default.
 

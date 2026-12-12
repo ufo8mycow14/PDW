@@ -48,6 +48,17 @@ The native modulated-IQ test separately verifies the original and inverted
 acquisition path through a mock device, decoder, event log and pane search.
 These measurements do not establish an on-air character error rate.
 
+### Fragment integrity follow-up
+
+The synthetic damaged-text case failed on `9d2afe4` despite the chain joining.
+The additional header `utils/flex_fragment_integrity.h` compares a bounded
+set of three-bit corrections against the complete vector checksum. It adds
+no dependency, output or persisted content. `flex-fragment-integrity` covers
+all three-bit combinations for two specified synthetic words. The header
+has 4,900 unique exact repairs and 60 ties; the text word has 4,821 exact
+repairs and 139 ties. All 199 ties must produce incomplete delivery with
+no active join. These are fixed test vectors, not a network error model.
+
 ### Defensive review by OWASP Top 10:2025 category
 
 The [OWASP categories](https://owasp.org/Top10/2025/) organise the review;

@@ -66,6 +66,33 @@ copy. Long-address vectors count the header held in the second vector word
 before limiting the payload to word 87. Short numeric messages can also use
 word 87, including when it is their only word.
 
+## Checking the text, not just the join
+
+**View > Reception details > Alpha fragment checks** counts individual FLEX
+alphanumeric vectors, before duplicate suppression and filtering. A message
+can span several fragments, and several recipients can reference the same
+words. These counts must not be divided by the number of displayed rows.
+
+- **Matched** (`kMatched`): after normal error correction, the ten-bit K
+  checksum matches the control word and the entire declared body, including
+  signature, terminators and padding.
+- **Repaired** (`kRepaired`): exactly one header or text word failed ordinary
+  correction. Only one three-bit change to that received 32-bit word satisfied
+  extended BCH, parity and the fragment checksum. PDW uses this result only
+  for that vector. The original failed BCH observation remains in the signal
+  counters. No address, length or vector is inferred from text.
+- **Failed** (`kFailed`): the checksum disagreed or there was no unique repair.
+  When multiple corrections fit, PDW passes the observed text through as
+  incomplete and does not put it in either assembly queue. A checksum mismatch
+  alone does not discard readable text or rewrite otherwise decodable words.
+
+PDW skips these checks for Group Mode, untrusted addresses, invalid extents,
+empty payloads and non-alpha vectors. The calculation follows
+[TI SPRA193 §2.4.1](https://www.ti.com/lit/ml/spra193/spra193.pdf#page=27).
+K is not cryptographic. Errors in multiple words, unsupported senders and
+checksum collisions can defeat it. A successful check cannot reveal a totally
+missed frame, validate a recipient or guarantee every character in a join.
+
 ## Sequence and limits
 
 The implementation uses the standard FLEX K/F/C header fields:
@@ -202,10 +229,15 @@ polarity, invalid frame information, disabled decoding and reset.
 It also runs 1,024 seeded two-frame trials at the symbol boundary and 1,024
 invalid-header controls. A valid case must yield the exact fixture once with
 no pending parts. A negative case must not produce a header or alter polarity.
+`flex-fragment-integrity` exhausts the 4,960 three-bit patterns in each of a
+synthetic header and a text word. It also checks delayed joins, the last
+padded word, non-contiguous long-address vectors, invalid extents, multiple
+bad words, even parity and the handling of ambiguous results by the decoder.
 `receiver-native-frame-recovery` feeds four modulated frames through the
-application, with a three-bit error in the initial sync and a four-bit error
-in the adjacent sync. It requires both recoveries, two exact joined rows in
-order, one POCSAG control row and no pending or incomplete parts.
+application, with a three-bit error in the initial sync, a four-bit error in
+the adjacent sync, and damaged text and continuation words. It requires both
+sync recoveries, two exact K repairs, two matched checks, two exact joined
+rows in order, one POCSAG control row and no pending or incomplete parts.
 Live-network acceptance still
 requires licensed, synthetic, or redacted recordings; private pager traffic
 must not be committed.

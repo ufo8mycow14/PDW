@@ -236,6 +236,10 @@ try {
                         $health.recoveredBurst -ne 1 -or $health.weakSync -ne 2)) {
                         throw 'FLEX 1600 did not recover both the isolated and adjacent damaged syncs.'
                     }
+                    $repairs = if ($AdjacentFrames) { 2 } else { 0 }
+                    if ($health.kRepaired -ne $repairs -or $health.kMatched -ne (4 - $repairs) -or $health.kFailed -ne 0) {
+                        throw 'FLEX fragment integrity and repair counts did not match the synthetic input.'
+                    }
                     & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -ReviewOnly -SplitMessages -WithFilters:([bool]$RoutingFixture)
                     Write-Output 'Native FLEX and reversed numbered halves joined exactly once in log, health counters and scrollback.'
                     continue

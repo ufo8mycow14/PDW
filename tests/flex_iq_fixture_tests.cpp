@@ -14,6 +14,7 @@
 #include "utils/rtl_signal_conditioner.h"
 #include "utils/decoder_audio_adapter.h"
 #include "utils/flex_fragment_reassembly_core.h"
+#include "utils/flex_fragment_integrity.h"
 #include "utils/flex_frame_tracking.h"
 
 // Native presentation, timers and unrelated protocol sinks are replaced here.
@@ -114,7 +115,9 @@ void ShowMessage() {
     }
     iMessageIndex=0;
 }
+unsigned incompleteRows=0;
 void ShowIncompleteFlexMessage(int) {
+    ++incompleteRows;
     if (Current_MSG[MSG_BITRATE][3]!='0') throw std::runtime_error("FLEX position corrupted the radio bitrate");
     ShowMessage();
 }
@@ -135,6 +138,7 @@ void AddAssignment(int,int,long) { throw std::runtime_error("Unexpected assignme
 void Check4_MissedGroupcalls() {}
 struct FLEX {
     char block[256]={}; unsigned char block_rel[256]={}; long frame[200]={};
+    unsigned int damagedWords[88]{};
     void showwordhex(int) {} void showword(int) {}
     void showframe(int a,int v) { if(messageFixture) DecodeMessage(a,v); }
     void DecodeMessage(int,int); void FlexTIME() {}
@@ -260,6 +264,11 @@ std::array<unsigned,88> MessageFrame(int phaseIndex) {
         ++word;
     }
     frame[2]=WithChecksum((MODE_ALPHA<<4)|(3u<<7)|((word-3)<<14));
+    unsigned check=1023;
+    for (unsigned index=3;index<word;++index) {
+        for (unsigned octet=0;octet<3;++octet) check-=(frame[index]>>(octet*8))&255u;
+    }
+    frame[3]|=check&1023u;
     return frame;
 }
 std::vector<int> Symbols(bool four, bool fast, bool timed, int firstPhase=0) {
@@ -303,6 +312,7 @@ void ResetFixture(int preset) {
     bReflex=bFlexActive=false; flex_speed=STAT_FLEX1600;
     phase_A=FLEX(); phase_B=FLEX(); phase_C=FLEX(); phase_D=FLEX();
     displayedMessages.clear(); displayedModes.clear(); iMessageIndex=0;
+    incompleteRows=0;
     std::memset(errorsByCount,0,sizeof(errorsByCount));
     headers=rawBitErrors=dataBitErrors=0; receivedWords=0; compareFixture=true;
     setupecc(); SetAudioConfig(preset); flex_reset(); Reset_ATB();
@@ -434,10 +444,99 @@ std::vector<int> AdjacentFrame(int part, unsigned cycle, unsigned frame, int dam
     for (int index=0;index<damage;++index) symbols[256+errors[index]]^=3;
     return std::vector<int>(symbols.begin()+(part?224-shift:0),symbols.end()-128);
 }
+void DamageCodeword(std::vector<int>& symbols,size_t sync,unsigned word) {
+    const size_t offset=sync+152+256*(word/8)+(word%8);
+    for (unsigned bit:{1u,10u,14u}) symbols.at(offset+8*bit)^=3;
+}
+void CheckEveryTriple() {
+    using pdw::flex::CheckAlphaFragment;
+    using pdw::flex::CheckResult;
+    ResetFixture(5);
+    const auto original=MessageFrame(0);
+    Profile.flexFragmentReassemblyEnabled=true;
+    const int last=2+static_cast<int>(original[2]>>14);
+    unsigned damaged[88]{};
+    long words[200]{};
+    std::copy(original.begin(),original.end(),words);
+    const auto inspect=[&]() {return CheckAlphaFragment(words,damaged,3,4,last,ecs);};
+    Require(inspect().result==CheckResult::Matched,"Clean alpha fragment failed the K check");
+    words[last]^=1;
+    Require(inspect().result==CheckResult::Failed,"K did not include the final padded word");
+    words[last]^=1;
+    for (int position:{3,4}) {
+        const auto code=Codeword(original[position]^0x1fffffu);
+        unsigned raw=0;
+        for (unsigned bit=0;bit<32;++bit) raw|=static_cast<unsigned>(code[bit])<<bit;
+        unsigned exact=0,ambiguous=0;
+        words[position]|=0x400000L;
+        for (unsigned low=0;low<30;++low) for (unsigned middle=low+1;middle<31;++middle)
+        for (unsigned high=middle+1;high<32;++high) {
+            damaged[position]=raw^(1u<<low)^(1u<<middle)^(1u<<high);
+            const auto check=inspect();
+            if (check.result==CheckResult::Ambiguous) {
+                ++ambiguous;
+                Require(check.position<0 && check.Read(words,position)==words[position],"Ambiguous repair leaked a candidate");
+                std::copy(original.begin(),original.end(),phase_A.frame);
+                phase_A.frame[position]=0x400000L|((~damaged[position])&0x1fffffu);
+                phase_A.damagedWords[position]=damaged[position];
+                const unsigned before=incompleteRows;
+                phase_A.showframe(1,2);
+                Require(incompleteRows==before+1 && !g_flexFragmentReassembler.ActiveCount(),
+                    "Ambiguous damage must stay incomplete and out of the join queue");
+            } else {
+                Require(check.result==CheckResult::Repaired && check.position==position &&
+                    check.Read(words,position)==static_cast<long>(original[position]),"Triple-bit repair changed the original");
+                ++exact;
+            }
+        }
+        std::cout<<(position==3?"Header: ":"Text: ")<<exact<<" exact, "<<ambiguous<<" ambiguous, 0 incorrect repairs"<<std::endl;
+        Require(exact+ambiguous==4960 && exact==(position==3?4900u:4821u),"Triple-bit recovery coverage changed");
+        damaged[position]=raw^15u;
+        Require(inspect().result==CheckResult::Failed,"Even-parity damage must not trigger triple-bit recovery");
+        damaged[position]=raw^7u;
+        words[last]|=0x400000L;
+        Require(inspect().result==CheckResult::Failed,"Two damaged words must not be guessed");
+        words[last]=original[last];
+        words[position]=original[position];
+    }
+    std::copy(words+4,words+last+1,words+87-(last-4));
+    Require(CheckAlphaFragment(words,damaged,3,87-(last-4),87,ecs).result==CheckResult::Matched,
+        "A long-address header must not include unrelated intervening words");
+    for (const auto& bounds:std::vector<std::array<int,3>>{{-1,4,5},{4,4,5},{3,5,4},{3,4,88}}) {
+        Require(CheckAlphaFragment(words,damaged,bounds[0],bounds[1],bounds[2],ecs).result==CheckResult::Unchecked,
+            "Invalid vector extents reached the repair routine");
+    }
+}
+void CheckDamagedFragmentWords() {
+    messageFixture=true;
+    fragmentFixture=true;
+    nativeSplitFixture=true;
+    CheckEveryTriple();
+    for (unsigned damagedWord:{4u,3u}) for (int damagedPart:{0,1}) {
+        ResetFixture(5);
+        compareFixture=false;
+        Profile.flexFragmentReassemblyEnabled=true;
+        for (int part=0;part<2;++part) {
+            fixtureClockMs=1000+part*30000;
+            auto symbols=AdjacentFrame(part,3,20+16*part,0);
+            if (part==damagedPart) DamageCodeword(symbols,part?32:256,damagedWord);
+            for (int symbol:symbols) frame_flex(static_cast<char>(symbol));
+        }
+        Require(errorsByCount[3]==1,"Expected one failed BCH codeword in the fragment pair");
+        Require(displayedMessages.size()==1 && displayedMessages.front()=="SYNTHETIC FLEX COMPLETE" &&
+            !g_flexFragmentReassembler.ActiveCount(),damagedWord==3?
+            "A damaged FLEX header split a delayed pair":"A damaged FLEX word corrupted the joined text");
+    }
+    nativeSplitFixture=false;
+    fragmentFixture=false;
+    messageFixture=false;
+}
 std::vector<unsigned char> AdjacentIq() {
     std::vector<int> stream;
     for (int part=0;part<4;++part) {
         auto symbols=AdjacentFrame(part,2,24u+part,part==0?3:part==1?4:0);
+        if (part==0) DamageCodeword(symbols,256,4);
+        if (part==1) DamageCodeword(symbols,32,3);
         if (part==0) for (int bit=0;bit<16;++bit) symbols[320+bit]=((0x5939u>>(15-bit))&1)?0:3;
         stream.insert(stream.end(),symbols.begin(),symbols.end());
     }
@@ -863,6 +962,7 @@ int main(int argc,char** argv) {
             return output?0:1;
         }
         if (argc==2 && std::string(argv[1])=="--stream-boundaries") { CheckStreamBoundaries(); return 0; }
+        if (argc==2 && std::string(argv[1])=="--fragment-integrity") { CheckDamagedFragmentWords(); return 0; }
         if (argc==2 && std::string(argv[1])=="--consecutive-frames") {
             CheckConsecutiveSplitFrames(); CheckIsolatedSplitFrames(); CheckSplitAccuracy(); return 0;
         }

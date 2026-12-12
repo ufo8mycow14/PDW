@@ -18,6 +18,7 @@ struct ReceptionCounters
 {
 	std::atomic<unsigned long> frames{0}, discontinuities{0}, recoveredSync{0}, badFrameInfo{0};
 	std::atomic<unsigned long> weakSync{0}, recoveredBurst{0};
+	std::atomic<unsigned long> kMatched{0}, kRepaired{0}, kFailed{0};
 	std::atomic<unsigned long> badBlocks{0}, badVectors{0}, badAddresses{0}, badHeaders{0};
 	std::atomic<unsigned long> starts{0}, continuations{0}, completed{0}, conflicts{0}, duplicates{0};
 	std::atomic<unsigned long> pending{0}, pendingText{0};

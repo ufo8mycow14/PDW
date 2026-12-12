@@ -67,7 +67,10 @@ To join FLEX headers, open **Settings > Display > View and columns** and enable
 `Part 1 of 2` is handled independently. A missing part cannot be recreated from
 the other recipient's copy. [Timing, limits and troubleshooting](docs/FLEX_FRAGMENTS.md).
 
-Reception details separates recovered adjacent frames from recovered bursts.
+**View > Reception details** separates recovered adjacent frames from recovered
+bursts. **Alpha fragment checks** shows how many FLEX text fragments matched
+their checksum, were repaired, or failed verification. Ambiguous repairs stay
+incomplete rather than creating a plausible but incorrect join.
 Missing endings, unpaired continuations and incomplete numbered messages stay
 visible inline. Signal quality is not the percentage of text decoded correctly.
 
@@ -102,13 +105,17 @@ flowchart LR
     Audio --> Worker[Bounded audio worker]
     Worker --> Decode[Native decoders]
     Legacy[Serial and legacy inputs] --> Decode
-    Decode --> Join[Optional FLEX and numbered text assembly]
-    Join -->|Original, joined or incomplete| Route[Filters and routing]
+    Decode -->|Eligible FLEX alpha| Integrity[Fragment checksum and bounded repair]
+    Integrity -->|Unambiguous| Join[Optional FLEX and numbered text assembly]
+    Integrity -->|Ambiguous| Route[Filters and routing]
+    Decode -->|Other messages| Join
+    Join -->|Original, joined or incomplete| Route
     Route --> Batch[Complete message block per destination]
     Batch --> Display[Newest-first circular pane storage]
     Display --> Snapshot[In-memory scrollback search]
     Worker --> Metrics[Content-free receiver metrics]
     Decode --> Metrics
+    Integrity --> Metrics
     Join --> Metrics
     Route --> Metrics
     Metrics --> Workspace[Responsive Win32 workspace]
