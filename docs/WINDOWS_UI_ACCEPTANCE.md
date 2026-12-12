@@ -12,6 +12,14 @@ screenshots or issue reports.
 
 ## v6 monitor and first run
 
+In **Reception details** verify that `Numbered messages` separates expired
+first and later parts from conflicts, resets and a full buffer. Refresh and
+scroll through the read-only summary to the note about sequence changes.
+`dashboard-window` reads the complete control rather than a 511-character
+prefix. The split fixture requires one completed numbered set and no queue
+drops. Check that the summary is still accessible under the privacy cover
+and contains no synthetic body or address.
+
 On 12 December 2026 the synthetic x64 and Win32 developer builds passed the
 view switch, cover, local search, title, About, Settings and nested History
 flows. Generated IQ produced two joined rows and a separate control row. The

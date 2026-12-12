@@ -46,6 +46,7 @@ struct FragmentObservation
 	const unsigned char* text;
 	const std::uint8_t* colors;
 	std::size_t length;
+	int alphaSum = -1;
 
 	FragmentObservation();
 };
@@ -98,6 +99,8 @@ public:
 	void Reset();
 	std::size_t ActiveCount() const;
 	bool HasPending(std::uint32_t address) const;
+	int VerifiedPrefix(std::uint32_t address, unsigned int messageNumber, unsigned int messageType,
+		unsigned int next, std::uint64_t nowMs) const;
 
 private:
 	struct Slot
@@ -108,6 +111,7 @@ private:
 		struct Part
 		{
 			bool present;
+			int alphaSum = -1;
 			unsigned int fragmentNumber;
 			bool continuation;
 			std::uint64_t observedAtMs;
@@ -128,6 +132,7 @@ private:
 		unsigned int messageType;
 		std::uint64_t observedAtMs;
 		bool hasStart;
+		int alphaSum = -1;
 		unsigned int nextExpectedFragment;
 		bool truncated;
 		std::string displayAddress;

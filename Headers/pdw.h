@@ -455,6 +455,7 @@ class FLEX
 				unsigned char block_rel[256];
 				long int frame[200];
 				unsigned int damagedWords[88]{};
+				bool correctedTwice[88]{};
 				char ppp;
 				FLEX();
 				~FLEX();

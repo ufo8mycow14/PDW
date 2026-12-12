@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory = $true)][int]$Port,
     [string]$FirstRun,
     [switch]$ReviewOnly,
+    [int]$SignatureRepairs = 0,
     [switch]$WithFilters,
     [switch]$SplitMessages
 )
@@ -130,7 +131,7 @@ public static class DashboardFixture {
 
     public static string Text(IntPtr dialog, int control) {
         IntPtr target = control == 0 ? dialog : GetDlgItem(dialog, control);
-        StringBuilder text = new StringBuilder(512);
+        StringBuilder text = new StringBuilder(control == 2232 ? 4096 : 512);
         IntPtr result;
         if (target == IntPtr.Zero || SendMessageTimeout(target, 0xD, new IntPtr(text.Capacity), text,
                 2, 1000, out result) == IntPtr.Zero) return String.Empty;
@@ -403,6 +404,11 @@ Assert-AccessibleControl $reception 2232 'Edit' 'Session snapshot*'
 if ($summary -match 'SYNTHETIC|123456' -or ($SplitMessages -and !$summary.Contains('2 joined   /   0 incomplete'))) { throw 'Reception details exposed data or miscounted joins' }
 if ($SplitMessages -and (!$summary.Contains('FLEX alpha checksum: 4 of 4 passed (100.0%)') -or !$summary.Contains('not missed transmissions'))) {
     throw 'Reception details must distinguish verified fragments from all transmissions.'
+}
+if (!$summary.Contains('not a count of lost messages.') -or !$summary.Contains('Message pointers:') -or
+    ($SplitMessages -and (!$summary.Contains('First parts: 1   /   Later parts: 1   /   Sets completed: 1') -or
+        !$summary.Contains("Whole-message check: $SignatureRepairs repairs, 0 conflicts") -or !$summary.Contains('0 blocks dropped')))) {
+    throw 'Incomplete reception details or incorrect numbered-message totals.'
 }
 Save-SyntheticWindow $reception 'reception'
 [DashboardFixture]::Click($reception,2)

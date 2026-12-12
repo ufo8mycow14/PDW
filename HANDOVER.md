@@ -1,5 +1,20 @@
 # PDW v6.0.0 2026 Release handover
 
+## Message integrity and numbered parts — 12 December 2026
+
+On both targets run `flex-fragment-integrity`, `multipart-message-reassembly`,
+`receiver-native-frame-recovery`, `receiver-native-signature-recovery` and `receiver-native-filtered-feed` before
+installation. The native four-frame fixture needs a separate block and vector
+recovery, two verified alpha repairs, one completed FLEX chain and one numbered
+set, with no incomplete rows. Inspect the last line in Reception details.
+The synthetic sweep deliberately includes collisions: report withheld cases
+as well as exact repairs. [Counts and limits](docs/REPOSITORY_AUDIT.md#four-bit-errors-and-message-pointers).
+
+When a numbered message is incomplete, compare the change in `expiredFirst`
+and `expiredLater` with `textConflicts`, `textResets` and `textCapacity`.
+Do not infer a missed transmission from any of these alone. See
+[FLEX troubleshooting](docs/FLEX_FRAGMENTS.md#investigating-a-split).
+
 Run `flex-adjacent-frame-continuation`, `flex-fragment-integrity` and
 `receiver-native-frame-recovery` on both targets. Only exact predicted timing
 and verified extended sync allow a damaged frame information word during weak

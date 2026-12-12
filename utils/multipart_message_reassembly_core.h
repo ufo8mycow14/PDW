@@ -38,9 +38,12 @@ struct MultipartObservation
 	MultipartObservation();
 };
 
+enum class FlushCause { None, Timeout, Conflict, Reset };
+
 struct MultipartResult
 {
 	MultipartStatus status;
+	FlushCause cause = FlushCause::None;
 	bool assembled;
 	bool truncated;
 	bool isPartialFlush;
@@ -130,7 +133,7 @@ private:
 	};
 
 	void ExpireInto(std::uint64_t nowMs, std::vector<MultipartResult>& flushed);
-	void FlushSlotInto(std::size_t index, std::vector<MultipartResult>& flushed);
+	void FlushSlotInto(std::size_t index, std::vector<MultipartResult>& flushed, FlushCause cause);
 	std::size_t Find(const MultipartObservation& observation,
 		unsigned int totalParts) const;
 	bool MatchesRecentCompletion(const MultipartObservation& observation,

@@ -139,6 +139,7 @@ void Check4_MissedGroupcalls() {}
 struct FLEX {
     char block[256]={}; unsigned char block_rel[256]={}; long frame[200]={};
     unsigned int damagedWords[88]{};
+    bool correctedTwice[88]{};
     void showwordhex(int) {} void showword(int) {}
     void showframe(int a,int v) { if(messageFixture) DecodeMessage(a,v); }
     void DecodeMessage(int,int); void FlexTIME() {}
@@ -245,11 +246,12 @@ unsigned WithChecksum(unsigned word) {
     return (word&~15u)|((15-sum)&15u);
 }
 bool nativeSplitFixture=false;
+bool signatureFixture=false;
 std::array<unsigned,88> MessageFrame(int phaseIndex) {
     std::array<unsigned,88> frame; frame.fill(0x155555);
     frame[0]=WithChecksum(2u<<10);
     frame[1]=32768+123456+(nativeSplitFixture?phaseIndex/2:phaseIndex);
-    const char* splitParts[]={"SYNTHETIC FLEX ","COMPLETE","(Part2of2) COMPLETE","Part: 1/2 SYNTHETIC TEXT"};
+    const char* splitParts[]={"SYNTHETIC FLEX ","COMPLETE","(Part2of2) COMPLETE","Part: [1/2] SYNTHETIC TEXT"};
     const std::string text=nativeSplitFixture?std::string(splitParts[phaseIndex]):FixtureText(phaseIndex);
     const bool continuation=nativeSplitFixture && phaseIndex==1;
     frame[3]=continuation?0u:(3u<<11);
@@ -264,6 +266,12 @@ std::array<unsigned,88> MessageFrame(int phaseIndex) {
         ++word;
     }
     frame[2]=WithChecksum((MODE_ALPHA<<4)|(3u<<7)|((word-3)<<14));
+    if (signatureFixture && !continuation) {
+        const std::string whole=phaseIndex?text:text+splitParts[1];
+        unsigned signature=127;
+        for (unsigned char character:whole) signature-=character;
+        frame[4]|=signature&127u;
+    }
     unsigned check=1023;
     for (unsigned index=3;index<word;++index) {
         for (unsigned octet=0;octet<3;++octet) check-=(frame[index]>>(octet*8))&255u;
@@ -383,6 +391,10 @@ void Feed(const std::vector<float>& audio) {
 }
 void Replay(const std::vector<unsigned char>& iq,int preset,size_t chunk,unsigned bandwidth=12500,unsigned audioRate=48000) {
     ResetFixture(preset);
+    if (fragmentFixture) {
+        compareFixture=false;
+        Profile.flexFragmentReassemblyEnabled=true;
+    }
     pdw::signal::RtlSignalConditioner conditioner(1024000,audioRate,bandwidth);
     pdw::signal::DecoderAudioAdapter adapter;
     std::vector<float> audio,reference;
@@ -399,7 +411,7 @@ void Replay(const std::vector<unsigned char>& iq,int preset,size_t chunk,unsigne
             if (flex_timer && !--flex_timer && !pocbit) { BaudRate=1600; config_index=INDEX1600; }
         }
     }
-    CheckResult(true);
+    if (!fragmentFixture) CheckResult(true);
 }
 void CheckRejectedSync() {
     // The invariant centre of a FLEX sync is insufficient by itself. Noise
@@ -632,7 +644,221 @@ void CheckDamagedBlockHeader() {
             "Unverified frame, address, vector, group, extent or payload admitted a block repair");
     }
 }
+unsigned RawCodeword(unsigned word) {
+    const auto bits=Codeword(word^0x1fffffu);
+    unsigned raw=0;
+    for (unsigned bit=0;bit<32;++bit) raw|=static_cast<unsigned>(bits[bit])<<bit;
+    return raw;
+}
+void CheckVectorDamage(int part) {
+    ResetFixture(5);
+    const auto original=MessageFrame(part);
+    std::copy(original.begin(),original.end(),phase_A.frame);
+    const auto inspect=[] {return pdw::flex::RecoverSingleAlphaVector(phase_A.frame,phase_A.damagedWords,ecs,MODE_ALPHA);};
+    const unsigned raw=RawCodeword(original[2]);
+    unsigned exact=0;
+    for (unsigned first=0;first<30;++first) for (unsigned second=first+1;second<31;++second)
+    for (unsigned third=second+1;third<32;++third) {
+        phase_A.damagedWords[2]=raw^(1u<<first)^(1u<<second)^(1u<<third);
+        phase_A.frame[2]=0x400000L|((~phase_A.damagedWords[2])&0x1fffffu);
+        const long candidate=inspect();
+        if (candidate<0) continue;
+        Require(candidate==static_cast<long>(original[2]),"Message pointer recovery changed a vector");
+        ++exact;
+    }
+    std::cout<<"Pointer "<<part<<": "<<exact<<" exact, "<<4960-exact<<" withheld, 0 incorrect repairs"<<std::endl;
+    Require(exact==(part?3985u:4062u),"Message pointer recovery coverage changed");
+    for (int variant=0;variant<12;++variant) {
+        std::copy(original.begin(),original.end(),phase_A.frame);
+        unsigned vector=original[2];
+        if (variant==0) phase_A.frame[0]^=1;
+        if (variant==1) phase_A.frame[0]=WithChecksum(3u<<10);
+        if (variant==2) phase_A.frame[1]|=0x400000;
+        if (variant==3) phase_A.frame[1]=0x8000;
+        if (variant==4) phase_A.frame[1]=0x1fffff;
+        if (variant==5) phase_A.frame[3]^=1;
+        if (variant==6) phase_A.frame[4]|=0x400000;
+        if (variant==7) vector=WithChecksum((MODE_SECURE<<4)|(3u<<7)|(4u<<14));
+        if (variant==8) vector=WithChecksum((MODE_ALPHA<<4)|(87u<<7)|(2u<<14));
+        if (variant==9) vector=WithChecksum((MODE_ALPHA<<4)|(2u<<7)|(2u<<14));
+        phase_A.damagedWords[2]=RawCodeword(vector)^(variant==10?15u:0x4402u);
+        if (variant!=11) phase_A.frame[2]=0x400000L|((~phase_A.damagedWords[2])&0x1fffffu);
+        Require(inspect()<0,"Unsafe message pointer accepted");
+    }
+}
+void CheckFourBitDamage(int part) {
+    using pdw::flex::CheckResult;
+    ResetFixture(5);
+    const auto original=MessageFrame(part);
+    const int last=2+static_cast<int>(original[2]>>14);
+    const unsigned raw=RawCodeword(original[5]);
+    std::copy(original.begin(),original.end(),phase_A.frame);
+    if (!part) {
+        phase_A.frame[3]&=~2047L;
+        phase_A.frame[4]|=85;
+        unsigned checksum=1023;
+        for (int index=3;index<=last;++index)
+            for (unsigned shift:{0u,8u,16u}) checksum-=(phase_A.frame[index]>>shift)&255u;
+        phase_A.frame[3]|=checksum&1023u;
+    }
+    unsigned exact=0,ambiguous=0,suspect=0,collisions=0;
+    unsigned verified=0,conflicts=0;
+    for (unsigned first=0;first<29;++first) for (unsigned second=first+1;second<30;++second)
+    for (unsigned third=second+1;third<31;++third) for (unsigned fourth=third+1;fourth<32;++fourth) {
+        const unsigned received=raw^(1u<<first)^(1u<<second)^(1u<<third)^(1u<<fourth);
+        for (unsigned bit=0;bit<32;++bit) ob[bit]=static_cast<char>((received>>bit)&1u);
+        const int errors=ProductionEcd();
+        Require(errors==2 || errors==3,"Unexpected four-bit BCH result");
+        long decoded=errors==3?0x400000L:0L;
+        for (unsigned bit=0;bit<21;++bit) if (!ob[bit]) decoded|=1L<<bit;
+        phase_A.frame[5]=decoded;
+        phase_A.damagedWords[5]=received;
+        phase_A.correctedTwice[5]=errors==2;
+        const auto check=pdw::flex::CheckAlphaFragment(phase_A.frame,phase_A.damagedWords,3,4,last,ecs,true);
+        const auto delivery=pdw::flex::InspectAlpha(phase_A.frame,phase_A.damagedWords,phase_A.correctedTwice,
+            3,4,last,ecs,true,[](unsigned number,unsigned next) {return number==17 && !next?38:-1;});
+        const auto& stronger=delivery.check;
+        if (check.result==CheckResult::Matched) {
+            Require(delivery.incomplete && delivery.signatureConflict && stronger.position<0,
+                "The independent check missed a synthetic K collision");
+            ++conflicts;
+        } else if (stronger.position>=0) {
+            Require(!delivery.incomplete && stronger.Read(phase_A.frame,5)==static_cast<long>(original[5]),
+                "Signature selected a wrong body word");
+            ++verified;
+        } else Require(delivery.incomplete,"An unresolved correction was treated as trustworthy");
+        if (errors==2) {
+            Require(check.position<0,"A decodable word must not be replaced");
+            if (check.result==CheckResult::Matched) ++collisions;
+            else {
+                Require(check.result==CheckResult::Failed,"K disagreement not reported");
+                ++suspect;
+            }
+        } else if (check.result==CheckResult::Ambiguous) {
+            Require(check.position<0,"Ambiguous four-bit correction leaked a candidate");
+            ++ambiguous;
+        } else {
+            Require(check.result==CheckResult::RepairedFour && check.position==5 &&
+                check.Read(phase_A.frame,5)==static_cast<long>(original[5]),"Four-bit correction changed the payload");
+            ++exact;
+        }
+    }
+    std::cout<<"Four-bit word "<<part<<": "<<exact<<" exact repairs, "<<ambiguous<<" ambiguous, "<<suspect
+        <<" suspect BCH corrections, "<<collisions<<" undetectable K collisions"<<std::endl;
+    Require(exact==(part?16951u:15826u) && exact+ambiguous==21080 && suspect+collisions==14880 &&
+        collisions==(part?105u:150u),"Four-bit damage coverage changed");
+    std::cout<<"With signature: "<<verified<<" exact, "<<35960-verified<<" withheld including "<<conflicts
+        <<" detected K collisions, 0 incorrect repairs"<<std::endl;
+    Require(verified==(part?35725u:35750u) && conflicts==collisions,"Signature coverage changed");
+}
+void CheckSignedDelivery() {
+    signatureFixture=true;
+    const auto& counts=pdw::flex::Reception();
+    for (int trial=0;trial<7;++trial) {
+        ResetFixture(5);
+        compareFixture=false;
+        Profile.flexFragmentReassemblyEnabled=true;
+        const auto repairs=counts.signatureRepairs.load(), conflicts=counts.signatureConflicts.load();
+        auto first=AdjacentFrame(0,3,40,0);
+        auto last=AdjacentFrame(1,3,41,0);
+        if (trial==1) for (unsigned bit:{1u,25u,26u,31u}) last.at(32+157+8*bit)^=3;
+        else if (trial==2) for (unsigned bit:{1u,2u}) last.at(32+157+8*bit)^=3;
+        else for (unsigned bit:{0u,1u,2u,3u}) last.at(32+157+8*bit)^=3;
+        if (trial==4) first[256+111]^=3;
+        if (trial==5) last[32+111]^=3;
+        if (trial==6) {
+            first.insert(first.end(),last.begin(),last.end());
+            for (int index=0;index<128;++index) first.push_back(index%2?0:3);
+            Replay(Modulate(first,false,false,1),5,8191);
+        } else {
+            fixtureClockMs=1000;
+            for (int symbol:first) frame_flex(static_cast<char>(symbol));
+            if (trial==0) {
+                const auto prefix=[](unsigned address,unsigned number,unsigned type,unsigned next,unsigned now) {
+                    return g_flexFragmentReassembler.VerifiedPrefix(address,number,type,next,now);
+                };
+                Require(prefix(123456,17,MODE_ALPHA,0,241000)==38 && prefix(123457,17,MODE_ALPHA,0,1000)<0 &&
+                    prefix(123456,16,MODE_ALPHA,0,1000)<0 && prefix(123456,17,MODE_SECURE,0,1000)<0 &&
+                    prefix(123456,17,MODE_ALPHA,1,1000)<0 && prefix(123456,17,MODE_ALPHA,0,241001)<0 &&
+                    prefix(123456,17,MODE_ALPHA,0,999)<0,"Signature evidence escaped the precise live chain");
+            }
+            fixtureClockMs=trial==3?241001:31000;
+            for (int symbol:last) frame_flex(static_cast<char>(symbol));
+        }
+        const bool repaired=trial==0 || trial==6;
+        Require(counts.signatureRepairs.load()==repairs+(repaired?1u:0u) &&
+            counts.signatureConflicts.load()==conflicts+(trial==1?1u:0u),"Incorrect signature verdict");
+        if (repaired || trial==2) Require(displayedMessages.size()==1 && displayedMessages.front()=="SYNTHETIC FLEX COMPLETE" &&
+            !incompleteRows && !g_flexFragmentReassembler.ActiveCount(),"Signed message did not arrive exactly once");
+        else Require(incompleteRows==1 && displayedMessages.size()==1 && g_flexFragmentReassembler.ActiveCount()==1,
+            "An unsupported or conflicting signature produced a completed join");
+    }
+    signatureFixture=false;
+}
+void CheckFragmentDelivery() {
+    messageFixture=true;
+    fragmentFixture=true;
+    nativeSplitFixture=true;
+    for (int part:{0,1}) {
+        CheckVectorDamage(part);
+        CheckFourBitDamage(part);
+    }
+    CheckSignedDelivery();
+    unsigned lost=0,incorrect=0;
+    const auto& counters=pdw::flex::Reception();
+    for (int damagedPart:{0,1}) for (int variant=0;variant<7;++variant) {
+        ResetFixture(5);
+        compareFixture=false;
+        Profile.flexFragmentReassemblyEnabled=true;
+        const auto withheld=counters.kSuspect.load(), recovered=counters.kFourBit.load();
+        const auto pointers=counters.recoveredVectors.load();
+        for (int part=0;part<2;++part) {
+            if (part && variant>=4) break;
+            fixtureClockMs=1000+part*30000;
+            auto symbols=AdjacentFrame(part,3,20+16*part,0);
+            if (part==damagedPart || variant>=4) {
+                const size_t sync=part?32:256;
+                if (variant==0 || variant==4) DamageCodeword(symbols,sync,2);
+                else if (variant==1) for (unsigned bit=0;bit<4;++bit) symbols.at(sync+157+8*bit)^=3;
+                else if (variant==3) for (unsigned bit:{0u,1u}) symbols.at(sync+157+8*bit)^=3;
+                else for (unsigned bit:{0u,1u,2u,4u}) symbols.at(sync+157+8*bit)^=3;
+                if (variant==4 || variant==5) symbols.at(sync+111)^=3;
+                if (variant==6) for (unsigned bit:{3u,4u}) symbols.at(sync+156+8*bit)^=3;
+            }
+            for (int symbol:symbols) frame_flex(static_cast<char>(symbol));
+        }
+        const bool exact=displayedMessages.size()==1 && displayedMessages.front()=="SYNTHETIC FLEX COMPLETE" &&
+            !incompleteRows && !g_flexFragmentReassembler.ActiveCount();
+        if (variant==0 && (!exact || counters.recoveredVectors.load()!=pointers+1)) ++lost;
+        if (variant==1 && (incompleteRows!=1 || counters.kSuspect.load()!=withheld+1 ||
+            displayedMessages.size()!=1 || g_flexFragmentReassembler.ActiveCount()!=1)) ++incorrect;
+        if (variant==2 || variant==3) Require(exact,"Recoverable body damage lost exact text");
+        Require(counters.kFourBit.load()==recovered+(variant==2?1u:0u),"Four-bit recovery escaped its evidence gates");
+        if (variant>=4) Require(!g_flexFragmentReassembler.ActiveCount() && counters.recoveredVectors.load()==pointers &&
+            (variant==4?displayedMessages.empty():incompleteRows==1),"Unverified frame admitted a recovered fragment");
+    }
+    std::cout<<"Lost vector pairs: "<<lost<<"; unchecked wrong joins: "<<incorrect<<std::endl;
+    Require(!lost && !incorrect,"Vector damage lost a fragment or four-bit damage produced an incorrect join");
+    for (int scenario:{1,2,3,7,10}) {
+        const auto recovered=counters.kFourBit.load(), pointers=counters.recoveredVectors.load();
+        auto stream=AdjacentFrame(0,3,20,0);
+        auto tail=AdjacentFrame(1,3,21,0);
+        DamageCodeword(stream,256,2);
+        for (unsigned bit:{0u,1u,2u,4u}) tail.at(32+157+8*bit)^=3;
+        stream.insert(stream.end(),tail.begin(),tail.end());
+        for (unsigned index=0;index<128;++index) stream.push_back(index%2?0:3);
+        Replay(Modulate(stream,false,false,scenario),5,scenario%2?8191:32768);
+        Require(displayedMessages.size()==1 && displayedMessages.front()=="SYNTHETIC FLEX COMPLETE" &&
+            !incompleteRows && !g_flexFragmentReassembler.ActiveCount() && counters.kFourBit.load()==recovered+1 &&
+            counters.recoveredVectors.load()==pointers+1,"Modulated damaged pair failed end-to-end recovery");
+    }
+    std::cout<<"5/5 exact impaired IQ pairs, 0 incomplete"<<std::endl;
+    nativeSplitFixture=false;
+    fragmentFixture=false;
+    messageFixture=false;
+}
 void CheckDamagedFragmentWords() {
+    CheckFragmentDelivery();
     messageFixture=true;
     fragmentFixture=true;
     nativeSplitFixture=true;
@@ -665,15 +891,17 @@ void CheckDamagedFragmentWords() {
 std::vector<unsigned char> AdjacentIq() {
     std::vector<int> stream;
     for (int part=0;part<4;++part) {
-        auto symbols=AdjacentFrame(part,2,24u+part,part==0?3:part==1?4:0);
-        if (part==0) { DamageCodeword(symbols,256,4); DamageCodeword(symbols,256,5); }
-        if (part==1) { DamageCodeword(symbols,32,3); DamageCodeword(symbols,32,4); }
-        if (part==2) DamageCodeword(symbols,32,0);
-        if (part<2) {
+        auto symbols=AdjacentFrame(part,2,24u+part,signatureFixture?0:part==0?3:part==1?4:0);
+        if (signatureFixture) {
+            if (part==1 || part==2) for (unsigned bit=0;bit<4;++bit) symbols.at(32+157+8*bit)^=3;
+        } else if (part<2) {
             const size_t sync=part?32:256;
+            const unsigned damaged=part?3:4;
+            DamageCodeword(symbols,sync,damaged);
+            DamageCodeword(symbols,sync,damaged+1);
             for (int bit=0;bit<16;++bit) symbols[sync+64+bit]=((0x5939u>>(15-bit))&1)?0:3;
             if (part==1) for (int bit:{9,22}) symbols[sync+80+bit]^=3;
-        }
+        } else DamageCodeword(symbols,32,part==2?0:2);
         stream.insert(stream.end(),symbols.begin(),symbols.end());
     }
     for (int index=0;index<128;++index) stream.push_back((index % 2) ? 0 : 3);
@@ -1142,7 +1370,8 @@ void CheckStreamBoundaries() {
 }
 int main(int argc,char** argv) {
     try {
-        const bool adjacent=argc==3 && std::string(argv[1])=="--write-continuity-iq";
+        signatureFixture=argc==3 && std::string(argv[1])=="--write-signature-iq";
+        const bool adjacent=signatureFixture || (argc==3 && std::string(argv[1])=="--write-continuity-iq");
         nativeSplitFixture=adjacent || (argc==3 && std::string(argv[1])=="--write-split-iq");
         if (nativeSplitFixture || (argc==3 && std::string(argv[1])=="--write-native-iq")) {
             messageFixture=true;

@@ -46,7 +46,7 @@ namespace
 			snprintf(checks, sizeof(checks), "FLEX alpha checksum: %llu of %llu passed (%llu.%llu%%)",
 				passed, checked, tenths / 10, tenths % 10);
 		}
-		char summary[1600]{};
+		char summary[2304]{};
 		snprintf(summary, sizeof(summary),
 			"Message feed\r\n"
 			"%lu rows   /   %lu joined   /   %lu incomplete\r\n"
@@ -55,24 +55,35 @@ namespace
 			"Incomplete rows\r\n"
 			"Start without an ending: %lu\r\nContinuation without a matching start: %lu\r\n"
 			"Missing numbered parts: %lu\r\n\r\n"
+			"Numbered messages\r\n"
+			"First parts: %lu   /   Later parts: %lu   /   Sets completed: %lu\r\n"
+			"Expired waiting for a match: %lu first parts, %lu later parts\r\n"
+			"%lu repeats ignored   /   %lu conflicting parts\r\n"
+			"Released on reset or shutdown: %lu   /   Buffer full: %lu\r\n\r\n"
 			"FLEX reception\r\n"
 			"%lu frame numbers read   /   %lu sequence changes\r\n"
 			"%lu weak syncs   /   recovered: %lu adjacent, %lu separate bursts\r\n"
 			"Adjacent recoveries needing frame information correction: %lu\r\n"
 			"Alpha fragment checks: %lu matched, %lu repaired, %lu failed\r\n"
+			"Four-bit text repairs: %lu   /   Suspect corrections withheld: %lu\r\n"
+			"Whole-message check: %lu repairs, %lu conflicts\r\n"
 			"Block headers: %lu initially unreadable, %lu recovered\r\n"
-			"Unreadable: %lu frame info, %lu vectors, %lu addresses, %lu headers\r\n"
+			"Message pointers: %lu initially unreadable, %lu recovered\r\n"
+			"Unreadable: %lu frame info, %lu addresses, %lu headers\r\n"
 			"%lu starts   /   %lu continuations   /   %lu chains completed\r\n"
 			"%lu repeats ignored   /   %lu conflicts or full buffers\r\n\r\n"
 			"Audio queue\r\n%llu blocks dropped   /   %llu discarded on reset   /   %llu ms lag\r\n\r\n"
 			"A sequence change can also mean a break in transmission. It is not a count of lost messages.",
 			signal.acceptedDecodeRows, signal.joinedRows, signal.incompleteRows,
 			counts.pending.load(), counts.pendingText.load(), checks, signal.flexPrefixes, signal.unmatchedContinuations,
-			signal.numberedParts, counts.frames.load(), counts.discontinuities.load(), counts.weakSync.load(),
+			signal.numberedParts, counts.textStarts.load(), counts.textTails.load(), counts.textCompleted.load(),
+			counts.expiredFirst.load(), counts.expiredLater.load(), counts.textDuplicates.load(), counts.textConflicts.load(),
+			counts.textResets.load(), counts.textCapacity.load(), counts.frames.load(), counts.discontinuities.load(), counts.weakSync.load(),
 			counts.recoveredSync.load(), counts.recoveredBurst.load(), counts.correctedAdjacent.load(),
-			matched, repaired, failed,
+			matched, repaired, failed, counts.kFourBit.load(), counts.kSuspect.load(),
+			counts.signatureRepairs.load(), counts.signatureConflicts.load(),
 			counts.badBlocks.load(), counts.recoveredBlocks.load(),
-			counts.badFrameInfo.load(), counts.badVectors.load(), counts.badAddresses.load(),
+			counts.badVectors.load(), counts.recoveredVectors.load(), counts.badFrameInfo.load(), counts.badAddresses.load(),
 			counts.badHeaders.load(), counts.starts.load(), counts.continuations.load(), counts.completed.load(),
 			counts.duplicates.load(), counts.conflicts.load(), signal.decodeQueueDrops,
 			signal.decodeResetDiscardedBlocks, signal.decoderLagMs);

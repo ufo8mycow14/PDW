@@ -10,6 +10,7 @@ param(
     [switch]$Dashboard,
     [switch]$SplitMessages,
     [switch]$AdjacentFrames,
+    [switch]$SignatureFrames,
     [switch]$RecoveryCycle
 )
 
@@ -143,7 +144,8 @@ try {
         if ($FlexFixture) {
             [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_CADENCE', $scenario, 'Process')
             $fixture = Join-Path $directory 'generated-synthetic.iq'
-            $flexMode = if ($AdjacentFrames) { '--write-continuity-iq' } elseif ($SplitMessages) { '--write-split-iq' } else { '--write-native-iq' }
+            if ($SignatureFrames -and (!$SplitMessages -or $AdjacentFrames)) { throw 'Select only the signed split fixture.' }
+            $flexMode = if ($SignatureFrames) { '--write-signature-iq' } elseif ($AdjacentFrames) { '--write-continuity-iq' } elseif ($SplitMessages) { '--write-split-iq' } else { '--write-native-iq' }
             & $FlexFixture $flexMode $fixture
             if ($SplitMessages) { $settings += "FlexFragmentReassembly=1`r`n" }
             if ($LASTEXITCODE -ne 0) { throw 'Failed to generate synthetic FLEX' }
@@ -234,14 +236,23 @@ try {
                     }
                     if ($AdjacentFrames -and ($health.flexFrames -ne 4 -or $health.recoveredSync -ne 1 -or $health.frameGaps -ne 0 -or
                         $health.recoveredBurst -ne 1 -or $health.weakSync -ne 2 -or $health.correctedAdjacent -ne 1 -or
-                        $health.badBlocks -ne 1 -or $health.recoveredBlocks -ne 1)) {
-                        throw 'FLEX 1600 did not recover both syncs, adjacent frame information and the independently checked block header.'
+                        $health.badBlocks -ne 1 -or $health.recoveredBlocks -ne 1 -or
+                        $health.badVectors -ne 1 -or $health.recoveredVectors -ne 1)) {
+                        throw 'FLEX 1600 did not recover both syncs, frame information, block header and message pointer.'
                     }
-                    $repairs = if ($AdjacentFrames) { 2 } else { 0 }
+                    $signedRepairs = if ($SignatureFrames) { 2 } else { 0 }
+                    if ($health.textStarts -ne 1 -or $health.textTails -ne 1 -or $health.textCompleted -ne 1 -or
+                        $health.textDuplicates -ne 0 -or $health.expiredFirst -ne 0 -or $health.expiredLater -ne 0 -or
+                        $health.textConflicts -ne 0 -or $health.textCapacity -ne 0 -or $health.textResets -ne 0 -or
+                        $health.kFourBit -ne $signedRepairs -or $health.kSuspect -ne 0 -or
+                        $health.signatureRepairs -ne $signedRepairs -or $health.signatureConflicts -ne 0) {
+                        throw 'Numbered-message and correction diagnostics did not match the synthetic input.'
+                    }
+                    $repairs = if ($AdjacentFrames) { 2 } else { $signedRepairs }
                     if ($health.kRepaired -ne $repairs -or $health.kMatched -ne (4 - $repairs) -or $health.kFailed -ne 0) {
                         throw 'FLEX fragment integrity and repair counts did not match the synthetic input.'
                     }
-                    & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -ReviewOnly -SplitMessages -WithFilters:([bool]$RoutingFixture)
+                    & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -ReviewOnly -SplitMessages -WithFilters:([bool]$RoutingFixture) -SignatureRepairs $signedRepairs
                     Write-Output 'Native FLEX and reversed numbered halves joined exactly once in log, health counters and scrollback.'
                     continue
                 }

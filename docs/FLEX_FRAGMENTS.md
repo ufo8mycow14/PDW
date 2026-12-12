@@ -87,8 +87,19 @@ It rejects a tie **before** interpreting any candidate as a layout.
 The restored layout must contain at least one regular short address, only
 alpha vectors, valid extra control words and valid lengths. Every vector
 must pass its own checksum and every body must pass K without a K repair.
-PDW does not repair an address or vector, or use this path to set the clock.
+PDW does not repair an address or vector in the same pass, or use this path to set the clock.
 `recoveredBlocks` is a subset of `badBlocks`, not additional lost frames.
+
+## Recovering a message pointer
+
+An unreadable vector can hide intact text. In a verified two-level FLEX-1600
+frame outside Group Mode, PDW waits for the whole phase and requires a valid
+block layout with exactly one ordinary short address. There must be just one
+three-bit candidate that passes the vector checksum, **before** considering
+the message type or text. It must then point to an in-bounds alpha body with
+a matching K checksum and no further repair. Multiple recipients, long
+addresses, damaged block headers and competing pointer candidates are excluded.
+`recoveredVectors` is part of `badVectors`. The address is never reconstructed.
 
 ## Checking the text, not just the join
 
@@ -102,11 +113,12 @@ message. It is not the proportion of all transmitted messages received.
 - **Matched** (`kMatched`): after normal error correction, the ten-bit K
   checksum matches the control word and the entire declared body, including
   signature, terminators and padding.
-- **Repaired** (`kRepaired`): one or two header or text words failed ordinary
+- **Repaired** (`kRepaired`): usually one or two header or text words failed ordinary
   correction. Exactly one combination of three-bit changes per damaged word
   satisfied extended BCH, parity and the fragment checksum. The changes are
   used together, only for that vector. This counts one fragment even for two
-  repairs. The original failed BCH observations remain in the signal counters.
+  repairs. This count also includes the four-bit cases below. The original
+  BCH observations remain in the signal counters.
   No address, length or vector is inferred from text.
 - **Failed** (`kFailed`): the checksum disagreed or there was no unique repair.
   When multiple corrections fit or a body word is still bad, PDW passes the observed text through as
@@ -119,6 +131,39 @@ empty payloads and non-alpha vectors. The calculation follows
 K is not cryptographic. Errors in multiple words, unsupported senders and
 checksum collisions can defeat it. A successful check cannot reveal a totally
 missed frame, validate a recipient or guarantee every character in a join.
+
+### Four-bit damage and the whole-message check
+
+For verified two-level FLEX-1600 frames, an isolated uncorrectable **body**
+word with even parity can have a unique four-bit correction. PDW uses the
+syndrome to determine the fourth bit for each ordered triple. It accepts a
+unique solution satisfying K, not the first readable candidate. It does not
+use this search to invent a fragment header. Other two-bit corrections in
+the fragment disable this single-erasure path.
+
+Four damaged bits can also look like an ordinary two-bit BCH correction.
+If K disagrees after a two-bit correction, the observed text stays incomplete
+unless the additional check below resolves it. `kSuspect` counts those
+withheld disagreements. K-only legacy mismatches with no such damage keep
+the established compatibility behaviour.
+
+The S field is a seven-bit additive checksum over the whole message, not a
+digital signature ([TI SPRA193, §2.4, p. 28](https://www.ti.com/lit/ml/spra193/spra193.pdf#page=28)).
+For this extra recovery path PDW requires a nonzero S, printable ASCII,
+one affected text word away from the signature and final padding, and a
+standalone message or an expected final fragment. Trailing ETX/NUL fill is
+excluded. A buffered prefix contributes only a seven-bit sum from matching,
+verified fragments, never the text of another message. A stale, truncated,
+tentative, out-of-order pending or differently keyed prefix cannot authorise
+the correction. PDW requires exactly one four-bit replacement that satisfies
+both checks. An already K-matched word with a competing K and S alternative
+is marked incomplete, not replaced. A clean K match is not rejected merely
+because a sender uses a different signature or padding convention.
+
+`signatureRepairs` is a subset of `kFourBit`, itself a subset of `kRepaired`.
+`signatureConflicts` counts K matches withheld from assembly. Even these checks
+can collide. See the [synthetic matrix](REPOSITORY_AUDIT.md#four-bit-errors-and-message-pointers)
+for the meanings and limits of the measured counts.
 
 ## Sequence and limits
 
@@ -157,8 +202,11 @@ An abrupt loss of power or process crash can lose in-memory parts.
 ## Text marked Part X of Y
 
 PDW also recognises explicit message text such as **Part 1 of 2** (case
-insensitive, with optional `#`, `:` and brackets), compact `Part2of2` or an
-edge marker such as `[2/3]`. It buffers 2–32 parts for the
+insensitive, with optional `#`, `:` and brackets), compact `Part2of2`,
+`Part (1/2)`, `Page: [2 of 2]` or an edge marker such as `[2/3]`.
+Spaced trailing counts no longer require the entire marker to fit the final
+12 characters. A minus sign immediately before a digit stays with the number.
+An empty part cannot fill a gap. It buffers 2–32 parts for the
 same capcode, protocol, message type, and advertised total, accepts reordered
 parts, removes the markers, and emits one ordinary message when every part is
 present. FLEX phases A–D share a protocol key; a different recipient or a
@@ -222,7 +270,14 @@ different recipient or nearby timestamp. Mismatched brackets are not markers.
    `badVectors`, `badAddresses` and `badHeaders` describe decoder observations.
    `flexStarts`, `flexTails`, `flexCompleted`, `flexConflicts` (including
    capacity rejections) and `flexDuplicates` describe assembly. `flexPending`
-   and `textPending` are current queue counts. These process-local counters
+   and `textPending` are current queue counts.
+6. For numbered text, compare accepted `textStarts` and `textTails` with
+   `textCompleted` sets and `textDuplicates` ignored repeats. `expiredFirst`
+   and `expiredLater` count individual parts released after a timeout. A first
+   part expiring does not establish whether the sender sent the rest. Compare
+   `textConflicts` (parts displaced or rejected by conflicting content),
+   `textCapacity` (no free slot) and `textResets` (reset or shutdown).
+   These observations precede display filtering. These process-local counters
    contain neither identifiers nor payloads and are not dashboard API fields.
 
 ## FLEX Group Mode
@@ -271,9 +326,14 @@ bad words, even parity and the handling of ambiguous results by the decoder.
 application, with a three-bit error in the initial sync, a four-bit error in
 the adjacent sync, two errors in its frame information, two damaged words
 in each of the first two fragments and
-a damaged block header in a third frame. It requires both sync recoveries,
-one block recovery, two exact K repairs, two matched checks, two exact joined
+a damaged block header in a third frame and a damaged vector in the fourth.
+It requires both sync recoveries, one block and one pointer recovery,
+two exact K repairs, two matched checks, two exact joined
 rows in order, one POCSAG control row and no pending or incomplete parts.
+`receiver-native-signature-recovery` uses the same expected rows but inserts
+four-bit errors in the final FLEX fragment and a separate numbered message.
+Both must need the whole-message check. The native UI and the diagnostic
+reader must each report the two repairs and no conflicts.
 Live-network acceptance still
 requires licensed, synthetic, or redacted recordings; private pager traffic
 must not be committed.

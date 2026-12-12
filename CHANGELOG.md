@@ -4,6 +4,9 @@
 
 **12 December 2026 — source candidate, not a signed release**
 
+- `fix(flex)`: recover a uniquely verified single-address message pointer and selected four-bit text errors. Cross-check eligible corrections against the whole-message signature. Hold suspect corrections out of both join queues.
+- `fix(paging)`: accept bracketed counts after a keyword and spaced trailing counts. Preserve signed numbers and prevent empty parts from completing a set.
+- `feat(diagnostics)`: distinguish numbered-part expiry, conflicting parts, resets and capacity pressure. Show pointer and whole-message recoveries in Reception details without storing traffic.
 - `fix(flex)`: recover a correctable frame information word alongside weak sync at exact predicted timing. Count these recoveries separately. Keep clipped bodies out of both join queues and reject payloads overlapping control words.
 - `test(dashboard)`: exercise 400% browser zoom, long text, forced colours, keyboard focus, filters and privacy in a temporary Chrome profile.
 - `fix(flex)`: recover a uniquely verified damaged FLEX-1600 block header and jointly check up to two damaged words per alpha fragment. Keep ambiguous or unrepaired text out of assembly. Show checksum coverage and block recoveries in Reception details.

@@ -840,7 +840,17 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 		observation.length = strlen(reinterpret_cast<const char*>(message_buffer));
 		const pdw::multipart::MultipartResult multipart =
 			g_multipartMessageReassembler.Observe(observation);
-		pdw::flex::Reception().pendingText.store(static_cast<unsigned long>(g_multipartMessageReassembler.ActiveCount()));
+		auto& counts = pdw::flex::Reception();
+		counts.pendingText.store(static_cast<unsigned long>(g_multipartMessageReassembler.ActiveCount()));
+		if (multipart.status == pdw::multipart::MULTIPART_BUFFERED || multipart.assembled)
+		{
+			if (multipart.assembled && !multipart.truncated) ++counts.textCompleted;
+			if (multipart.partNumber == 1) ++counts.textStarts;
+			else ++counts.textTails;
+		}
+		if (multipart.status == pdw::multipart::MULTIPART_DUPLICATE) ++counts.textDuplicates;
+		if (multipart.status == pdw::multipart::MULTIPART_CAPACITY_REACHED) ++counts.textCapacity;
+		if (multipart.status == pdw::multipart::MULTIPART_CONFLICT) ++counts.textConflicts;
 		for (std::size_t evIdx = 0; evIdx < multipart.evicted.size(); ++evIdx)
 		{
 			extern void ShowFlushedMultipartCopy(const pdw::multipart::MultipartResult& flushed);
@@ -1651,6 +1661,14 @@ namespace
 
 void ShowFlushedMultipartCopy(const pdw::multipart::MultipartResult& flushed)
 {
+	auto& counts = pdw::flex::Reception();
+	if (flushed.cause == pdw::multipart::FlushCause::Timeout)
+	{
+		if (flushed.partNumber == 1) ++counts.expiredFirst;
+		else ++counts.expiredLater;
+	}
+	if (flushed.cause == pdw::multipart::FlushCause::Conflict) ++counts.textConflicts;
+	if (flushed.cause == pdw::multipart::FlushCause::Reset) ++counts.textResets;
 	DisplayBufferedMessage(flushed.text, flushed.colors, flushed.address, flushed.displayTime,
 		flushed.displayDate, flushed.protocol, flushed.messageType, flushed.displayBitrate, PdwRowState::NumberedPart);
 }

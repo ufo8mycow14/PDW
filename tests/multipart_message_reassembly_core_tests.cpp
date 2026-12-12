@@ -43,11 +43,38 @@ namespace
 
 int main()
 {
+	auto markers = pdw::multipart::MultipartReassembler::ForPaging(4095);
+	for (const char* ordinary : {"Part [1 of 2) mismatch", "Page [1/2/2026] sent", "Meet at (1/2 km)",
+		"Keep [ 1 / 2 ] inside text", "Part (1/2] mismatch", "Part: [1/2]3 digits"})
+		Expect(Observe(markers, "110", "FLEX-A", "ALPHA", ordinary, 1).status ==
+			pdw::multipart::MULTIPART_NOT_RECOGNIZED, "bracketed prose and malformed counts stay ordinary");
+	Observe(markers, "111", "FLEX-C", "ALPHA", "Page: [ 2 of 2 ]: -15 C", 100);
+	const auto signedText = Observe(markers, "111", "FLEX-A", "ALPHA", "Part (1/2): SYNTHETIC", 150);
+	Expect(signedText.assembled && signedText.text == "SYNTHETIC -15 C" && signedText.colors.size() == signedText.text.size(),
+		"keyword before a bracketed count must not split the message or strip the sign");
+	Observe(markers, "112", "FLEX-A", "ALPHA", "[1/2] SYNTHETIC", 160);
+	const auto wide = Observe(markers, "112", "FLEX-C", "ALPHA", "TAIL [  2  of  2  ]", 200);
+	Expect(wide.assembled && wide.text == "SYNTHETIC TAIL", "spaced trailing count must not be clipped by a fixed lookback");
+	Observe(markers, "113", "FLEX-A", "ALPHA", "[1/2] -41.5", 210);
+	const auto signedNumber = Observe(markers, "113", "FLEX-C", "ALPHA", "[2/2] -0.25", 240);
+	Expect(signedNumber.assembled && signedNumber.text == "-41.5 -0.25", "negative values are payload, not separators");
+	Observe(markers, "114", "FLEX-A", "ALPHA", "Part [1/2]", 250);
+	Expect(markers.ActiveCount() == 0, "an empty marker cannot complete a message");
+	using pdw::multipart::FlushCause;
+	Observe(markers, "115", "FLEX-A", "ALPHA", "Part: [2/2] OLD", 300);
+	const auto conflict = Observe(markers, "115", "FLEX-B", "ALPHA", "Part: [2/2] NEW", 350);
+	Expect(conflict.evicted.size() == 1 && conflict.evicted.front().cause == FlushCause::Conflict,
+		"conflicting text must not count as a timeout");
+	Observe(markers, "116", "FLEX-A", "ALPHA", "Part: [2/2] RESET", 400);
+	const auto reset = markers.DrainAll();
+	Expect(reset.size() == 1 && reset.front().cause == FlushCause::Reset && reset.front().partNumber == 2,
+		"reset must preserve the numbered part and cause");
+
 	auto nested = pdw::multipart::MultipartReassembler::ForPaging(5119);
 	Observe(nested, "101", "FLEX-A", "ALPHA", "[2/2] END", 1000);
 	Observe(nested, "102", "POCSAG", "ALPHA", "[2/2] CONTROL", 1000);
 	const auto expired = nested.DrainExpired(181000);
-	Expect(expired.size() == 1 && expired.front().address == "102",
+	Expect(expired.size() == 1 && expired.front().address == "102" && expired.front().cause == FlushCause::Timeout,
 		"numbered FLEX text must not expire while a header chain can still complete");
 	const auto completed = Observe(nested, "101", "FLEX-B", "ALPHA", "[1/2] START", 241000);
 	Expect(completed.assembled && completed.text == "START END" && completed.evicted.empty(),

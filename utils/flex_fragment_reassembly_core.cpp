@@ -522,8 +522,22 @@ void FragmentReassembler::Clear(std::size_t index)
 	slots_[index] = Slot();
 }
 
+int FragmentReassembler::VerifiedPrefix(std::uint32_t address, unsigned int messageNumber,
+	unsigned int messageType, unsigned int next, std::uint64_t nowMs) const
+{
+	const auto index = Find(address, messageNumber, messageType);
+	if (index == kNoSlot) return -1;
+	const Slot& slot = slots_[index];
+	if (!slot.hasStart || slot.truncated || slot.nextExpectedFragment != next || HasPendingParts(slot) ||
+		nowMs < slot.observedAtMs || nowMs - slot.observedAtMs > timeoutMs_) return -1;
+	return slot.alphaSum;
+}
+
 void FragmentReassembler::Append(Slot& slot, const Slot::Part& part)
 {
+	if (part.fragmentNumber == 3) slot.alphaSum = part.alphaSum;
+	else if (slot.alphaSum < 0 || part.alphaSum < 0) slot.alphaSum = -1;
+	else slot.alphaSum = (slot.alphaSum + part.alphaSum) & 127;
 	const std::size_t remaining = slot.text.size() < maximumBytes_
 		? maximumBytes_ - slot.text.size()
 		: 0;
@@ -549,6 +563,7 @@ FragmentReassembler::Slot::Part FragmentReassembler::MakePart(
 {
 	Slot::Part part;
 	part.present = true;
+	part.alphaSum = observation.alphaSum;
 	part.fragmentNumber = observation.fragmentNumber;
 	part.continuation = observation.continuation;
 	part.observedAtMs = observation.observedAtMs;

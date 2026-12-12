@@ -101,6 +101,35 @@ into the control area emits no text. The native IQ replay requires exactly
 one adjacent correction as well as both existing text repairs and a separate
 block recovery. These changes add no new persistent data or network path.
 
+### Four-bit errors and message pointers
+
+Against `1b7cdc4`, corrupting one vector lost both synthetic start/end pairs.
+Four flipped bits in a body word could also look like a correctable pair of
+errors. Both test joins returned changed text despite failing the K checksum.
+On the new path both vector joins are exact and both unsupported corrections
+stay incomplete. The old numbered-text parser also split a keyword followed
+by a bracketed count. The regression requires the exact text, including a minus
+sign, and records why a partial was released.
+
+`flex-fragment-integrity` uses production BCH and delivery checks. For two
+fixed alpha vectors, the exhaustive three-bit sweeps return 4,062 and 3,985
+correct pointers respectively, withholding the other 1,873 of 9,920 cases.
+For a specified interior text word in each of two messages the four-bit
+sweeps cover every choice of four distinct bit positions, including parity:
+
+| Synthetic context | Patterns | K-only exact repairs | K collisions | Exact with S available | Withheld with S |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Standalone | 35,960 | 15,826 | 150 | 35,750 | 210 |
+| Expected final fragment | 35,960 | 16,951 | 105 | 35,725 | 235 |
+
+All 255 K collisions in these cases were detected with the additional S
+evidence and **withheld**, not silently rewritten. No incorrect repair was
+accepted in these two S-enabled sweeps. The counts are for candidate word
+decisions, not independent radio transmissions. Missing signatures, other
+payloads, higher error weights, damaged identifiers, multiple simultaneous
+errors and entirely missed frames are outside that result. K and S are short
+checksums, not independent ground truth. No new libraries or endpoints.
+
 ### Defensive review by OWASP Top 10:2025 category
 
 The [OWASP categories](https://owasp.org/Top10/2025/) organise the review;

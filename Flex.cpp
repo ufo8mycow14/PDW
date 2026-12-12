@@ -532,21 +532,24 @@ void FLEX::showframe(int asa, int vsa)
 				// get message fragment number (bits 11 and 12) from first header word
 				// if != 3 then this is a continued message
 				const int headerIndex = bLongAddress ? vb + 1 : w1++;
+				const std::uint64_t observedAt = FlexFragmentNowMs();
+				int alphaSum = -1;
 				pdw::flex::FragmentCheck check;
 				if (vt == MODE_ALPHA && !unreliableAlpha && !Profile.FlexGroupMode && !bFLEX_groupmessage &&
 					strchr(Current_MSG[MSG_CAPCODE], '?') == NULL)
 				{
-					check = pdw::flex::CheckAlphaFragment(frame, damagedWords, headerIndex, w1, w2, ecs);
-					unreliableAlpha = check.result == pdw::flex::CheckResult::Ambiguous;
-					if (check.result == pdw::flex::CheckResult::Failed)
-					{
-						for (int index = w1; index <= w2; ++index)
-							if (frame[index] > 0x3fffffl) unreliableAlpha = true;
-					}
-					auto& counters = pdw::flex::Reception();
-					if (check.result == pdw::flex::CheckResult::Matched) ++counters.kMatched;
-					else if (check.result == pdw::flex::CheckResult::Repaired) ++counters.kRepaired;
-					else if (check.result != pdw::flex::CheckResult::Unchecked) ++counters.kFailed;
+					const bool verified = flex_speed == STAT_FLEX1600 && !bReflex && flexContinuity.VerifiedInfo();
+					const auto delivery = pdw::flex::InspectAlpha(frame, damagedWords, correctedTwice, headerIndex,
+						w1, w2, ecs, verified, [&](unsigned number, unsigned fragment)
+						{
+							if (!Profile.flexFragmentReassemblyEnabled) return -1;
+							return g_flexFragmentReassembler.VerifiedPrefix(static_cast<std::uint32_t>(capcode),
+								number, vt, fragment, observedAt);
+						});
+					delivery.Record(pdw::flex::Reception());
+					alphaSum = delivery.alphaSum;
+					check = delivery.check;
+					unreliableAlpha = delivery.incomplete;
 				}
 				fragmentHeader = check.Read(frame, headerIndex);
 				iFragmentNumber = static_cast<int>((fragmentHeader >> 11) & 3);
@@ -661,7 +664,8 @@ void FLEX::showframe(int asa, int vsa)
 					observation.messageType = static_cast<unsigned int>(vt);
 					observation.fragmentNumber = static_cast<unsigned int>(iFragmentNumber);
 					observation.continuation = iContinuationFlag != 0;
-					observation.observedAtMs = FlexFragmentNowMs();
+					observation.observedAtMs = observedAt;
+					observation.alphaSum = alphaSum;
 					observation.displayAddress = Current_MSG[MSG_CAPCODE];
 					observation.displayTime = Current_MSG[MSG_TIME];
 					observation.displayDate = Current_MSG[MSG_DATE];
@@ -949,6 +953,7 @@ void FLEX::showblock(int blknum)
 	{
 		memset(frame, 0, sizeof(frame));
 		memset(damagedWords, 0, sizeof(damagedWords));
+		memset(correctedTwice, 0, sizeof(correctedTwice));
 	}
 
 	for (int i=0; i<8; i++)	// format 32 bit frame into output buffer to do error correction
@@ -974,6 +979,7 @@ void FLEX::showblock(int blknum)
 		err = ecd();		// do error correction (ecd also updates quality counters)
 
 		k = (blknum << 3) + i;
+		if (k >= 0 && k < 88) correctedTwice[k] = err == 2;
 
 		cc = 0x0000l;
 
@@ -983,30 +989,40 @@ void FLEX::showblock(int blknum)
 			if (ob[j] == 0) cc ^= 0x100000l;
 		}
 
-		if (err == 3)
+		if (err == 3) cc |= 0x400000l;
+		if (err >= 2 && k >= 0 && k < 88)
 		{
-			cc |= 0x400000l;
-			if (k >= 0 && k < 88)
-			{
-				unsigned raw = 0;
-				for (unsigned bit = 0; bit < 32; ++bit)
-					if (block[8 * bit + i]) raw |= 1u << bit;
-				damagedWords[k] = raw;
-			}
+			unsigned raw = 0;
+			for (unsigned bit = 0; bit < 32; ++bit)
+				if (block[8 * bit + i]) raw |= 1u << bit;
+			damagedWords[k] = raw;
 		}
 
 		if (k >= 0 && k < 200) frame[k] = cc;
 	}
 
 	if (blknum == 10 && flex_speed == STAT_FLEX1600 && !bReflex && !Profile.FlexGroupMode &&
-		frame[0] > 0x3fffffL && flexContinuity.VerifiedInfo())
+		flexContinuity.VerifiedInfo())
 	{
-		const long recovered = pdw::flex::RecoverAlphaBlock(frame, damagedWords, ecs, MODE_ALPHA);
-		if (recovered >= 0)
+		if (frame[0] > 0x3fffffL)
 		{
-			frame[0] = recovered;
-			++pdw::flex::Reception().recoveredBlocks;
-			flexContinuity.ConfirmBlock(true, true);
+			const long recovered = pdw::flex::RecoverAlphaBlock(frame, damagedWords, ecs, MODE_ALPHA);
+			if (recovered >= 0)
+			{
+				frame[0] = recovered;
+				++pdw::flex::Reception().recoveredBlocks;
+				flexContinuity.ConfirmBlock(true, true);
+			}
+		}
+		else
+		{
+			const long recovered = pdw::flex::RecoverSingleAlphaVector(frame, damagedWords, ecs, MODE_ALPHA);
+			if (recovered >= 0)
+			{
+				frame[(frame[0] >> 10) & 63] = recovered;
+				++pdw::flex::Reception().badVectors;
+				++pdw::flex::Reception().recoveredVectors;
+			}
 		}
 	}
 	vsa = (int) ((frame[0] >> 10) & 0x3f);		// get word where vector  field starts (6 bits)

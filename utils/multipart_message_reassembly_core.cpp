@@ -175,6 +175,12 @@ namespace
 				++offset;
 				SkipMarkerGap(text, length, offset);
 			}
+			const unsigned char opening = offset < length && IsOpenBracket(text[offset]) ? text[offset] : 0;
+			if (opening)
+			{
+				++offset;
+				SkipSpaces(text, length, offset);
+			}
 			unsigned int part = 0;
 			if (!ReadNumber(text, length, offset, part)) continue;
 			SkipMarkerGap(text, length, offset);
@@ -182,6 +188,12 @@ namespace
 			SkipMarkerGap(text, length, offset);
 			unsigned int total = 0;
 			if (!ReadNumber(text, length, offset, total)) continue;
+			if (opening)
+			{
+				SkipSpaces(text, length, offset);
+				if (offset == length || !MatchingBrackets(opening, text[offset])) return false;
+				++offset;
+			}
 			if (offset < length && IsWord(text[offset])) continue;
 			if (offset + 1 < length && text[offset] == '/' && std::isdigit(text[offset + 1])) continue;
 
@@ -315,34 +327,32 @@ namespace
 			}
 		}
 
-		const std::size_t candidates[2] = { trimBegin, trimEnd > 12 ? trimEnd - 12 : trimBegin };
-		for (int pass = 0; pass < 2; ++pass)
+		std::size_t trailing = trimEnd;
+		if (trimEnd > trimBegin && IsCloseBracket(text[trimEnd - 1]))
+			while (trailing > trimBegin && !IsOpenBracket(text[--trailing])) {}
+		for (const std::size_t pos : {trimBegin, trailing})
 		{
-			for (std::size_t pos = candidates[pass]; pos < trimEnd; ++pos)
-			{
-				if (pass == 0 && pos != trimBegin) break;
-				if (!IsOpenBracket(text[pos])) continue;
-				std::size_t offset = pos + 1;
-				SkipSpaces(text, trimEnd, offset);
-				unsigned int part = 0;
-				if (!ReadNumber(text, trimEnd, offset, part)) continue;
-				SkipSpaces(text, trimEnd, offset);
-				if (!MatchOfConnector(text, trimEnd, offset, false)) continue;
-				SkipSpaces(text, trimEnd, offset);
-				unsigned int total = 0;
-				if (!ReadNumber(text, trimEnd, offset, total)) continue;
-				SkipSpaces(text, trimEnd, offset);
-				if (offset >= trimEnd || !MatchingBrackets(text[pos], text[offset])) continue;
-				const std::size_t closeEnd = offset + 1;
-				if (pass == 1 && closeEnd != trimEnd) continue;
-				if (part == 0 || total < 2 || total > 32 || part > total) continue;
+			if (pos >= trimEnd || !IsOpenBracket(text[pos])) continue;
+			std::size_t offset = pos + 1;
+			SkipSpaces(text, trimEnd, offset);
+			unsigned int part = 0;
+			if (!ReadNumber(text, trimEnd, offset, part)) continue;
+			SkipSpaces(text, trimEnd, offset);
+			if (!MatchOfConnector(text, trimEnd, offset, false)) continue;
+			SkipSpaces(text, trimEnd, offset);
+			unsigned int total = 0;
+			if (!ReadNumber(text, trimEnd, offset, total)) continue;
+			SkipSpaces(text, trimEnd, offset);
+			if (offset >= trimEnd || !MatchingBrackets(text[pos], text[offset])) continue;
+			const std::size_t closeEnd = offset + 1;
+			if (pos != trimBegin && closeEnd != trimEnd) continue;
+			if (part == 0 || total < 2 || total > 32 || part > total) continue;
 
-				marker.part = part;
-				marker.total = total;
-				marker.begin = pos;
-				marker.end = closeEnd;
-				return true;
-			}
+			marker.part = part;
+			marker.total = total;
+			marker.begin = pos;
+			marker.end = closeEnd;
+			return true;
 		}
 
 		return false;
@@ -400,6 +410,8 @@ namespace
 		}
 		while (rightBegin < rightEnd && IsSeparator(observation.text[rightBegin]))
 		{
+			if (observation.text[rightBegin] == '-' && rightBegin + 1 < rightEnd &&
+				std::isdigit(observation.text[rightBegin + 1])) break;
 			++rightBegin;
 			while (rightBegin < rightEnd && std::isspace(observation.text[rightBegin])) ++rightBegin;
 		}
@@ -523,6 +535,12 @@ MultipartResult MultipartReassembler::Observe(const MultipartObservation& observ
 				observation.colors + observation.length);
 	}
 	PreparePart(observation, marker, incoming.text, incoming.colors);
+	if (incoming.text.empty())
+	{
+		result.status = MULTIPART_INVALID;
+		result.evicted.swap(evicted);
+		return result;
+	}
 
 	if (MatchesRecentCompletion(observation, marker.part, marker.total, incoming.text))
 	{
@@ -563,14 +581,14 @@ MultipartResult MultipartReassembler::Observe(const MultipartObservation& observ
 		}
 		if (marker.part != 1)
 		{
-			FlushSlotInto(slotIndex, evicted);
+			FlushSlotInto(slotIndex, evicted, FlushCause::Conflict);
 			result.status = MULTIPART_CONFLICT;
 			result.evicted.swap(evicted);
 			return result;
 		}
 		// A different Part 1 replaces an incomplete chain; flush prior buffered
 		// part(s) first so the earlier incomplete message is never lost.
-		FlushSlotInto(slotIndex, evicted);
+		FlushSlotInto(slotIndex, evicted, FlushCause::Conflict);
 		Slot& replacement = slots_[slotIndex];
 		replacement.active = true;
 		replacement.address = observation.address;
@@ -596,6 +614,7 @@ MultipartResult MultipartReassembler::Observe(const MultipartObservation& observ
 			return result;
 		}
 	MultipartResult completed = Complete(slotIndex);
+	completed.partNumber = marker.part;
 	completed.evicted.insert(completed.evicted.begin(), evicted.begin(), evicted.end());
 	return completed;
 }
@@ -612,7 +631,7 @@ std::vector<MultipartResult> MultipartReassembler::DrainAll()
 	std::vector<MultipartResult> flushed;
 	for (std::size_t index = 0; index < slots_.size(); ++index)
 	{
-		if (slots_[index].active) FlushSlotInto(index, flushed);
+		if (slots_[index].active) FlushSlotInto(index, flushed, FlushCause::Reset);
 	}
 	return flushed;
 }
@@ -643,7 +662,7 @@ void MultipartReassembler::ExpireInto(std::uint64_t nowMs,
 		const bool flexDeadline = flexWindowMs_ && slot.protocolKey == "FLEX";
 		if (flexDeadline ? elapsed > flexWindowMs_ : elapsed >= timeoutMs_)
 		{
-			FlushSlotInto(index, flushed);
+			FlushSlotInto(index, flushed, FlushCause::Timeout);
 		}
 	}
 	completions_.erase(
@@ -657,7 +676,7 @@ void MultipartReassembler::ExpireInto(std::uint64_t nowMs,
 }
 
 void MultipartReassembler::FlushSlotInto(std::size_t index,
-	std::vector<MultipartResult>& flushed)
+	std::vector<MultipartResult>& flushed, FlushCause cause)
 {
 	if (index >= slots_.size() || !slots_[index].active) return;
 	Slot& slot = slots_[index];
@@ -670,6 +689,7 @@ void MultipartReassembler::FlushSlotInto(std::size_t index,
 		partial.assembled = false;
 		partial.truncated = false;
 		partial.isPartialFlush = true;
+		partial.cause = cause;
 		partial.partNumber = part.partNumber;
 		partial.totalParts = part.totalParts;
 		partial.address = part.address;

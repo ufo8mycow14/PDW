@@ -64,7 +64,7 @@ steps aside when there is too little room for messages.
 
 To join FLEX headers, open **Settings > Display > View and columns** and enable
 **Join FLEX alpha/secure parts** with Group Mode off. Numbered text such as
-`Part 1 of 2` is handled independently. A missing part cannot be recreated from
+`Part 1 of 2` or `Part: [1/2]` is handled independently. A missing part cannot be recreated from
 the other recipient's copy. [Timing, limits and troubleshooting](docs/FLEX_FRAGMENTS.md).
 
 **View > Reception details** separates recovered adjacent frames from recovered
@@ -72,8 +72,12 @@ bursts. The next line shows how many adjacent recoveries also needed frame
 information correction. **Block headers** counts damaged headers and the subset recovered
 from independently checked frames. **FLEX alpha checksum** shows how many
 received fragments passed, including unique repairs of one or two damaged
-words. A failed text repair stays incomplete rather than creating a plausible
-but incorrect join. The percentage cannot measure missing transmissions.
+words. **Message pointers** shows vectors recovered without guessing an address.
+The **Whole-message check** uses a second checksum where available. A conflicting
+correction stays incomplete even if the fragment check passed. The percentage
+cannot measure missing transmissions or guarantee character accuracy.
+Under **Numbered messages**, compare first and later parts that expired with
+conflicts, resets and full buffers. These are parts, not additional messages.
 Missing endings, unpaired continuations and incomplete numbered messages stay
 visible inline. Signal quality is not the percentage of text decoded correctly.
 
@@ -109,14 +113,19 @@ flowchart LR
     Worker --> Decode[Native decoders]
     Legacy[Serial and legacy inputs] --> Decode
     Decode -->|Damaged FLEX-1600 block| Block[Unique header plus independent vector and text checks]
+    Decode -->|One damaged pointer| Vector[Single short address and verified alpha body]
+    Vector -->|Unique vector| Integrity
     Block -->|Verified| Integrity[Fragment checksum and bounded repair]
     Decode -->|Weak adjacent sync| Predict[Check timing, frame number and error budget]
     Predict -->|Verified FLEX alpha| Integrity
     Decode -->|Eligible FLEX alpha| Integrity
     Decode -->|Clipped FLEX body| Incomplete[Mark incomplete]
-    Incomplete --> Route
-    Integrity -->|Unambiguous| Join[Optional FLEX and numbered text assembly]
-    Integrity -->|Ambiguous or unrepaired body| Route[Filters and routing]
+    Integrity -->|Eligible damaged word| Whole[Check complete message signature if available]
+    Whole -->|Unique correction| Join[Optional FLEX and numbered text assembly]
+    Whole -->|Conflicting evidence| Incomplete
+    Integrity -->|Unambiguous| Join
+    Integrity -->|Ambiguous or unrepaired body| Incomplete
+    Incomplete --> Route[Filters and routing]
     Decode -->|Other messages| Join
     Join -->|Original, joined or incomplete| Route
     Route --> Batch[Complete message block per destination]
