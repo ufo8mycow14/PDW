@@ -277,7 +277,7 @@ inline AlphaDelivery InspectAlpha(const long (&frame)[200], const unsigned (&dam
 	const long header = frame[headerIndex];
 	const unsigned fragment = (header >> 11) & 3;
 	const bool trusted = verified && !correctedTwice[headerIndex] && header >= 0 && header <= 0x1fffffL;
-	if (trusted && (header & 1024) && !corrected && check.result == CheckResult::Matched)
+	if (trusted && ((header & 1024) || fragment == 0) && !corrected && check.result == CheckResult::Matched)
 		delivery.alphaSum = AlphaSum(frame, first, last, fragment == 3);
 	const bool pairedTie = affected == 2 && !corrected && check.result == CheckResult::Ambiguous;
 	if (trusted && !(header & 1024) && (affected == 1 || pairedTie) && check.position < 0)

@@ -37,6 +37,32 @@ parity, wrong timing, excess damage, disabled mode, invalid block or reset.
 before using dynamic control handles. Neither change adds an endpoint or
 requires a new service. The release package still requires a clean checkout.
 
+### Reused FLEX numbers and missing numbered starts
+
+Before the change, `flex-adjacent-frame-continuation` lost the second of two
+distinct synthetic messages with the same address, number and type. The
+decoder passed both fragment checks but the replay cache treated the key as
+proof of duplication. The [recheck](FLEX_FRAGMENTS.md#when-the-same-number-is-used-again)
+does not relax the normal four-minute retention period or use other recipients.
+
+Both architectures tested eight prefix variants, 32 intended endings and 32
+received endings for each start. Of 8,192 combinations, 217 changed both
+halves and supplied the exact expected ending. All 217 produced the exact
+second message. The other 7,975 stayed suppressed: either the ending did not
+match or one half was reused. No incorrect combination was delivered in this
+matrix. The separate controls cover rollover, both old and new replays,
+unchecked frame information, delay, intervening starts and two-bit damage.
+
+`receiver-native-reused-number` drives the native receiver with seven generated
+frames and a POCSAG control. A numbered second part arrives before the first,
+which itself needs two FLEX frames under the earlier message number. Finally,
+the old pair repeats. Both targets delivered two exact joins and the control
+once each, seven matching fragment checks, two rejected replays, one verified
+reuse and no pending or incomplete rows. The seven-frame mock callback took
+about 29 seconds on one machine; the longer fixture has a 45-second test
+deadline, separate from the receiver's four-second recheck limit. These are
+synthetic outcomes, not a percentage of transmissions received.
+
 ### Receiver timing and log destinations
 
 The live snapshot used to read the clock before reading two worker timestamps.

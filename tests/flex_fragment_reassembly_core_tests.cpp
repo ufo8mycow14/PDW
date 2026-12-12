@@ -388,9 +388,20 @@ int main()
 		Expect(Observe(lossGuard, 801, 3, true, 1000, "partial-start-").heldInBuffer,
 			"buffered start is marked heldInBuffer");
 		std::vector<FragmentResult> expired = lossGuard.DrainExpired(1501);
-		Expect(expired.size() == 1 && expired[0].isPartialFlush &&
+		Expect(expired.size() == 1 && expired[0].isPartialFlush && expired[0].release == ReleaseCause::Expired &&
 			!expired[0].assembled && expired[0].text == "partial-start-",
 			"expired incomplete start flushes losslessly via DrainExpired");
+		Observe(lossGuard, 805, 0, false, 1502, "orphan");
+		Observe(lossGuard, 806, 3, true, 1503, "prefix");
+		Observe(lossGuard, 806, 1, false, 1504, "late");
+		expired = lossGuard.DrainExpired(2005);
+		Expect(expired.size() == 3 && expired[0].release == ReleaseCause::Expired && expired[0].unmatchedContinuation &&
+			expired[1].release == ReleaseCause::Gap && !expired[1].unmatchedContinuation &&
+			expired[2].release == ReleaseCause::Gap && expired[2].unmatchedContinuation,
+			"a missing start and missing middle must not be attributed to the same cause");
+		Observe(lossGuard, 807, 3, true, 2006, "reset");
+		expired = lossGuard.DrainAll();
+		Expect(expired.size() == 1 && expired[0].release == ReleaseCause::Reset, "reset is not a timeout");
 
 		// Conflict replacement flushes the evicted incomplete chain while holding the new start.
 		Observe(lossGuard, 802, 3, true, 2000, "evicted-old-", 5, 4);

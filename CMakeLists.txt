@@ -755,6 +755,13 @@ if(BUILD_TESTING)
 		-FlexFixture $<TARGET_FILE:PDWFlexIqFixtureTests> -PocsagFixture $<TARGET_FILE:PDWPocsagFixtureTests>
 		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/receiver-signature-recovery")
 	set_tests_properties(receiver-native-signature-recovery PROPERTIES TIMEOUT 75)
+	add_test(NAME receiver-native-reused-number
+		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
+		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1" -SplitMessages -ReusedFrames
+		-Executable $<TARGET_FILE:PDW> -MockReceiver $<TARGET_FILE:PDWMockRtlSdr>
+		-FlexFixture $<TARGET_FILE:PDWFlexIqFixtureTests> -PocsagFixture $<TARGET_FILE:PDWPocsagFixtureTests>
+		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/receiver-native-reused")
+	set_tests_properties(receiver-native-reused-number PROPERTIES TIMEOUT 75)
 	add_test(NAME receiver-native-filtered-feed
 		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
 		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1" -SplitMessages

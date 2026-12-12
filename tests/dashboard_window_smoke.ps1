@@ -4,6 +4,7 @@ param(
     [string]$FirstRun,
     [switch]$ReviewOnly,
     [int]$SignatureRepairs = 0,
+    [int]$ReusedPairs = 0,
     [switch]$WithFilters,
     [switch]$SplitMessages
 )
@@ -418,11 +419,14 @@ $null = Wait-For 'refresh returns to summary' { [DashboardFixture]::HasFocus($re
 $summary = [DashboardFixture]::Text($reception,2232)
 Assert-AccessibleControl $reception 2232 'Edit' 'Session snapshot*'
 if ($summary -match 'SYNTHETIC|123456' -or ($SplitMessages -and !$summary.Contains('2 joined   /   0 incomplete'))) { throw 'Reception details exposed data or miscounted joins' }
-if ($SplitMessages -and (!$summary.Contains('FLEX alpha checks: 4 of 4 passed (100.0%)') -or !$summary.Contains('not missed transmissions'))) {
+$expectedAlpha = 4 + 3 * $ReusedPairs
+if ($SplitMessages -and (!$summary.Contains("FLEX alpha checks: $expectedAlpha of $expectedAlpha passed (100.0%)") -or !$summary.Contains('not missed transmissions'))) {
     throw 'Reception details must distinguish verified fragments from all transmissions.'
 }
 $expectedPairs = if ($SignatureRepairs) { 1 } else { 0 }
 if (!$summary.Contains('not a count of lost messages.') -or !$summary.Contains('Message pointers:') -or
+    !$summary.Contains("Reused numbers: $ReusedPairs changed starts, $ReusedPairs rechecked, $ReusedPairs pairs verified") -or
+    !$summary.Contains('Expired: 0 prefixes, 0 lone tails, 0 chains with gaps') -or
     !$summary.Contains('Other incomplete rows: 0') -or !$summary.Contains("Two-word repairs using both checks: $expectedPairs") -or
     ($SplitMessages -and (!$summary.Contains('First parts: 1   /   Later parts: 1   /   Sets completed: 1') -or
         !$summary.Contains("Whole-message check: $SignatureRepairs repairs, 0 conflicts") -or !$summary.Contains('0 blocks dropped')))) {

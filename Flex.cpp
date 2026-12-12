@@ -666,6 +666,16 @@ void FLEX::showframe(int asa, int vsa)
 					observation.continuation = iContinuationFlag != 0;
 					observation.observedAtMs = observedAt;
 					observation.alphaSum = alphaSum;
+					if (check.result == pdw::flex::CheckResult::Matched)
+					{
+						observation.evidence.check = static_cast<int>(fragmentHeader & 1023);
+						if (alphaSum >= 0 && !bLongAddress && !correctedTwice[0] && !correctedTwice[j] &&
+							!correctedTwice[vb] && pdw::flex::ValidControlWord(frame[vb]))
+						{
+							observation.evidence.frame = flexContinuity.VerifiedOrdinal();
+							if (iFragmentNumber == 3) observation.evidence.signature = static_cast<int>(frame[w1] & 127);
+						}
+					}
 					observation.displayAddress = Current_MSG[MSG_CAPCODE];
 					observation.displayTime = Current_MSG[MSG_TIME];
 					observation.displayDate = Current_MSG[MSG_DATE];
@@ -690,6 +700,9 @@ void FLEX::showframe(int asa, int vsa)
 					if (headerClean && iFragmentNumber < 3) ++counts.continuations;
 					if (bFlexAssembledCopyReady) ++counts.completed;
 					if (flexFragmentResult.status == pdw::flex::FRAGMENT_DUPLICATE) ++counts.duplicates;
+					if (flexFragmentResult.changedStart) ++counts.changedStarts;
+					if (flexFragmentResult.rechecked && flexFragmentResult.assembled) ++counts.reusedPairs;
+					else if (flexFragmentResult.rechecked) ++counts.reuseCandidates;
 					if (flexFragmentResult.status == pdw::flex::FRAGMENT_CONFLICT ||
 						flexFragmentResult.status == pdw::flex::FRAGMENT_CAPACITY_REACHED) ++counts.conflicts;
 					counts.pending.store(static_cast<unsigned long>(g_flexFragmentReassembler.ActiveCount()));
@@ -1010,6 +1023,7 @@ void FLEX::showblock(int blknum)
 			if (recovered >= 0)
 			{
 				frame[0] = recovered;
+				flexContinuity.RestoredLayout();
 				++pdw::flex::Reception().recoveredBlocks;
 				flexContinuity.ConfirmBlock(true, true);
 			}
@@ -1020,6 +1034,7 @@ void FLEX::showblock(int blknum)
 			if (recovered >= 0)
 			{
 				frame[(frame[0] >> 10) & 63] = recovered;
+				flexContinuity.RestoredLayout();
 				++pdw::flex::Reception().badVectors;
 				++pdw::flex::Reception().recoveredVectors;
 			}

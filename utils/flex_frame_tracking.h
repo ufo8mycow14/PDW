@@ -23,6 +23,8 @@ struct ReceptionCounters
 	std::atomic<unsigned long> signatureRepairs{0}, signaturePairs{0}, signatureConflicts{0};
 	std::atomic<unsigned long> badBlocks{0}, badVectors{0}, badAddresses{0}, badHeaders{0};
 	std::atomic<unsigned long> starts{0}, continuations{0}, completed{0}, conflicts{0}, duplicates{0};
+	std::atomic<unsigned long> changedStarts{0}, reuseCandidates{0}, reusedPairs{0};
+	std::atomic<unsigned long> expiredPrefixes{0}, expiredTails{0}, expiredGaps{0}, resetParts{0};
 	std::atomic<unsigned long> pending{0}, pendingText{0};
 	std::atomic<unsigned long> textStarts{0}, textTails{0}, textCompleted{0}, textDuplicates{0};
 	std::atomic<unsigned long> expiredFirst{0}, expiredLater{0}, textConflicts{0}, textResets{0}, textCapacity{0};
@@ -55,6 +57,7 @@ public:
 		countdown_ = 0;
 		confirmed_ = false;
 		verifiedInfo_ = false;
+		restoredLayout_ = false;
 	}
 
 	void Advance()
@@ -80,6 +83,11 @@ public:
 	}
 
 	bool VerifiedInfo() const { return verifiedInfo_; }
+	void RestoredLayout() { restoredLayout_ = true; }
+	int VerifiedOrdinal() const
+	{
+		return verifiedInfo_ && !restoredLayout_ && expected_ >= 0 ? (expected_ + 1919) % 1920 : -1;
+	}
 
 	void ConfirmBlock(bool valid, bool twoLevel1600)
 	{
@@ -157,6 +165,7 @@ private:
 	static constexpr int infoDelay = 48;
 	int expected_ = -1, elapsed_ = 0, countdown_ = 0, syncErrors_ = 0;
 	bool confirmed_ = false, adjacent_ = false, inverted_ = false, verifiedInfo_ = false;
+	bool restoredLayout_ = false;
 };
 
 } }

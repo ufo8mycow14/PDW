@@ -41,10 +41,37 @@ payload. An identical future-cycle fragment received before its position is
 ambiguous with a retransmission, so it is handled fail-closed and must be seen
 again in sequence. Conflicting or incomplete chains never produce a guessed
 message. After a chain completes, its capcode/message-number/message-type
-identity is quarantined for the retention window. Trailing fragments, changed
-rendering colors, and changed-content replays for that identity cannot create a
-second or mixed assembled copy; the identity becomes reusable after the window
-expires.
+identity is quarantined for the retention window. A trailing fragment, a
+change in rendering colors or a changed payload alone cannot reopen it. The
+identity becomes freely reusable after the window expires.
+
+## When the same number is used again
+
+The six-bit number is not globally unique. A second message can use the same
+number while PDW still remembers the first. The old replay check discarded
+both pieces. When that message contained `Part 1 of 2`, a correctly received
+`Part 2 of 2` could expire on its own. This is a reproduced failure mode, not
+evidence that every missing part was transmitted.
+
+PDW now makes one narrow exception for **two consecutive FLEX-1600 frames**.
+Both the earlier and the new message must each be a verified alpha start and
+final F0 for the same short address, message number and type. Each pair needs:
+
+- valid uncorrected frame information, consecutive frame numbers (including
+  rollover), no restored layout and at most four seconds between observations;
+- two matched fragment checks (K), no two-bit correction in the relevant
+  control or message words, printable text and a nonzero signature (S) that
+  matches the complete text;
+- different start and end checks from previous pairs for this identity, a
+  different S and different character sums for **each** half. A replay of the
+  old ending cannot verify against the new start.
+
+Up to 128 candidate starts can wait separately from normal assembly. A second
+competing start, wrong ending, reset, expired candidate or checksum conflict
+leaves the replay suppressed. PDW never uses this buffer to repair a damaged
+word or to emit a speculative partial. A verified pair follows the ordinary
+numbered-text, filtering and display path. Checksums can collide; they are
+not cryptographic signatures. Other message types retain the existing rule.
 
 ## Recovering a damaged frame header
 
@@ -293,7 +320,16 @@ different recipient or nearby timestamp. Mismatched brackets are not markers.
    `badVectors`, `badAddresses` and `badHeaders` describe decoder observations.
    `flexStarts`, `flexTails`, `flexCompleted`, `flexConflicts` (including
    capacity rejections) and `flexDuplicates` describe assembly. `flexPending`
-   and `textPending` are current queue counts.
+   and `textPending` are current queue counts. `flexPending` includes short
+   rechecks. `changedStarts` counts starts with a different matched K from all
+   retained starts for the same key. `reuseCandidates` is how many entered the
+   recheck buffer; `reusedPairs` counts those verified and included in
+   `flexCompleted`. These are overlapping stages, not extra messages.
+   `expiredPrefixes` counts contiguous prefixes without an ending;
+   `expiredTails` counts unpaired continuations without a start. `expiredGaps`
+   counts chains with a prefix and at least one received part beyond a gap,
+   once per chain. `resetParts` counts fragments released on reset or shutdown.
+   These are measured before filtering and duplicate suppression.
 6. For numbered text, compare accepted `textStarts` and `textTails` with
    `textCompleted` sets and `textDuplicates` ignored repeats. `expiredFirst`
    and `expiredLater` count individual parts released after a timeout. A first

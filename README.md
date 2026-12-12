@@ -81,6 +81,10 @@ The **Whole-message check** can select a unique repair of two damaged text
 words together. It counts a pair once. A conflicting correction stays incomplete
 and does not count as a pass even if the fragment checksum matches. The percentage
 cannot measure missing transmissions or guarantee character accuracy.
+**Reused numbers** counts changed starts, candidates checked again and verified
+new pairs. An earlier message number no longer hides a distinct two-frame
+message when both halves and the complete message verify. **Expired** separates
+missing endings, lone tails and gaps inside a chain from resets.
 Under **Numbered messages**, compare first and later parts that expired with
 conflicts, resets and full buffers. These are parts, not additional messages.
 Missing endings, unpaired continuations and incomplete numbered messages stay
@@ -129,6 +133,10 @@ flowchart LR
     Whole -->|Unique correction| Join[Optional FLEX and numbered text assembly]
     Whole -->|Conflicting evidence| Incomplete
     Integrity -->|Unambiguous| Join
+    Join -->|Recently completed number| Replay{Distinct verified pair?}
+    Replay -->|Yes| Numbered[Check numbered text]
+    Replay -->|No| Suppress[Keep replay suppressed]
+    Numbered -->|Set ready| Route
     Integrity -->|Ambiguous or unrepaired body| Incomplete
     Incomplete --> Route[Filters and routing]
     Decode -->|Other messages| Join

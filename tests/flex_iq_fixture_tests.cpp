@@ -247,11 +247,12 @@ unsigned WithChecksum(unsigned word) {
 }
 bool nativeSplitFixture=false;
 bool signatureFixture=false;
-std::array<unsigned,88> MessageFrame(int phaseIndex) {
+std::array<unsigned,88> MessageFrame(int phaseIndex,bool reused=false) {
     std::array<unsigned,88> frame; frame.fill(0x155555);
     frame[0]=WithChecksum(2u<<10);
-    frame[1]=32768+123456+(nativeSplitFixture?phaseIndex/2:phaseIndex);
-    const char* splitParts[]={"SYNTHETIC FLEX ","COMPLETE","(Part2of2) COMPLETE","Part: [1/2] SYNTHETIC TEXT"};
+    frame[1]=32768+123456+(reused?0:nativeSplitFixture?phaseIndex/2:phaseIndex);
+    const char* splitParts[]={reused?"Part: [1/2] SYNTHETIC ":"SYNTHETIC FLEX ",reused?"TEXT":"COMPLETE",
+        "(Part2of2) COMPLETE","Part: [1/2] SYNTHETIC TEXT"};
     const std::string text=nativeSplitFixture?std::string(splitParts[phaseIndex]):FixtureText(phaseIndex);
     const bool continuation=nativeSplitFixture && phaseIndex==1;
     frame[3]=continuation?0u:(3u<<11);
@@ -1086,6 +1087,23 @@ void CheckDamagedFragmentWords() {
     fragmentFixture=false;
     messageFixture=false;
 }
+std::vector<unsigned char> ReusedNumberIq() {
+    std::vector<int> stream;
+    const int parts[]={0,1,2,0,1,0,1};
+    for (unsigned index=0;index<7;++index) {
+        auto symbols=AdjacentFrame(index?1:0,2,24+index,0);
+        const auto words=MessageFrame(parts[index],index>=2 && index<=4);
+        const size_t sync=index?32:256;
+        for (unsigned word=0;word<words.size();++word) {
+            const auto encoded=Codeword(words[word]^0x1fffffu);
+            const size_t base=sync+152+256*(word/8)+word%8;
+            for (unsigned bit=0;bit<32;++bit) symbols.at(base+bit*8)=encoded[bit]?0:3;
+        }
+        stream.insert(stream.end(),symbols.begin(),symbols.end());
+    }
+    for (int index=0;index<128;++index) stream.push_back(index%2?0:3);
+    return Modulate(stream,false,false,1);
+}
 std::vector<unsigned char> AdjacentIq() {
     std::vector<int> stream;
     for (int part=0;part<4;++part) {
@@ -1247,6 +1265,74 @@ void CheckDamagedFrameInformation() {
     nativeSplitFixture=false;
     fragmentFixture=false;
     messageFixture=false;
+}
+void CheckRapidReuse() {
+    nativeSplitFixture=fragmentFixture=messageFixture=signatureFixture=true;
+    const auto transmit=[](int part,unsigned ordinal,unsigned prefixChange,unsigned tailChange,bool trusted=true) {
+        auto words=MessageFrame(part);
+        if (part==0) {
+            const unsigned signature=(words[4]-prefixChange-tailChange)&127u;
+            words[4]=((words[4]&~127u)+(prefixChange<<7))|signature;
+        } else words[4]+=tailChange;
+        words[3]&=~1023u;
+        unsigned check=1023;
+        for (unsigned index=3;index<3+(words[2]>>14);++index)
+            for (unsigned shift=0;shift<=16;shift+=8) check-=(words[index]>>shift)&255u;
+        words[3]|=check&1023u;
+        std::copy(words.begin(),words.end(),phase_A.frame);
+        flexContinuity.Information((ordinal/128)%15,ordinal%128,trusted);
+        phase='A';
+        phase_A.showframe(1,2);
+        fixtureClockMs+=1875;
+    };
+    for (unsigned variant=0;variant<13;++variant) {
+        ResetFixture(5);
+        Profile.flexFragmentReassemblyEnabled=true;
+        fixtureClockMs=12000;
+        transmit(0,1916,0,0,variant!=6);
+        transmit(1,1917,0,0);
+        Require(displayedMessages==std::vector<std::string>{"SYNTHETIC FLEX COMPLETE"},"Initial signed chain missing");
+        if (variant==7) phase_A.correctedTwice[4]=true;
+        const unsigned prefix=variant==9?0u:1u;
+        const unsigned tail=variant==10?0u:2u;
+        transmit(0,1919,prefix,tail,variant!=4);
+        phase_A.correctedTwice[4]=false;
+        if (variant==8) fixtureClockMs+=5000;
+        if (variant==11) transmit(0,1919,3,2);
+        if (variant==12) transmit(1,1920,0,0);
+        transmit(1,variant==3?1921:1920,prefix,variant==1?0:variant==2?1:tail,variant!=5);
+        if (!variant) {
+            Require(displayedMessages==std::vector<std::string>{"SYNTHETIC FLEX COMPLETE","TYNTHETIC FLEX EOMPLETE"},
+                "A second independently signed FLEX pair reusing the same number was lost");
+            for (unsigned generation:{0u,1u}) {
+                transmit(0,3,generation,2*generation);
+                transmit(1,4,generation,2*generation);
+            }
+            Require(displayedMessages.size()==2,"Rapid reuse allowed a completed pair to be replayed");
+        } else Require(displayedMessages.size()==1,"Unverified, late, mixed or overlapping pair escaped quarantine");
+        Require(g_flexFragmentReassembler.DrainAll().empty() && !incompleteRows,"Recheck leaked a split copy");
+    }
+    unsigned accepted=0, withheld=0;
+    for (unsigned prefix=0;prefix<8;++prefix) for (unsigned expected=0;expected<32;++expected)
+    for (unsigned received=0;received<32;++received) {
+        ResetFixture(5);
+        Profile.flexFragmentReassemblyEnabled=true;
+        fixtureClockMs=1000;
+        transmit(0,0,0,0);
+        transmit(1,1,0,0);
+        transmit(0,2,prefix,expected);
+        transmit(1,3,prefix,received);
+        std::vector<std::string> rows{"SYNTHETIC FLEX COMPLETE"};
+        if (prefix && expected && expected==received) {
+            rows.push_back(std::string(1,static_cast<char>('S'+prefix))+"YNTHETIC FLEX "+
+                static_cast<char>('C'+received)+"OMPLETE");
+            ++accepted;
+        } else ++withheld;
+        Require(displayedMessages==rows && !incompleteRows && !g_flexFragmentReassembler.ActiveCount(),
+            "Repeated-number matrix lost a distinct pair or accepted an ambiguous combination");
+    }
+    std::cout<<"Rapid number reuse: "<<accepted<<" exact, "<<withheld<<" withheld, 0 incorrect"<<std::endl;
+    nativeSplitFixture=fragmentFixture=messageFixture=signatureFixture=false;
 }
 void CheckConsecutiveSplitFrames() {
     messageFixture=true;
@@ -1572,12 +1658,13 @@ void CheckStreamBoundaries() {
 }
 int main(int argc,char** argv) {
     try {
-        signatureFixture=argc==3 && std::string(argv[1])=="--write-signature-iq";
+        const bool reused=argc==3 && std::string(argv[1])=="--write-reused-iq";
+        signatureFixture=reused || (argc==3 && std::string(argv[1])=="--write-signature-iq");
         const bool adjacent=signatureFixture || (argc==3 && std::string(argv[1])=="--write-continuity-iq");
         nativeSplitFixture=adjacent || (argc==3 && std::string(argv[1])=="--write-split-iq");
         if (nativeSplitFixture || (argc==3 && std::string(argv[1])=="--write-native-iq")) {
             messageFixture=true;
-            const auto iq=adjacent?AdjacentIq():Iq(true,true,0);
+            const auto iq=reused?ReusedNumberIq():adjacent?AdjacentIq():Iq(true,true,0);
             std::ofstream output(argv[2],std::ios::binary);
             output.write(reinterpret_cast<const char*>(iq.data()),static_cast<std::streamsize>(iq.size()));
             output.close();
@@ -1586,7 +1673,7 @@ int main(int argc,char** argv) {
         if (argc==2 && std::string(argv[1])=="--stream-boundaries") { CheckStreamBoundaries(); return 0; }
         if (argc==2 && std::string(argv[1])=="--fragment-integrity") { CheckDamagedFragmentWords(); return 0; }
         if (argc==2 && std::string(argv[1])=="--consecutive-frames") {
-            CheckConsecutiveSplitFrames(); CheckIsolatedSplitFrames(); CheckSplitAccuracy(); CheckDamagedFrameInformation(); return 0;
+            CheckConsecutiveSplitFrames(); CheckIsolatedSplitFrames(); CheckSplitAccuracy(); CheckDamagedFrameInformation(); CheckRapidReuse(); return 0;
         }
         messageFixture=true;
         std::cout<<"FLEX 1600 two-level payload with bounded edge jitter"<<std::endl;

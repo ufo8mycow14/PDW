@@ -4,6 +4,9 @@
 
 **13 December 2026 — source candidate, not a signed release**
 
+- `fix(flex)`: recover a distinct two-frame message under a recently completed number only when both fragment checks and the full message signature verify. Keep replays and ambiguous combinations suppressed.
+- `feat(reception)`: distinguish changed starts, rechecked pairs, missing endings, lone tails, middle gaps and reset releases without collecting message content.
+- `test(receiver)`: check 8,192 same-number combinations and a seven-frame native replay including reversed numbered parts. Wait for both Settings draft controls before testing Revert.
 - `fix(receiver)`: sample the clock after the row and IQ timestamps. Use 64-bit uptime for callback gaps, retries and health so fresh events cannot underflow into the stale range.
 - `fix(logging)`: preserve the monitor filename when reopening or disabling logging. Validate log paths without clipping, keep dates local to each caller and check new separate files with exclusive creation and delete-on-close.
 - `test(flex)`: check the pair matcher against all 73,804,800 combinations of two three-bit masks at three synthetic word pairs. Both architectures withheld 101,934 ambiguous results with no wrong matches in this matrix.

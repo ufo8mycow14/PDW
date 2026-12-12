@@ -1666,6 +1666,17 @@ void ShowFlushedMultipartCopy(const pdw::multipart::MultipartResult& flushed)
 
 void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& result)
 {
+	if (result.status == pdw::flex::FRAGMENT_ORPHAN)
+	{
+		auto& counts = pdw::flex::Reception();
+		if (result.release == pdw::flex::ReleaseCause::Expired)
+		{
+			if (result.unmatchedContinuation) ++counts.expiredTails;
+			else ++counts.expiredPrefixes;
+		}
+		else if (result.release == pdw::flex::ReleaseCause::Gap && !result.unmatchedContinuation) ++counts.expiredGaps;
+		else if (result.release == pdw::flex::ReleaseCause::Reset) ++counts.resetParts;
+	}
 	PdwRowState state = PdwRowState::Original;
 	if (result.truncated) state = PdwRowState::Incomplete;
 	else if (result.status == pdw::flex::FRAGMENT_ORPHAN)

@@ -769,6 +769,8 @@ void PublishReceiverHealthIfRequested()
 			"\"badBlocks\":%lu,\"recoveredBlocks\":%lu,\"badVectors\":%lu,\"badAddresses\":%lu,\"badHeaders\":%lu,"
 			"\"flexStarts\":%lu,\"flexTails\":%lu,\"flexCompleted\":%lu,\"flexConflicts\":%lu,"
 			"\"flexDuplicates\":%lu,\"flexPending\":%lu,\"textPending\":%lu,"
+			"\"changedStarts\":%lu,\"reuseCandidates\":%lu,\"reusedPairs\":%lu,"
+			"\"expiredPrefixes\":%lu,\"expiredTails\":%lu,\"expiredGaps\":%lu,\"resetParts\":%lu,"
 			"\"textStarts\":%lu,\"textTails\":%lu,\"textCompleted\":%lu,\"textDuplicates\":%lu,"
 			"\"expiredFirst\":%lu,\"expiredLater\":%lu,\"textConflicts\":%lu,\"textResets\":%lu,\"textCapacity\":%lu,"
 			"\"weakSync\":%lu,\"recoveredBurst\":%lu,\"correctedAdjacent\":%lu,"
@@ -795,6 +797,8 @@ void PublishReceiverHealthIfRequested()
 			counts.badBlocks.load(), counts.recoveredBlocks.load(), counts.badVectors.load(), counts.badAddresses.load(), counts.badHeaders.load(),
 			counts.starts.load(), counts.continuations.load(), counts.completed.load(), counts.conflicts.load(),
 			counts.duplicates.load(), counts.pending.load(), counts.pendingText.load(),
+			counts.changedStarts.load(), counts.reuseCandidates.load(), counts.reusedPairs.load(),
+			counts.expiredPrefixes.load(), counts.expiredTails.load(), counts.expiredGaps.load(), counts.resetParts.load(),
 			counts.textStarts.load(), counts.textTails.load(), counts.textCompleted.load(), counts.textDuplicates.load(),
 			counts.expiredFirst.load(), counts.expiredLater.load(), counts.textConflicts.load(), counts.textResets.load(), counts.textCapacity.load(),
 			counts.weakSync.load(), counts.recoveredBurst.load(), counts.correctedAdjacent.load(),

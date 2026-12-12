@@ -74,7 +74,10 @@ namespace
 			"Message pointers: %lu initially unreadable, %lu recovered\r\n"
 			"Unreadable: %lu frame info, %lu addresses, %lu headers\r\n"
 			"%lu starts   /   %lu continuations   /   %lu chains completed\r\n"
-			"%lu repeats ignored   /   %lu conflicts or full buffers\r\n\r\n"
+			"%lu repeats ignored   /   %lu conflicts or full buffers\r\n"
+			"Reused numbers: %lu changed starts, %lu rechecked, %lu pairs verified\r\n"
+			"Expired: %lu prefixes, %lu lone tails, %lu chains with gaps\r\n"
+			"Parts released on reset or shutdown: %lu\r\n\r\n"
 			"Audio queue\r\n%llu blocks dropped   /   %llu discarded on reset   /   %llu ms lag\r\n\r\n"
 			"A sequence change can also mean a break in transmission. It is not a count of lost messages.",
 			signal.acceptedDecodeRows, signal.joinedRows, signal.incompleteRows,
@@ -88,7 +91,9 @@ namespace
 			counts.badBlocks.load(), counts.recoveredBlocks.load(),
 			counts.badVectors.load(), counts.recoveredVectors.load(), counts.badFrameInfo.load(), counts.badAddresses.load(),
 			counts.badHeaders.load(), counts.starts.load(), counts.continuations.load(), counts.completed.load(),
-			counts.duplicates.load(), counts.conflicts.load(), signal.decodeQueueDrops,
+			counts.duplicates.load(), counts.conflicts.load(), counts.changedStarts.load(), counts.reuseCandidates.load(),
+			counts.reusedPairs.load(), counts.expiredPrefixes.load(), counts.expiredTails.load(), counts.expiredGaps.load(),
+			counts.resetParts.load(), signal.decodeQueueDrops,
 			signal.decodeResetDiscardedBlocks, signal.decoderLagMs);
 		const HWND text = GetDlgItem(dialog, IDC_RECEPTION_TEXT);
 		SetWindowTextA(text, summary);

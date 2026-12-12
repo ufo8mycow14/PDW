@@ -11,6 +11,7 @@ param(
     [switch]$SplitMessages,
     [switch]$AdjacentFrames,
     [switch]$SignatureFrames,
+    [switch]$ReusedFrames,
     [switch]$RecoveryCycle
 )
 
@@ -149,7 +150,8 @@ try {
             [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_CADENCE', $scenario, 'Process')
             $fixture = Join-Path $directory 'generated-synthetic.iq'
             if ($SignatureFrames -and (!$SplitMessages -or $AdjacentFrames)) { throw 'Select only the signed split fixture.' }
-            $flexMode = if ($SignatureFrames) { '--write-signature-iq' } elseif ($AdjacentFrames) { '--write-continuity-iq' } elseif ($SplitMessages) { '--write-split-iq' } else { '--write-native-iq' }
+            if ($ReusedFrames -and (!$SplitMessages -or $AdjacentFrames -or $SignatureFrames)) { throw 'Select only the reused-number fixture.' }
+            $flexMode = if ($ReusedFrames) { '--write-reused-iq' } elseif ($SignatureFrames) { '--write-signature-iq' } elseif ($AdjacentFrames) { '--write-continuity-iq' } elseif ($SplitMessages) { '--write-split-iq' } else { '--write-native-iq' }
             & $FlexFixture $flexMode $fixture
             if ($SplitMessages) { $settings += "FlexFragmentReassembly=1`r`n" }
             if ($LASTEXITCODE -ne 0) { throw 'Failed to generate synthetic FLEX' }
@@ -218,7 +220,8 @@ try {
                 $expected = @(' SYNTHETIC PAGER A: 12345',' SYNTHETIC PAGER B: 12345',' SYNTHETIC PAGER C: 12345',' SYNTHETIC PAGER D: 12345',' PDW SYNTHETIC TEST')
                 if ($SplitMessages) { $expected = @(' SYNTHETIC FLEX COMPLETE',' SYNTHETIC TEXT COMPLETE',' PDW SYNTHETIC TEST') }
                 $log = Join-Path $directory 'fixture-rows.log'
-                $deadline = [DateTime]::UtcNow.AddSeconds(25)
+                $callbackTimeout = if ($ReusedFrames) { 45 } else { 25 }
+                $deadline = [DateTime]::UtcNow.AddSeconds($callbackTimeout)
                 do {
                     Start-Sleep -Milliseconds 200
                     $process.Refresh()
@@ -235,7 +238,14 @@ try {
                 if ($SplitMessages) {
                     $health = & (Join-Path $sourceRoot 'scripts\observe-receiver-health.ps1') -ProcessId $process.Id -Seconds 4 | Select-Object -Last 1
                     if ($health.joinedRows -ne 2 -or $health.incompleteRows -ne 0 -or $health.rows -ne 3) { throw 'Joined and incomplete counters do not match the synthetic log.' }
-                    if ($health.flexStarts -ne 1 -or $health.flexTails -ne 1 -or $health.flexCompleted -ne 1 -or
+                    $transmitted = if ($ReusedFrames) { 3 } else { 1 }
+                    $reused = [int][bool]$ReusedFrames
+                    if ($health.changedStarts -ne $reused -or $health.reuseCandidates -ne $reused -or $health.reusedPairs -ne $reused -or
+                        $health.expiredPrefixes -or $health.expiredTails -or $health.expiredGaps -or $health.resetParts -or
+                        ($ReusedFrames -and ($health.flexDuplicates -ne 2 -or $health.frameGaps -or $health.flexFrames -ne 7))) {
+                        throw 'FLEX number reuse, replays or incomplete release counters do not match the fixture.'
+                    }
+                    if ($health.flexStarts -ne $transmitted -or $health.flexTails -ne $transmitted -or $health.flexCompleted -ne (1 + $reused) -or
                         $health.flexPending -ne 0 -or $health.textPending -ne 0 -or $health.flexConflicts -ne 0) {
                         throw 'FLEX and numbered-text diagnostics do not match the generated radio frames.'
                     }
@@ -256,10 +266,10 @@ try {
                         throw 'Numbered-message and correction diagnostics did not match the synthetic input.'
                     }
                     $repairs = if ($AdjacentFrames) { 2 } else { $signedRepairs }
-                    if ($health.kRepaired -ne $repairs -or $health.kMatched -ne (4 - $repairs) -or $health.kFailed -ne 0) {
+                    if ($health.kRepaired -ne $repairs -or $health.kMatched -ne (4 + 3 * $reused - $repairs) -or $health.kFailed -ne 0) {
                         throw 'FLEX fragment integrity and repair counts did not match the synthetic input.'
                     }
-                    & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -ReviewOnly -SplitMessages -WithFilters:([bool]$RoutingFixture) -SignatureRepairs $signedRepairs
+                    & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -ReviewOnly -SplitMessages -WithFilters:([bool]$RoutingFixture) -SignatureRepairs $signedRepairs -ReusedPairs $reused
                     Write-Output 'Native FLEX and reversed numbered halves joined exactly once in log, health counters and scrollback.'
                     continue
                 }

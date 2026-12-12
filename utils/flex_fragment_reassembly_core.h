@@ -29,6 +29,13 @@ enum FragmentStatus
 	FRAGMENT_CAPACITY_REACHED
 };
 
+struct PairEvidence
+{
+	int frame = -1;
+	int check = -1;
+	int signature = -1;
+};
+
 struct FragmentObservation
 {
 	std::uint32_t address;
@@ -47,18 +54,24 @@ struct FragmentObservation
 	const std::uint8_t* colors;
 	std::size_t length;
 	int alphaSum = -1;
+	PairEvidence evidence;
 
 	FragmentObservation();
 };
 
+enum class ReleaseCause { Other, Expired, Gap, Reset };
+
 struct FragmentResult
 {
 	FragmentStatus status;
+	ReleaseCause release = ReleaseCause::Other;
 	bool assembled;
 	bool truncated;
 	bool heldInBuffer;
 	bool isPartialFlush;
 	bool unmatchedContinuation;
+	bool changedStart = false;
+	bool rechecked = false;
 	unsigned int fragmentNumber = 3;
 	std::string displayAddress;
 	std::string displayTime;
@@ -112,6 +125,7 @@ private:
 		{
 			bool present;
 			int alphaSum = -1;
+			PairEvidence evidence;
 			unsigned int fragmentNumber;
 			bool continuation;
 			std::uint64_t observedAtMs;
@@ -155,12 +169,23 @@ private:
 		unsigned int messageNumber;
 		unsigned int messageType;
 		std::uint64_t observedAtMs;
+		int startCheck = -1;
+		int endCheck = -1;
+		int signature = -1;
+		int prefixSum = -1;
 
 		Completion();
 	};
+	struct Recheck
+	{
+		std::uint32_t address;
+		unsigned int messageNumber;
+		unsigned int messageType;
+		Slot::Part start;
+	};
 
 	void ExpireInto(std::uint64_t nowMs, std::vector<FragmentResult>& flushed);
-	void FlushSlotInto(std::size_t index, std::vector<FragmentResult>& flushed);
+	void FlushSlotInto(std::size_t index, std::vector<FragmentResult>& flushed, ReleaseCause cause = ReleaseCause::Other);
 	std::size_t Find(std::uint32_t address, unsigned int messageNumber,
 		unsigned int messageType) const;
 	std::size_t FindTentativeStartForAddress(std::uint32_t address,
@@ -175,8 +200,9 @@ private:
 	static bool HasPendingParts(const Slot& slot);
 	static bool WasAccepted(const Slot& slot,
 		const FragmentObservation& observation);
-	bool WasRecentlyCompleted(std::uint32_t address,
-		unsigned int messageNumber, unsigned int messageType) const;
+	void BeginSlot(Slot& slot, const FragmentObservation& observation, const Slot::Part& start);
+	bool CheckCompletion(const FragmentObservation& observation, FragmentResult& result);
+	static bool VerifiedPair(const Slot::Part& start, const Slot::Part& end);
 	bool RememberCompletion(const Slot& slot);
 	FragmentResult AcceptAndDrain(std::size_t slotIndex,
 		const FragmentObservation& observation);
@@ -184,6 +210,7 @@ private:
 
 	std::vector<Slot> slots_;
 	std::vector<Completion> completions_;
+	std::vector<Recheck> rechecks_;
 	bool completionQuarantineSaturated_;
 	std::size_t maximumCompletedIdentities_;
 	std::uint64_t timeoutMs_;

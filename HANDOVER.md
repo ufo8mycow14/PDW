@@ -1,5 +1,16 @@
 # PDW v6.0.0 2026 Release handover
 
+## Reused FLEX numbers — 13 December 2026
+
+Run `flex-adjacent-frame-continuation`, `flex-fragment-reassembly` and
+`receiver-native-reused-number` for Win32 and x64. Expect 217 distinct pairs,
+7,975 withheld controls and no wrong joins in the synthetic matrix. The mock
+receiver must deliver both joins and the POCSAG control with one verified
+reuse and two suppressed replays. See the [audit](docs/REPOSITORY_AUDIT.md#reused-flex-numbers-and-missing-numbered-starts).
+On a live receiver, compare changes in `changedStarts`, `reuseCandidates` and
+`reusedPairs` with `expiredLater` and `expiredGaps`. Do not equate checksum
+passes with receipt of all parts or use one recipient to fill another's gap.
+
 ## Receiver clock and logging — 13 December 2026
 
 Run `rtl-tcp-core`, `receiver-restart-and-crash-decoding`, `legacy-message-safety`

@@ -11,6 +11,7 @@ namespace flex
 namespace
 {
 	const std::size_t kNoSlot = (std::numeric_limits<std::size_t>::max)();
+	constexpr std::uint64_t RecheckWindowMs = 4000;
 }
 
 FragmentObservation::FragmentObservation()
@@ -95,11 +96,8 @@ FragmentResult FragmentReassembler::Observe(const FragmentObservation& observati
 		return result;
 	}
 
-	if (WasRecentlyCompleted(observation.address, observation.messageNumber,
-		observation.messageType))
+	if (CheckCompletion(observation, result))
 	{
-		result.status = FRAGMENT_DUPLICATE;
-		result.heldInBuffer = true;
 		result.evicted.swap(evicted);
 		return result;
 	}
@@ -143,47 +141,14 @@ FragmentResult FragmentReassembler::Observe(const FragmentObservation& observati
 				return result;
 			}
 			FlushSlotInto(slotIndex, evicted);
-			Slot& replacement = slots_[slotIndex];
-			replacement.active = true;
-			replacement.address = observation.address;
-			replacement.messageNumber = observation.messageNumber;
-			replacement.messageType = observation.messageType;
-			replacement.observedAtMs = observation.observedAtMs;
-			replacement.hasStart = true;
-			replacement.nextExpectedFragment = 0;
-			replacement.displayAddress = observation.displayAddress;
-			replacement.displayTime = observation.displayTime;
-			replacement.displayDate = observation.displayDate;
-			replacement.displayMode = observation.displayMode;
-			replacement.displayMessageType = observation.displayMessageType;
-			replacement.displayBitrate = observation.displayBitrate;
-			const Slot::Part start = MakePart(observation);
-			replacement.start = start;
-			Append(replacement, start);
+			BeginSlot(slot, observation, MakePart(observation));
 			result.status = FRAGMENT_CONFLICT;
 			result.heldInBuffer = true;
 			result.evicted.swap(evicted);
 			return result;
 		}
 
-		slot.active = true;
-		slot.tentativeDamagedStart = false;
-		slot.customTimeoutMs = 0;
-		slot.address = observation.address;
-		slot.messageNumber = observation.messageNumber;
-		slot.messageType = observation.messageType;
-		slot.observedAtMs = observation.observedAtMs;
-		slot.hasStart = true;
-		slot.nextExpectedFragment = 0;
-		slot.displayAddress = observation.displayAddress;
-		slot.displayTime = observation.displayTime;
-		slot.displayDate = observation.displayDate;
-		slot.displayMode = observation.displayMode;
-		slot.displayMessageType = observation.displayMessageType;
-		slot.displayBitrate = observation.displayBitrate;
-		const Slot::Part start = MakePart(observation);
-		slot.start = start;
-		Append(slot, start);
+		BeginSlot(slot, observation, MakePart(observation));
 
 		while (slot.pending[slot.nextExpectedFragment].present)
 		{
@@ -381,10 +346,11 @@ std::vector<FragmentResult> FragmentReassembler::DrainExpired(std::uint64_t nowM
 
 std::vector<FragmentResult> FragmentReassembler::DrainAll()
 {
+	rechecks_.clear();
 	std::vector<FragmentResult> flushed;
 	for (std::size_t index = 0; index < slots_.size(); ++index)
 	{
-		if (slots_[index].active) FlushSlotInto(index, flushed);
+		if (slots_[index].active) FlushSlotInto(index, flushed, ReleaseCause::Reset);
 	}
 	return flushed;
 }
@@ -393,12 +359,13 @@ void FragmentReassembler::Reset()
 {
 	for (std::size_t index = 0; index < slots_.size(); ++index) Clear(index);
 	completions_.clear();
+	rechecks_.clear();
 	completionQuarantineSaturated_ = false;
 }
 
 std::size_t FragmentReassembler::ActiveCount() const
 {
-	std::size_t active = 0;
+	std::size_t active = rechecks_.size();
 	for (std::size_t index = 0; index < slots_.size(); ++index)
 		if (slots_[index].active) ++active;
 	return active;
@@ -414,6 +381,10 @@ bool FragmentReassembler::HasPending(std::uint32_t address) const
 void FragmentReassembler::ExpireInto(std::uint64_t nowMs,
 	std::vector<FragmentResult>& flushed)
 {
+	rechecks_.erase(std::remove_if(rechecks_.begin(), rechecks_.end(), [nowMs](const Recheck& candidate)
+	{
+		return nowMs < candidate.start.observedAtMs || nowMs - candidate.start.observedAtMs > RecheckWindowMs;
+	}), rechecks_.end());
 	for (std::size_t index = 0; index < slots_.size(); ++index)
 	{
 		const Slot& slot = slots_[index];
@@ -421,7 +392,7 @@ void FragmentReassembler::ExpireInto(std::uint64_t nowMs,
 		const std::uint64_t limit = slot.customTimeoutMs ? slot.customTimeoutMs : timeoutMs_;
 		if (nowMs >= slot.observedAtMs && nowMs - slot.observedAtMs > limit)
 		{
-			FlushSlotInto(index, flushed);
+			FlushSlotInto(index, flushed, slot.hasStart && HasPendingParts(slot) ? ReleaseCause::Gap : ReleaseCause::Expired);
 		}
 	}
 	completions_.erase(
@@ -437,7 +408,7 @@ void FragmentReassembler::ExpireInto(std::uint64_t nowMs,
 }
 
 void FragmentReassembler::FlushSlotInto(std::size_t index,
-	std::vector<FragmentResult>& flushed)
+	std::vector<FragmentResult>& flushed, ReleaseCause cause)
 {
 	if (index >= slots_.size() || !slots_[index].active) return;
 	Slot& slot = slots_[index];
@@ -448,6 +419,7 @@ void FragmentReassembler::FlushSlotInto(std::size_t index,
 		partial.assembled = false;
 		partial.truncated = slot.truncated;
 		partial.isPartialFlush = true;
+		partial.release = cause;
 		partial.displayAddress = slot.displayAddress;
 		partial.displayTime = slot.displayTime;
 		partial.displayDate = slot.displayDate;
@@ -463,6 +435,7 @@ void FragmentReassembler::FlushSlotInto(std::size_t index,
 		if (slot.pending[f].present && !slot.pending[f].text.empty())
 		{
 			flushed.push_back(MakePartFlushResult(slot.pending[f]));
+			flushed.back().release = cause;
 		}
 	}
 	Clear(index);
@@ -564,6 +537,7 @@ FragmentReassembler::Slot::Part FragmentReassembler::MakePart(
 	Slot::Part part;
 	part.present = true;
 	part.alphaSum = observation.alphaSum;
+	part.evidence = observation.evidence;
 	part.fragmentNumber = observation.fragmentNumber;
 	part.continuation = observation.continuation;
 	part.observedAtMs = observation.observedAtMs;
@@ -606,17 +580,96 @@ bool FragmentReassembler::WasAccepted(const Slot& slot,
 		Matches(slot.accepted[observation.fragmentNumber], observation);
 }
 
-bool FragmentReassembler::WasRecentlyCompleted(std::uint32_t address,
-	unsigned int messageNumber, unsigned int messageType) const
+void FragmentReassembler::BeginSlot(Slot& slot, const FragmentObservation& observation, const Slot::Part& start)
 {
-	for (std::size_t index = 0; index < completions_.size(); ++index)
+	slot.active = true;
+	slot.tentativeDamagedStart = false;
+	slot.customTimeoutMs = 0;
+	slot.address = observation.address;
+	slot.messageNumber = observation.messageNumber;
+	slot.messageType = observation.messageType;
+	slot.observedAtMs = start.observedAtMs;
+	slot.hasStart = true;
+	slot.nextExpectedFragment = 0;
+	slot.displayAddress = start.displayAddress;
+	slot.displayTime = start.displayTime;
+	slot.displayDate = start.displayDate;
+	slot.displayMode = start.displayMode;
+	slot.displayMessageType = start.displayMessageType;
+	slot.displayBitrate = start.displayBitrate;
+	slot.start = start;
+	Append(slot, start);
+}
+
+bool FragmentReassembler::VerifiedPair(const Slot::Part& start, const Slot::Part& end)
+{
+	return start.fragmentNumber == 3 && start.continuation && !end.fragmentNumber && !end.continuation &&
+		!start.text.empty() && !end.text.empty() && start.evidence.frame >= 0 &&
+		end.evidence.frame == (start.evidence.frame + 1) % 1920 &&
+		end.observedAtMs >= start.observedAtMs && end.observedAtMs - start.observedAtMs <= RecheckWindowMs &&
+		start.evidence.check >= 0 && end.evidence.check >= 0 && start.evidence.signature > 0 &&
+		start.alphaSum >= 0 && end.alphaSum >= 0 && start.alphaSum + end.alphaSum == 127;
+}
+
+bool FragmentReassembler::CheckCompletion(const FragmentObservation& observation, FragmentResult& result)
+{
+	const bool initial = observation.fragmentNumber == 3 && observation.continuation;
+	const auto& evidence = observation.evidence;
+	bool changed = initial && evidence.check >= 0;
+	bool eligible = evidence.frame >= 0 && evidence.check >= 0 && observation.alphaSum >= 0 &&
+		observation.length && observation.length <= maximumBytes_ && completions_.size() < maximumCompletedIdentities_;
+	bool found = false;
+	for (const auto& prior : completions_)
 	{
-		const Completion& completion = completions_[index];
-		if (completion.address == address &&
-			completion.messageNumber == messageNumber &&
-			completion.messageType == messageType) return true;
+		if (prior.address != observation.address || prior.messageNumber != observation.messageNumber ||
+			prior.messageType != observation.messageType) continue;
+		found = true;
+		if (prior.startCheck < 0 || prior.startCheck == evidence.check) changed = false;
+		if (prior.signature <= 0 || observation.observedAtMs < prior.observedAtMs) eligible = false;
+		if (initial)
+		{
+			if (evidence.signature <= 0 || evidence.signature == prior.signature || observation.alphaSum == prior.prefixSum ||
+				((observation.alphaSum + 128 - evidence.signature) & 127) == ((prior.prefixSum + 128 - prior.signature) & 127))
+				eligible = false;
+		}
+		else if (prior.endCheck == evidence.check) eligible = false;
 	}
-	return false;
+	const auto pending = std::find_if(rechecks_.begin(), rechecks_.end(), [&](const Recheck& candidate)
+	{
+		return candidate.address == observation.address && candidate.messageNumber == observation.messageNumber &&
+			candidate.messageType == observation.messageType;
+	});
+	if (!found)
+	{
+		if (pending != rechecks_.end()) rechecks_.erase(pending);
+		return false;
+	}
+	result.status = FRAGMENT_DUPLICATE;
+	result.heldInBuffer = true;
+	result.changedStart = changed;
+	if (pending == rechecks_.end())
+	{
+		if (eligible && changed && rechecks_.size() < slots_.size())
+		{
+			rechecks_.push_back({observation.address, observation.messageNumber, observation.messageType, MakePart(observation)});
+			result.status = FRAGMENT_BUFFERED_START;
+			result.rechecked = true;
+		}
+		return true;
+	}
+	if (eligible && !observation.fragmentNumber && !observation.continuation &&
+		pending->start.text.size() <= maximumBytes_ - observation.length && VerifiedPair(pending->start, MakePart(observation)))
+	{
+		const auto slot = FindFree();
+		if (slot != kNoSlot)
+		{
+			BeginSlot(slots_[slot], observation, pending->start);
+			result = AcceptAndDrain(slot, observation);
+			result.rechecked = true;
+		}
+	}
+	rechecks_.erase(pending);
+	return true;
 }
 
 bool FragmentReassembler::RememberCompletion(const Slot& slot)
@@ -632,6 +685,14 @@ bool FragmentReassembler::RememberCompletion(const Slot& slot)
 	completion.messageNumber = slot.messageNumber;
 	completion.messageType = slot.messageType;
 	completion.observedAtMs = slot.observedAtMs;
+	completion.startCheck = slot.start.evidence.check;
+	if (!slot.truncated && !slot.accepted[1].present && !slot.accepted[2].present &&
+		VerifiedPair(slot.start, slot.accepted[0]))
+	{
+		completion.endCheck = slot.accepted[0].evidence.check;
+		completion.signature = slot.start.evidence.signature;
+		completion.prefixSum = slot.start.alphaSum;
+	}
 	completions_.push_back(completion);
 	return true;
 }
