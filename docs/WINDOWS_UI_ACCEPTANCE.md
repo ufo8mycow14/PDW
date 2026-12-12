@@ -162,6 +162,14 @@ light and dark setup flow, nested history window and local read API.
 `tests/dashboard_browser.cjs` checks the embedded frontend with synthetic
 results. Neither test establishes complete accessibility conformance.
 
+The History fixture checks control containment, overlap and at least
+44-pixel action targets at its initial size, 590 × 590 and 1040 × 748 in
+the test environment. It also checks the modal owner, initial focus,
+**Refresh** and **Apply** names, scrolling a 4,095-character detail, empty
+and overlong paths, invalid days, a
+changed purge destination, Cancel and applying a different retention period.
+All profiles and visible messages in these tests are synthetic.
+
 Chrome 159 exercised the two embedded builds at eight widths from 320 to
 1366 CSS pixels per theme. The sampled text/background ratios were at least
 8.11:1 in Light and 8.64:1 in Dark. The 320 by 200 forced-colours check
@@ -185,6 +193,12 @@ reader or physical receiver activity.
   saved listener is active. Test opening with the default browser.
 - [ ] Use Alt+S, Alt+R and Alt+F in Message History. Verify the cleared form
   returns focus to Search. Confirm the status is announced on database error.
+- [ ] With at least 201 synthetic records, use Alt+N and Alt+P during new
+  arrivals. Verify list focus, stable page boundaries, CSV contents and
+  Refresh. Move between different Windows scales with the filters wrapped.
+- [ ] Use Alt+O from History. Check screen-reader names and the order of
+  storage controls, validation messages, Escape and return focus. Decline
+  purge at its default **No** and check that all rows remain.
 - [ ] With a screen reader, navigate the desktop table and narrow cards.
   Check focus and announcements while paging, pausing and hiding the feed.
 - [x] At 400% zoom and in forced colours, verify long unbroken messages,

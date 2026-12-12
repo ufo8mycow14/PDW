@@ -6,6 +6,20 @@ This record must be refreshed from official upstream release and security
 pages before each PDW release. A newer version is not adopted until it passes
 the complete Win32 and x64 gates and preserves legacy support.
 
+## 13 December 2026 History and competing-vector follow-up
+
+Rechecked cached curl 8.24.0, libssh2 1.11.1 and OpenSSL 3.5.10 source
+digests against the pinned build recipe. No new dependency, driver, output,
+archive schema or HTTP route. The optional `review` value is untrusted:
+the parser rejects duplicate, empty, malformed and overflowing fields.
+Row boundaries use bound SQLite parameters. The non-secret 64-bit event ID
+fingerprint detects ordinary row-number reuse, not malicious tampering. The
+marker also reveals an insertion position and review time. No account,
+authentication or additional access control is implied. The user must still
+trust local applications. The additional FLEX check reuses the bounded
+candidate list, accepts no corrected evidence elsewhere in the phase and
+does not restore disputed header bits. No new traffic fields are logged.
+
 ## 13 December 2026 reader follow-up
 
 Find and Message reader use the same bounded in-memory pane snapshot and

@@ -19,6 +19,7 @@ let offset = 0;
 let timer;
 let active;
 let lastPage;
+let review;
 let needsRefresh = true;
 let unavailable = false;
 
@@ -94,7 +95,7 @@ function renderRow(event) {
 function display(data) {
     unavailable = false;
     const count = data.events.length;
-    const signature = JSON.stringify(data);
+    const signature = JSON.stringify(data.events);
     if (signature !== lastPage) {
         rows.replaceChildren(...data.events.map(renderRow));
         lastPage = signature;
@@ -122,7 +123,8 @@ async function load() {
     const deadline = setTimeout(() => controller.abort(), 8000);
     byId('results').setAttribute('aria-busy', 'true');
     try {
-        const params = new URLSearchParams({ limit: limit.value, offset, q: search.value,
+        const requestedReview = live || !review ? 'start' : review;
+        const params = new URLSearchParams({ limit: limit.value, offset, q: search.value, review: requestedReview,
             protocol: protocol.value, hours: hours.value, assembly: assembly.value, filtered: filtered.checked ? '1' : '0' });
         const response = await fetch('/api/v1/messages?' + params, {
             signal: controller.signal, cache: 'no-store', redirect: 'error'
@@ -131,12 +133,15 @@ async function load() {
         const data = await response.json();
         if (active !== controller) return;
         if (data.version !== 1 || data.error !== undefined || data.offset !== offset ||
+            typeof data.review !== 'string' || !/^\d{1,19}\.\d{1,20}\.\d{1,20}$/.test(data.review) ||
+            (requestedReview !== 'start' && data.review !== requestedReview) ||
             !Number.isSafeInteger(data.total) || data.total < 0 || !Array.isArray(data.events) ||
             data.events.length !== Math.max(0, Math.min(Number(limit.value), data.total - offset))) throw Error();
         if (offset && !data.events.length && offset >= data.total) {
             firstPage();
             return;
         }
+        review = data.review;
         display(data);
         needsRefresh = false;
     } catch {
@@ -156,8 +161,9 @@ async function load() {
     }
 }
 
-function changePage(nextOffset, delay = 0) {
+function changePage(nextOffset, delay = 0, keepReview = false) {
     cancel();
+    if (!keepReview) review = undefined;
     unavailable = false;
     showMode();
     offset = nextOffset;
@@ -173,7 +179,7 @@ function firstPage() {
 
 function browse(direction) {
     live = false;
-    changePage(Math.max(0, offset + direction * Number(limit.value)));
+    changePage(Math.max(0, offset + direction * Number(limit.value)), 0, true);
     byId('results').focus({ preventScroll: true });
 }
 
@@ -194,7 +200,7 @@ byId('clear').addEventListener('click', () => {
 });
 byId('newer').addEventListener('click', () => browse(-1));
 byId('older').addEventListener('click', () => browse(1));
-byId('refresh').addEventListener('click', load);
+byId('refresh').addEventListener('click', firstPage);
 pause.addEventListener('click', () => {
     live = !live;
     showMode();
@@ -210,7 +216,7 @@ privacy.addEventListener('click', () => {
         cancel();
         clearPage();
         setStatus('');
-    } else changePage(offset);
+    } else changePage(offset, 0, true);
 });
 document.addEventListener('focusin', event => {
     const control = event.target;

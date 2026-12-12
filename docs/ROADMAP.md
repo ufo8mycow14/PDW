@@ -32,6 +32,10 @@ conflicts and excludes conflicts from the passing percentage. When every
 remaining block header agrees on where to find addresses and vectors, the
 decoder can verify their text without guessing the remaining header bits.
 A nonzero vector pointing inside its own control field cannot veto recovery.
+For a single recipient with a clean remainder, PDW also tests the mandatory
+checksum of competing in-body pointers. It leaves disputed headers unknown.
+History and the browser keep new arrivals out of earlier pages until Refresh;
+storage and retention changes now have a dedicated native dialog.
 Before promotion, complete clean dual-architecture CI, assistive-technology
 and physical input acceptance, installer verification and trusted signing.
 

@@ -15,7 +15,17 @@ publishing them. These led to three changes:
 | --- | --- | --- |
 | Follow two feeds without a falling or partially painted row | Batch each routed block, prepend to a bounded circular view, copy a coherent viewport for painting. Preserve message boundaries across source lines and wrap only for display. | Oldest rows age out. A reader stays anchored until the row is evicted. Find excludes blocks whose last line has aged out. |
 | Separate reception issues from software buffering | Keep FLEX headers and explicit numbering in separate bounded state machines. Carry original, joined and incomplete state through one routing path. Show queue and assembly counters without retaining message text. | Only matching parts complete immediately. A missing part remains pending until timeout, conflict, reset or shutdown. |
-| Review incidents without a service or another database | Share typed time and assembly predicates between native History, export and the opt-in loopback API. Embed the browser assets in the native executable. | Find works without storage; long-term review requires explicit retention. The browser never controls capture. |
+| Review incidents without a service or another database | Share typed time and assembly predicates and an arrival boundary between native History, export and the opt-in loopback API. Embed the browser assets in the native executable. | Find works without storage; long-term review requires explicit retention. The browser never controls capture. |
+
+History and Find use a shared dialog-unit grid. The review surface keeps
+search, detail and navigation together. Storage changes and deletion live
+in a separate modal with validation and explicit Apply. A short-lived
+SQLite read statement holds the anchor stable during each page request,
+not between requests. The marker lets a paused reader retain a fixed
+UTC cutoff and ignore later inserts without copying the archive, pinning
+the write-ahead log for the life of a window or changing schema. Deletions
+and aliases are deliberately not frozen. Existing API clients can opt out
+by continuing to omit `review`.
 
 An additional decoder runtime, network service or Electron host would increase
 deployment and data exposure without addressing observed reception, ordering

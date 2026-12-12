@@ -378,11 +378,45 @@ inline AlphaBlockLayout ResolveAlphaLayout(const TripleCandidates& candidates)
 	return layout;
 }
 
+inline AlphaBlockLayout ResolveSingleAlphaLayout(const TripleCandidates& candidates, const long (&frame)[200])
+{
+	if (candidates.count > TripleCandidates::capacity) return {};
+	int address = 0;
+	bool single = false, competing = false;
+	for (unsigned index = 0; index < candidates.count; ++index)
+	{
+		const long candidate = static_cast<long>(candidates.words[index]);
+		if (!ValidControlWord(candidate)) continue;
+		const int start = ((candidate >> 8) & 3) + 1;
+		const int vector = (candidate >> 10) & 63;
+		if (vector > 0 && vector < start) continue;
+		if (vector <= start || (address && address != start)) return {};
+		address = start;
+		if (vector == address + 1)
+		{
+			single = true;
+			continue;
+		}
+		const long pointer = frame[address + 1];
+		if (!ValidControlWord(pointer)) return {};
+		const int header = (pointer >> 7) & 127;
+		const int end = header + ((pointer >> 14) & 127);
+		if (vector < header || vector >= end || end > 88 || 2 * vector - address > 88) return {};
+		const long rival = frame[vector];
+		if (rival <= 0 || rival >= 0x1fffffL || ValidControlWord(rival)) return {};
+		competing = true;
+	}
+	if (!single || !competing) return {};
+	return {address, address + 1, -1};
+}
+
 inline AlphaBlockLayout RecoverAlphaBlock(const long (&frame)[200], const unsigned (&damaged)[88],
-	const unsigned (&parityMasks)[25], int alphaType)
+	const unsigned (&parityMasks)[25], int alphaType, bool otherWordsClean = false)
 {
 	if (frame[0] <= 0x3fffffL) return {};
-	const auto layout = ResolveAlphaLayout(FindTripleCandidates(damaged[0], parityMasks));
+	const auto candidates = FindTripleCandidates(damaged[0], parityMasks);
+	auto layout = ResolveAlphaLayout(candidates);
+	if (!layout.Valid() && otherWordsClean) layout = ResolveSingleAlphaLayout(candidates, frame);
 	const auto address = static_cast<unsigned>(layout.addressStart);
 	const auto vectors = static_cast<unsigned>(layout.vectorStart);
 	if (address < 1 || address > 4 || vectors <= address || vectors > 63) return {};

@@ -42,13 +42,16 @@ void MessageArchiveConvertLegacyFilters(const FILTERLIST& filters,
 bool MessageArchiveMergeLegacyFilters(const FILTERLIST& filters,
 	std::string& error);
 bool MessageArchiveQueryHistory(const pdw::archive::HistoryQuery& query,
-	std::vector<pdw::archive::HistoryRow>& rows, int& total, std::string& error);
+	std::vector<pdw::archive::HistoryRow>& rows, int& total, std::string& error,
+	pdw::archive::HistoryReview* review = nullptr);
 bool MessageArchiveExportHistoryCsv(const pdw::archive::HistoryQuery& query,
-	std::ostream& output, int& exported, std::string& error);
+	std::ostream& output, int& exported, std::string& error,
+	const pdw::archive::HistoryReview* review = nullptr);
 bool MessageArchivePurgeHistory(unsigned int retentionDays, int& removed,
 	std::string& error);
 
-std::string MessageArchiveBuildMessagesJson(const pdw::archive::HistoryQuery& query);
+std::string MessageArchiveBuildMessagesJson(const pdw::archive::HistoryQuery& query,
+	pdw::archive::HistoryReview* review = nullptr);
 std::string MessageArchiveBuildCapcodesJson(const std::string& search);
 std::string MessageArchiveStatusText(void);
 unsigned short MessageArchiveDashboardPort(void);

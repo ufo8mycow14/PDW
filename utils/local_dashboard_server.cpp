@@ -188,8 +188,9 @@ std::string UrlDecode(const std::string& value)
 	return result;
 }
 
-std::string QueryValue(const std::string& query, const std::string& name)
+static bool ReadQueryValue(const std::string& query, const std::string& name, std::string& value, bool strict)
 {
+	value.clear();
 	std::size_t start = 0;
 	while (start <= query.size())
 	{
@@ -198,11 +199,22 @@ std::string QueryValue(const std::string& query, const std::string& name)
 			end == std::string::npos ? std::string::npos : end - start);
 		const std::size_t equals = part.find('=');
 		if (UrlDecode(part.substr(0, equals)) == name)
-			return equals == std::string::npos ? std::string() : UrlDecode(part.substr(equals + 1));
+		{
+			if (strict && (!value.empty() || equals == std::string::npos || equals + 1 == part.size())) return false;
+			if (equals != std::string::npos) value = UrlDecode(part.substr(equals + 1));
+			if (!strict) break;
+		}
 		if (end == std::string::npos) break;
 		start = end + 1;
 	}
-	return std::string();
+	return true;
+}
+
+std::string QueryValue(const std::string& query, const std::string& name)
+{
+	std::string value;
+	ReadQueryValue(query, name, value, false);
+	return value;
 }
 
 std::string BuildDashboardHtml()
@@ -279,13 +291,18 @@ namespace
 				review.search = QueryValue(query, "q");
 				const auto assembly = QueryValue(query, "assembly");
 				const auto hours = QueryValue(query, "hours");
+				std::string token;
+				pdw::archive::HistoryReview boundary;
+				const bool validReview = ReadQueryValue(query, "review", token, true) &&
+					(token.empty() || token == "start" || boundary.Parse(token));
 				if (assembly == "incomplete") review.assembly = pdw::archive::AssemblyFilter::Incomplete;
 				if (assembly == "joined") review.assembly = pdw::archive::AssemblyFilter::Joined;
-				if (!hours.empty()) review.sinceUtc = pdw::archive::HistorySinceHours(IntegerQuery(query, "hours", 0, 1, 168));
-				if ((!assembly.empty() && review.assembly == pdw::archive::AssemblyFilter::All) ||
+				if (!hours.empty()) review.sinceUtc = pdw::archive::HistorySinceHours(IntegerQuery(query, "hours", 0, 1, 168), boundary.at);
+				if (!validReview || (!assembly.empty() && review.assembly == pdw::archive::AssemblyFilter::All) ||
 					(!hours.empty() && review.sinceUtc.empty()))
 					SendResponse(client, 400, "Bad Request", "text/plain; charset=utf-8", "Invalid review filter.\n");
-				else SendResponse(client, 200, "OK", "application/json; charset=utf-8", MessageArchiveBuildMessagesJson(review));
+				else SendResponse(client, 200, "OK", "application/json; charset=utf-8",
+					MessageArchiveBuildMessagesJson(review, token.empty() ? nullptr : &boundary));
 			}
 			else if (path == "/api/v1/capcodes")
 				SendResponse(client, 200, "OK", "application/json; charset=utf-8",

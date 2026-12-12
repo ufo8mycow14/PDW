@@ -14,6 +14,7 @@
 #include <functional>
 
 #include "../Headers/output_routes.h"
+#include "history_window.h"
 #include "publishing_core.h"
 
 struct sqlite3;
@@ -141,7 +142,7 @@ void MergeCapcodeDirectoryImport(const std::vector<CapcodeEntry>& existing,
 void PrepareMissingCapcodeImport(const std::vector<CapcodeEntry>& imported,
 	std::vector<CapcodeEntry>& candidates, CapcodeAddMissingStats& stats);
 bool ExportHistoryCsv(const std::string& utf8Path, const HistoryQuery& query,
-	std::ostream& output, int& exported, std::string& error);
+	std::ostream& output, int& exported, std::string& error, const HistoryReview* review = nullptr);
 
 class MessageArchive
 {
@@ -177,7 +178,7 @@ public:
 	bool ListCapcodes(const std::string& search, std::vector<CapcodeEntry>& entries,
 		std::string& error);
 	bool QueryHistory(const HistoryQuery& query, std::vector<HistoryRow>& rows,
-		int& total, std::string& error);
+		int& total, std::string& error, HistoryReview* review = nullptr);
 	bool PurgeHistory(unsigned int retentionDays, int& removed, std::string& error);
 
 private:

@@ -23,52 +23,45 @@ namespace
 
 	void Layout(HWND dialog, bool reading)
 	{
-		RECT unit{0, 0, 4, 8}, client{};
-		if (!MapDialogRect(dialog, &unit) || !GetClientRect(dialog, &client)) return;
-		const int width = MulDiv(client.right, 4, unit.right);
-		const int height = MulDiv(client.bottom, 8, unit.bottom);
+		const pdw::display::ReviewGrid grid(dialog);
+		const int width = grid.width, height = grid.height;
+		if (!width || !height) return;
 		const int inner = width - 24;
 		const int footer = height - 36;
-		const auto place = [dialog](int control, int left, int top, int span, int rows) {
-			RECT area{left, top, left + span, top + rows};
-			MapDialogRect(dialog, &area);
-			SetWindowPos(GetDlgItem(dialog, control), nullptr, area.left, area.top, area.right - area.left,
-				area.bottom - area.top, SWP_NOACTIVATE | SWP_NOZORDER);
-		};
 		int detailTop = 67;
 		if (reading)
 		{
-			place(IDC_FIND_STATUS, 12, 8, inner, 12);
+			grid.Place(IDC_FIND_STATUS, 12, 8, inner, 12);
 			const int span = (inner - 24) / 5;
 			int left = 12;
 			for (int control : readerControls)
 			{
-				place(control, left, 22, span, 25);
+				grid.Place(control, left, 22, span, 25);
 				left += span + 6;
 			}
-			place(IDC_FIND_REFRESH, left, 22, width - left - 12, 25);
+			grid.Place(IDC_FIND_REFRESH, left, 22, width - left - 12, 25);
 		}
 		else
 		{
 			const bool compact = width < 364;
 			const int options = compact ? 53 : 22;
-			place(IDC_FIND_QUERY_LABEL, 12, 8, inner, 12);
-			place(IDC_FIND_QUERY, 12, 22, compact ? inner : inner - 226, 25);
-			place(IDC_FIND_FILTERED, compact ? 12 : width - 232, options, 78, 25);
-			place(IDC_FIND_CASE, compact ? 96 : width - 148, options, 68, 25);
-			place(IDC_FIND_REFRESH, width - 74, options, 62, 25);
-			place(IDC_FIND_RESULTS_LABEL, 12, options + 32, inner, 12);
+			grid.Place(IDC_FIND_QUERY_LABEL, 12, 8, inner, 12);
+			grid.Place(IDC_FIND_QUERY, 12, 22, compact ? inner : inner - 226, 25);
+			grid.Place(IDC_FIND_FILTERED, compact ? 12 : width - 232, options, 78, 25);
+			grid.Place(IDC_FIND_CASE, compact ? 96 : width - 148, options, 68, 25);
+			grid.Place(IDC_FIND_REFRESH, width - 74, options, 62, 25);
+			grid.Place(IDC_FIND_RESULTS_LABEL, 12, options + 32, inner, 12);
 			const int listTop = options + 45;
 			const int available = footer - listTop - 25;
 			const int listHeight = available - (std::max)(42, available / 3);
-			place(IDC_FIND_RESULTS, 12, listTop, inner, listHeight);
+			grid.Place(IDC_FIND_RESULTS, 12, listTop, inner, listHeight);
 			detailTop = listTop + listHeight + 19;
-			place(IDC_FIND_STATUS, 12, footer, inner - 154, 25);
+			grid.Place(IDC_FIND_STATUS, 12, footer, inner - 154, 25);
 		}
-		place(IDC_FIND_PREVIEW_LABEL, 12, detailTop - 13, inner, 12);
-		place(IDC_FIND_DETAIL, 12, detailTop, inner, footer - 6 - detailTop);
-		place(IDC_FIND_READ, width - 160, footer, 80, 25);
-		place(IDCANCEL, width - 74, footer, 62, 25);
+		grid.Place(IDC_FIND_PREVIEW_LABEL, 12, detailTop - 13, inner, 12);
+		grid.Place(IDC_FIND_DETAIL, 12, detailTop, inner, footer - 6 - detailTop);
+		grid.Place(IDC_FIND_READ, width - 160, footer, 80, 25);
+		grid.Place(IDCANCEL, width - 74, footer, 62, 25);
 	}
 
 	void SetTextSize(HWND dialog, SearchState& state, int percent)

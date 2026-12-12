@@ -4,6 +4,10 @@
 
 **13 December 2026 — source candidate, not a signed release**
 
+- `fix(flex)`: preserve verified starts and endings when competing pointers fail the first-vector check inside a single message. Require all other words to be clean. Never restore disputed header bits.
+- `feat(history)`: keep incoming messages from repeating or hiding earlier rows while paging or exporting. Add optional API v1 review markers without changing unpinned requests.
+- `feat(desktop)`: give History a responsive review layout and a separate native Storage and retention dialog. Validate path encoding, length and target before saving or purging.
+- `test(reception)`: check competing vectors across 79,360 header patterns, including ambiguous, damaged and empty alternatives. Exercise inserts between pages, stale reviews, keyboard focus and storage drafts.
 - `fix(filters)`: retry transient Windows candidate CSV replacement errors, revalidate the destination on each attempt and preserve the previous output on persistent contention.
 - `fix(flex)`: keep verified message starts and endings when the only competing layout points inside its own control words. Leave disputed header bits unknown.
 - `test(flex)`: cover both candidate orders, conflicting alternatives, 79,360 damaged headers and the native path from a damaged start to a paired ending.

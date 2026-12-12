@@ -94,7 +94,7 @@ async function checkChromeZoom(origin) {
         const events = Array.from({ length: 50 }, (_, index) => fixture(index));
         events[0].message = message;
         await page.route('**/api/v1/messages?*', route => route.fulfill({
-            json: { version: 1, total: 56, offset: 0, events }
+            json: { version: 1, total: 56, offset: 0, review: '56.123.134000000000000000', events }
         }));
         await page.goto(origin);
         await page.getByText(message, { exact: true }).waitFor();
@@ -117,6 +117,67 @@ async function checkChromeZoom(origin) {
         console.log('400% Chrome zoom, forced colours, 4095-character message and keyboard controls passed');
     } finally {
         await context.close();
+    }
+}
+
+async function checkIncomingMessages(browser, origin) {
+    const page = await browser.newPage({ viewport: { width: 390, height: 740 } });
+    page.setDefaultTimeout(5000);
+    const original = Array.from({ length: 56 }, (_, index) => fixture(index));
+    const latest = [fixture(100), fixture(101), ...original];
+    const firstReview = '56.3278.134000000000000000';
+    const secondReview = '58.9812.134000000010000000';
+    const requests = [];
+    let arrived = false;
+    let replaced = false;
+    await page.route('**/api/v1/messages?*', async route => {
+        const params = new URL(route.request().url()).searchParams;
+        const offset = Number(params.get('offset'));
+        const review = params.get('review');
+        requests.push(review);
+        const pinned = !arrived || (!replaced && review === firstReview);
+        const archive = pinned ? original : latest;
+        await route.fulfill({ json: {
+            version: 1, offset, total: archive.length, review: pinned ? firstReview : secondReview,
+            events: archive.slice(offset, offset + Number(params.get('limit')))
+        } });
+    });
+    try {
+        await page.goto(origin);
+        const addresses = page.locator('#rows .address');
+        await addresses.nth(49).waitFor();
+        await page.locator('#pause').click();
+        const firstPage = await addresses.allTextContents();
+        arrived = true;
+        await page.locator('#older').click();
+        await addresses.first().waitFor();
+        assert.deepEqual([...firstPage, ...await addresses.allTextContents()], original.map(event => event.address),
+            'Arrivals must not repeat or skip messages between pages');
+        assert.equal(requests.at(-1), firstReview);
+        await page.locator('#privacy').click();
+        await page.locator('#privacy').click();
+        await addresses.first().waitFor();
+        assert.equal(requests.at(-1), firstReview);
+        await page.locator('#newer').click();
+        await addresses.nth(49).waitFor();
+        assert.deepEqual(await addresses.allTextContents(), firstPage);
+        replaced = true;
+        await page.locator('#older').click();
+        await page.getByText('Archive unavailable', { exact: true }).waitFor();
+        assert.equal(await addresses.count(), 0, 'A mismatched review must not show unrelated rows');
+        assert.equal(await page.locator('#older').isDisabled(), true);
+        await page.locator('#refresh').click();
+        await page.locator('#rows tr').first().getByText('9000100').waitFor();
+        assert.equal(requests.at(-1), 'start');
+        await page.locator('#older').click();
+        await addresses.first().waitFor();
+        assert.equal(requests.at(-1), secondReview);
+        await page.locator('#pause').click();
+        await page.locator('#rows tr').first().getByText('9000100').waitFor();
+        assert.equal(requests.at(-1), 'start');
+        console.log('Stable history: 56 exact rows across two pages, then 58 on refresh');
+    } finally {
+        await page.close();
     }
 }
 
@@ -155,7 +216,7 @@ async function check(browser, origin) {
             (_, index) => fixture(index + offset));
         if (query === 'slow') await delayed;
         if (query && events.length) events[0].message = query;
-        await route.fulfill({ json: { version: 1, total: count, offset, events } });
+        await route.fulfill({ json: { version: 1, total: count, offset, review: '56.123.134000000000000000', events } });
     });
     const first = page.locator('#rows tr').first();
     const search = page.getByRole('searchbox', { name: 'Search' });
@@ -278,6 +339,7 @@ async function run() {
         assert.match(port, /^49\d{3}$/);
         browser = await chromium.launch({ executablePath: process.env.PDW_BROWSER });
         const origin = `http://127.0.0.1:${port}`;
+        await checkIncomingMessages(browser, origin);
         if (process.env.PDW_CHROME_ZOOM === '1') await checkChromeZoom(origin);
         await check(browser, origin);
     } finally {

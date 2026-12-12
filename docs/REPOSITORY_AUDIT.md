@@ -46,6 +46,68 @@ parity, wrong timing, excess damage, disabled mode, invalid block or reset.
 before using dynamic control handles. Neither change adds an endpoint or
 requires a new service. The release package still requires a clean checkout.
 
+### Competing vectors
+
+`ea36bc7` withheld both three-bit examples at header bit positions
+`10,5,19` and `25,1,23` in the two-fragment fixture. Both left the first
+address at word 1. The possible vectors started at 2 and either 3 or 6.
+The later word was inside the body including the fragment header and
+failed the checksum required for the first vector. With only the header
+damaged, `ResolveSingleAlphaLayout` can exclude those competing positions.
+The normal layout verification still checks the address, every additional
+control, pointer type, extent and K. [Recovery rules](FLEX_FRAGMENTS.md#competing-message-pointers).
+
+Both native targets passed `flex-shared-block-layout`. The matrix flips
+each of 4,960 triples on each of 16 layouts. The unchanged control uses
+only header agreement. With a clean remainder the same inputs produced:
+
+| 79,360 cases per run | Exact header | Layout only | Withheld | Wrong boundaries |
+| --- | ---: | ---: | ---: | ---: |
+| Header agreement | 64,168 | 2,305 | 12,887 | 0 |
+| Additional first-vector check | 64,168 | 2,821 | 12,371 | 0 |
+
+The 516 additional results match an independent polynomial-remainder model:
+146, 108, 167 and 95 at first address positions 1–4 respectively. No extra
+multi-recipient layout was selected. Direct symbol tests damage the start or
+end of a pair, with counterexamples for an error elsewhere, including the
+last parity bit. A checksum-valid alternative, different address start,
+zero, empty, outside extent and oversized candidate list cannot authorise
+this recovery. These are bounded synthetic comparisons, not a claim that a
+checksum detects every corruption.
+
+Two separate synthetic mock-receiver runs each carried 100 standalone alpha
+messages. Each had three randomly placed errors in the initial block header
+of every frame. An isolated `ea36bc7` build and both developer targets saw
+the same inputs. Results per architecture, counting whole exact payloads:
+
+| Input | Previous exact | New exact | Withheld now | Unexpected now |
+| --- | ---: | ---: | ---: | ---: |
+| Existing stress sequence | 87 | 92 | 8 | 0 |
+| Fresh content, masks, noise and offsets | 80 | 89 | 11 | 0 |
+
+The established sequence informed the investigation. The second used new
+seeds 291318–291320 without selecting favourable masks. The remaining rows
+were **not** decoded; they must not be counted as successes. A separate
+0–2 bit control yielded 100/100 exact. These inputs are not an estimate of
+missed live transmissions, signal conditions or other protocols.
+
+### Arrivals during review
+
+The old Win32 History and API returned five records on page two of a
+202-message review after three new insertions. Going back showed the new
+first record rather than the original one. On each developer target a
+second connection committed three inserts; native Next and Previous
+returned the original second and first pages. The two API pages matched
+all 202 expected messages in order, with two on page two. Refresh and the
+unmarked API showed 205. The browser case independently checked all 56
+original entries, then 58 on Refresh, and refused a substituted marker.
+
+Archive tests include tied timestamps, delayed insertion, empty and purged
+reviews, row number reuse, filtered export, and database access by a second
+connection between page requests. The paused view is not a backup: alias
+edits and deletions remain visible. Native tests check pre-apply validation,
+Cancel, persistence and control geometry on synthetic profiles only.
+
 ### Whole-message reader
 
 With the same Windows display settings, the preceding Win32 Find window

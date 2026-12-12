@@ -6,6 +6,30 @@
 
 namespace pdw { namespace display {
 
+class ReviewGrid
+{
+	HWND dialog_;
+
+public:
+	int width = 0, height = 0;
+
+	explicit ReviewGrid(HWND dialog) : dialog_(dialog)
+	{
+		RECT unit{0, 0, 4, 8}, client{};
+		if (!MapDialogRect(dialog, &unit) || !GetClientRect(dialog, &client)) return;
+		width = MulDiv(client.right, 4, unit.right);
+		height = MulDiv(client.bottom, 8, unit.bottom);
+	}
+
+	void Place(int control, int left, int top, int span, int rows) const
+	{
+		RECT area{left, top, left + span, top + rows};
+		MapDialogRect(dialog_, &area);
+		SetWindowPos(GetDlgItem(dialog_, control), nullptr, area.left, area.top, area.right - area.left,
+			area.bottom - area.top, SWP_NOACTIVATE | SWP_NOZORDER);
+	}
+};
+
 class ReviewLayout
 {
 	HWND dialog_;

@@ -87,6 +87,8 @@ namespace
 	struct HistoryDialogState
 	{
 		std::vector<pdw::archive::HistoryRow> rows;
+		pdw::archive::HistoryReview review;
+		std::string appliedSearch;
 		std::string sinceUtc;
 		int offset;
 		int total;
@@ -328,12 +330,12 @@ namespace
 		return text;
 	}
 
-	std::string HistorySince(HWND dialog)
+	std::string HistorySince(HWND dialog, ULONGLONG at)
 	{
 		const LRESULT range = SendDlgItemMessage(dialog, IDC_HISTORY_RANGE, CB_GETCURSEL, 0, 0);
 		if (range < 1 || range > 3) return {};
 		constexpr unsigned int hours[] = {0, 1, 24, 168};
-		return pdw::archive::HistorySinceHours(hours[range]);
+		return pdw::archive::HistorySinceHours(hours[range], at);
 	}
 
 	pdw::archive::HistoryQuery HistoryQueryFromDialog(HWND dialog, int limit, int offset)
@@ -637,7 +639,7 @@ namespace
 		return true;
 	}
 
-	void SetHistoryExportStatus(HWND dialog, const std::string& status)
+	void SetHistoryStatus(HWND dialog, const std::string& status)
 	{
 		SetUtf8Control(dialog, IDC_HISTORY_STATUS, status);
 		HWND statusControl = GetDlgItem(dialog, IDC_HISTORY_STATUS);
@@ -647,7 +649,7 @@ namespace
 
 	void ShowHistoryExportError(HWND dialog, const std::string& error)
 	{
-		SetHistoryExportStatus(dialog, "CSV export failed: " + error);
+		SetHistoryStatus(dialog, "CSV export failed: " + error);
 		const std::string message = Utf8ToPdw(
 			"The message history could not be exported.\r\n\r\n" + error);
 		MessageBoxA(dialog, message.c_str(), "PDW Message History", MB_OK | MB_ICONERROR);
@@ -698,7 +700,8 @@ namespace
 		}
 
 		const pdw::archive::HistoryQuery query = HistoryQueryFromDialog(dialog, 500, 0);
-		if (!MessageArchiveExportHistoryCsv(query, output, exported, error))
+		const auto state = reinterpret_cast<HistoryDialogState*>(GetWindowLongPtr(dialog, GWLP_USERDATA));
+		if (!state || !MessageArchiveExportHistoryCsv(query, output, exported, error, &state->review))
 		{
 			output.close();
 			DeleteFileA(temporaryPath);
@@ -739,7 +742,7 @@ namespace
 		{
 			EnableWindow(button_, FALSE);
 			previousCursor_ = SetCursor(LoadCursor(NULL, IDC_WAIT));
-			SetHistoryExportStatus(dialog_, "Exporting all matching messages...");
+			SetHistoryStatus(dialog_, "Exporting all matching messages...");
 			UpdateWindow(dialog_);
 		}
 
@@ -793,7 +796,7 @@ namespace
 		char status[128] = {};
 		snprintf(status, sizeof(status),
 			"Exported %d matching messages as UTF-8 CSV.", exported);
-		SetHistoryExportStatus(dialog, status);
+		SetHistoryStatus(dialog, status);
 	}
 
 	void ImportCapcodes(HWND dialog, CapcodeDialogState* state)
@@ -959,6 +962,76 @@ namespace
 		SetCapcodeStatus(dialog, "Copied \"" + value + "\" to clipboard.");
 	}
 
+	void LayoutHistory(HWND dialog)
+	{
+		const pdw::display::ReviewGrid grid(dialog);
+		if (!grid.width || !grid.height) return;
+		const int inner = grid.width - 24;
+		const bool compact = grid.width < 440;
+		grid.Place(IDC_HISTORY_STATUS, 12, 10, inner - 110, 25);
+		grid.Place(IDC_HISTORY_STORAGE, grid.width - 115, 8, 103, 25);
+		const int searchWidth = compact ? inner - 62 : inner - 308;
+		grid.Place(IDC_HISTORY_SEARCH_LABEL, 12, 40, searchWidth, 12);
+		grid.Place(IDC_HISTORY_SEARCH, 12, 53, searchWidth, 25);
+		grid.Place(IDC_HISTORY_FILTERED, grid.width - 68, 53, 56, 25);
+		const int filtersTop = compact ? 84 : 40;
+		const int filtersLeft = compact ? 12 : 18 + searchWidth;
+		const int filtersWidth = compact ? inner : 240;
+		const int fields[] = {IDC_HISTORY_PROTOCOL, IDC_HISTORY_RANGE, IDC_HISTORY_ASSEMBLY};
+		const int labels[] = {IDC_HISTORY_PROTOCOL_LABEL, IDC_HISTORY_RANGE_LABEL, IDC_HISTORY_ASSEMBLY_LABEL};
+		RECT fieldSize{};
+		GetWindowRect(GetDlgItem(dialog, IDC_HISTORY_SEARCH), &fieldSize);
+		for (int index = 0; index < 3; ++index)
+		{
+			const int left = filtersLeft + index * (filtersWidth + 6) / 3;
+			const int end = filtersLeft + (index + 1) * (filtersWidth + 6) / 3 - 6;
+			grid.Place(labels[index], left, filtersTop, end - left, 12);
+			grid.Place(fields[index], left, filtersTop + 13, end - left, 160);
+			const HWND combo = GetDlgItem(dialog, fields[index]);
+			RECT bounds{};
+			GetWindowRect(combo, &bounds);
+			const int difference = (fieldSize.bottom - fieldSize.top) - (bounds.bottom - bounds.top);
+			const LRESULT height = SendMessage(combo, CB_GETITEMHEIGHT, static_cast<WPARAM>(-1), 0);
+			if (height != CB_ERR && difference && height + difference > 0)
+				SendMessage(combo, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), height + difference);
+		}
+		const int actionsTop = filtersTop + 45;
+		const int actions[] = {IDC_HISTORY_REFRESH, IDC_HISTORY_CLEAR, IDC_HISTORY_COPY, IDC_HISTORY_ADD_CAPCODE, IDC_HISTORY_EXPORT};
+		for (int index = 0; index < 5; ++index)
+		{
+			const int left = 12 + index * (inner + 6) / 5;
+			const int end = 12 + (index + 1) * (inner + 6) / 5 - 6;
+			grid.Place(actions[index], left, actionsTop, end - left, 25);
+		}
+		SetDlgItemTextA(dialog, IDC_HISTORY_ADD_CAPCODE, compact ? "&Directory..." : "Open in &Directory...");
+		const int footer = grid.height - 34;
+		const int listTop = actionsTop + 32;
+		const int available = footer - listTop - 26;
+		const int detail = (std::max)(30, available / 3);
+		grid.Place(IDC_HISTORY_LIST, 12, listTop, inner, available - detail);
+		grid.Place(IDC_HISTORY_PREVIEW_LABEL, 12, footer - detail - 20, inner, 12);
+		grid.Place(IDC_HISTORY_DETAIL, 12, footer - detail - 7, inner, detail);
+		grid.Place(IDC_HISTORY_PREVIOUS, 12, footer, 55, 25);
+		grid.Place(IDC_HISTORY_NEXT, 73, footer, 48, 25);
+		grid.Place(IDC_HISTORY_PAGE, 127, footer + (compact ? 2 : 7), grid.width - 200, compact ? 23 : 15);
+		grid.Place(IDOK, grid.width - 67, footer, 55, 25);
+	}
+
+	void FitHistory(HWND dialog)
+	{
+		MONITORINFO monitor{sizeof(monitor)};
+		RECT frame{};
+		if (GetMonitorInfo(MonitorFromWindow(GetParent(dialog), MONITOR_DEFAULTTONEAREST), &monitor) &&
+			GetWindowRect(dialog, &frame))
+		{
+			const RECT& work = monitor.rcWork;
+			SetWindowPos(dialog, nullptr, 0, 0, (std::min)(work.right - work.left, frame.right - frame.left),
+				(std::min)(work.bottom - work.top, frame.bottom - frame.top), SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
+		}
+		CenterWindow(dialog);
+		LayoutHistory(dialog);
+	}
+
 	void InitializeHistoryList(HWND list)
 	{
 		ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
@@ -985,27 +1058,35 @@ namespace
 
 	void RefreshHistory(HWND dialog, HistoryDialogState* state, bool resetPage)
 	{
-		if (resetPage) { state->offset = 0; state->sinceUtc = HistorySince(dialog); }
+		if (resetPage || state->appliedSearch != ControlText(dialog, IDC_HISTORY_SEARCH))
+		{
+			state->offset = 0;
+			state->review = {};
+			state->sinceUtc = HistorySince(dialog, state->review.at);
+		}
 		pdw::archive::HistoryQuery query =
 			HistoryQueryFromDialog(dialog, 200, state->offset);
+		state->appliedSearch = query.search;
 		std::string error;
 		HWND list = GetDlgItem(dialog, IDC_HISTORY_LIST);
-		bool loaded = MessageArchiveQueryHistory(query, state->rows, state->total, error);
+		bool loaded = MessageArchiveQueryHistory(query, state->rows, state->total, error, &state->review);
 		if (loaded && state->offset && state->rows.empty())
 		{
 			state->offset = query.offset = 0;
-			loaded = MessageArchiveQueryHistory(query, state->rows, state->total, error);
+			loaded = MessageArchiveQueryHistory(query, state->rows, state->total, error, &state->review);
 		}
+		EnableWindow(GetDlgItem(dialog, IDC_HISTORY_EXPORT), loaded);
 		if (!loaded)
 		{
+			state->review = {};
 			state->rows.clear();
 			state->offset = state->total = 0;
 			ListView_DeleteAllItems(list);
 			ShowHistoryDetail(dialog, *state);
 			EnableWindow(GetDlgItem(dialog, IDC_HISTORY_PREVIOUS), FALSE);
 			EnableWindow(GetDlgItem(dialog, IDC_HISTORY_NEXT), FALSE);
-			SetDlgItemTextA(dialog, IDC_HISTORY_PAGE, "History unavailable");
-			SetHistoryExportStatus(dialog, error);
+			SetDlgItemTextA(dialog, IDC_HISTORY_PAGE, "History unavailable - Refresh to retry");
+			SetHistoryStatus(dialog, error);
 			return;
 		}
 		const BOOL suspendRedraw = IsWindowVisible(dialog);
@@ -1038,6 +1119,7 @@ namespace
 		char pageText[128];
 		snprintf(pageText, sizeof(pageText), "Page %d of %d - %d matching messages", page, pages, state->total);
 		SetDlgItemTextA(dialog, IDC_HISTORY_PAGE, pageText);
+		NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, GetDlgItem(dialog, IDC_HISTORY_PAGE), OBJID_CLIENT, CHILDID_SELF);
 		EnableWindow(GetDlgItem(dialog, IDC_HISTORY_PREVIOUS), state->offset > 0);
 		EnableWindow(GetDlgItem(dialog, IDC_HISTORY_NEXT), state->total - state->offset > 200);
 		SetDlgItemTextA(dialog, IDC_HISTORY_STATUS, MessageArchiveStatusText().c_str());
@@ -1059,7 +1141,7 @@ namespace
 		const int selectedIndex = ListView_GetNextItem(GetDlgItem(dialog, IDC_HISTORY_LIST), -1, LVNI_SELECTED);
 		if (selectedIndex < 0 || static_cast<std::size_t>(selectedIndex) >= state->rows.size())
 		{
-			SetHistoryExportStatus(dialog, "Select a message row first to copy it.");
+			SetHistoryStatus(dialog, "Select a message row first to copy it.");
 			return;
 		}
 		const pdw::archive::HistoryRow& row = state->rows[static_cast<std::size_t>(selectedIndex)];
@@ -1073,35 +1155,54 @@ namespace
 			<< CleanClipboardField(row.event.message);
 		if (!CopyUtf8ToClipboard(dialog, line.str()))
 		{
-			SetHistoryExportStatus(dialog, "Windows Clipboard is busy; try copying again.");
+			SetHistoryStatus(dialog, "Windows Clipboard is busy; try copying again.");
 			return;
 		}
-		SetHistoryExportStatus(dialog, "Copied selected message row to clipboard.");
+		SetHistoryStatus(dialog, "Copied selected message row to clipboard.");
+	}
+
+	bool HistorySettingError(HWND dialog, int control, const char* text)
+	{
+		SetHistoryStatus(dialog, text);
+		SetFocus(GetDlgItem(dialog, control));
+		SendDlgItemMessage(dialog, control, EM_SETSEL, 0, -1);
+		return false;
+	}
+
+	bool ReadHistoryStorage(HWND dialog, UINT& retention, std::string& path)
+	{
+		BOOL valid = FALSE;
+		retention = GetDlgItemInt(dialog, IDC_HISTORY_RETENTION, &valid, FALSE);
+		if (!valid || retention < 1 || retention > 3650 ||
+			ControlText(dialog, IDC_HISTORY_RETENTION).find_first_not_of("0123456789") != std::string::npos)
+			return HistorySettingError(dialog, IDC_HISTORY_RETENTION, "Enter a retention period from 1 to 3650 days.");
+		wchar_t input[MESSAGE_ARCHIVE_PATH_LEN + 2]{};
+		const int length = GetDlgItemTextW(dialog, IDC_HISTORY_PATH, input, _countof(input));
+		if (!length || !input[wcsspn(input, L" \t")])
+			return HistorySettingError(dialog, IDC_HISTORY_PATH, "Enter a database path or select Browse.");
+		const int bytes = WideCharToMultiByte(CP_ACP, 0, input, length, nullptr, 0, nullptr, nullptr);
+		if (length > MESSAGE_ARCHIVE_PATH_LEN || bytes > MESSAGE_ARCHIVE_PATH_LEN)
+			return HistorySettingError(dialog, IDC_HISTORY_PATH, "The database path is too long. Choose a shorter path.");
+		path.resize(bytes);
+		wchar_t restored[MESSAGE_ARCHIVE_PATH_LEN + 1]{};
+		if (!bytes || WideCharToMultiByte(CP_ACP, 0, input, length, &path[0], bytes, nullptr, nullptr) != bytes ||
+			MultiByteToWideChar(CP_ACP, 0, path.data(), bytes, restored, MESSAGE_ARCHIVE_PATH_LEN) != length ||
+			wcscmp(input, restored) != 0)
+			return HistorySettingError(dialog, IDC_HISTORY_PATH, "Windows cannot store this path exactly. Choose a different path.");
+		return true;
 	}
 
 	bool SaveHistorySettings(HWND dialog)
 	{
-		BOOL valid = FALSE;
-		const UINT retention = GetDlgItemInt(dialog, IDC_HISTORY_RETENTION, &valid, FALSE);
-		if (!valid || retention < 1 || retention > 3650)
-		{
-			MessageBoxA(dialog, "Retention must be between 1 and 3650 days.", "PDW Message History", MB_ICONERROR);
-			return false;
-		}
-		const std::string utf8Path = ControlText(dialog, IDC_HISTORY_PATH);
-		if (utf8Path.empty())
-		{
-			MessageBoxA(dialog, "Choose a database path.", "PDW Message History", MB_ICONERROR);
-			return false;
-		}
-		const std::string path = Utf8ToPdw(utf8Path);
+		UINT retention = 0;
+		std::string path;
+		if (!ReadHistoryStorage(dialog, retention, path)) return false;
 		const std::string previousPath = Profile.messageArchivePath;
 		const int previousHistoryEnabled = Profile.messageHistoryEnabled;
 		const int previousIncludeMessage = Profile.messageHistoryIncludeMessage;
 		const unsigned int previousRetentionDays = Profile.messageHistoryRetentionDays;
 		const int previousDashboardEnabled = Profile.liveDashboardEnabled;
-		strncpy(Profile.messageArchivePath, path.c_str(), sizeof(Profile.messageArchivePath) - 1);
-		Profile.messageArchivePath[sizeof(Profile.messageArchivePath) - 1] = '\0';
+		std::memcpy(Profile.messageArchivePath, path.c_str(), path.size() + 1);
 		Profile.messageHistoryEnabled = IsDlgButtonChecked(dialog, IDC_HISTORY_ENABLE) != 0;
 		Profile.messageHistoryIncludeMessage = IsDlgButtonChecked(dialog, IDC_HISTORY_MESSAGE) != 0;
 		Profile.messageHistoryRetentionDays = retention;
@@ -1130,7 +1231,8 @@ namespace
 	void BrowseHistoryPath(HWND dialog)
 	{
 		char path[MESSAGE_ARCHIVE_PATH_LEN + 1] = {};
-		GetDlgItemTextA(dialog, IDC_HISTORY_PATH, path, sizeof(path));
+		if (GetWindowTextLengthA(GetDlgItem(dialog, IDC_HISTORY_PATH)) <= MESSAGE_ARCHIVE_PATH_LEN)
+			GetDlgItemTextA(dialog, IDC_HISTORY_PATH, path, sizeof(path));
 		static const char filter[] = "SQLite databases (*.sqlite3;*.sqlite;*.db)\0*.sqlite3;*.sqlite;*.db\0All files (*.*)\0*.*\0\0";
 		OPENFILENAMEA choice = {};
 		choice.lStructSize = sizeof(choice);
@@ -1139,8 +1241,59 @@ namespace
 		choice.lpstrFile = path;
 		choice.nMaxFile = sizeof(path);
 		choice.lpstrDefExt = "sqlite3";
-		choice.Flags = OFN_EXPLORER | OFN_HIDEREADONLY;
+		choice.Flags = OFN_EXPLORER | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
 		if (GetSaveFileNameA(&choice)) SetDlgItemTextA(dialog, IDC_HISTORY_PATH, path);
+	}
+
+	void PurgeHistory(HWND dialog)
+	{
+		UINT retention = 0;
+		std::string path;
+		if (!ReadHistoryStorage(dialog, retention, path)) return;
+		if (path != Profile.messageArchivePath)
+		{
+			HistorySettingError(dialog, IDC_HISTORY_PATH, "The database path has changed. Apply it before purging history.");
+			return;
+		}
+		const auto prompt = "Delete messages older than " + std::to_string(retention) +
+			(retention == 1 ? " day" : " days") + " from the current database?\r\n\r\n"
+			"This cannot be undone. Capcode directory entries will be kept.";
+		if (MessageBoxA(dialog, prompt.c_str(), "PDW Message History", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+		int removed = 0;
+		std::string error;
+		if (!MessageArchivePurgeHistory(retention, removed, error)) SetHistoryStatus(dialog, error);
+		else
+		{
+			if (removed) SetWindowLongPtr(dialog, GWLP_USERDATA, TRUE);
+			SetHistoryStatus(dialog, "Expired messages removed: " + std::to_string(removed) + ".");
+		}
+	}
+
+	INT_PTR CALLBACK HistoryStorageProc(HWND dialog, UINT message, WPARAM param, LPARAM)
+	{
+		if (message == WM_INITDIALOG)
+		{
+			CenterWindow(dialog);
+			CheckDlgButton(dialog, IDC_HISTORY_ENABLE, Profile.messageHistoryEnabled ? BST_CHECKED : BST_UNCHECKED);
+			CheckDlgButton(dialog, IDC_HISTORY_MESSAGE, Profile.messageHistoryIncludeMessage ? BST_CHECKED : BST_UNCHECKED);
+			SetDlgItemInt(dialog, IDC_HISTORY_RETENTION, Profile.messageHistoryRetentionDays, FALSE);
+			SetDlgItemTextA(dialog, IDC_HISTORY_PATH, Profile.messageArchivePath);
+			SetDlgItemTextA(dialog, IDC_HISTORY_STATUS, MessageArchiveStatusText().c_str());
+			return TRUE;
+		}
+		if (message == WM_COMMAND)
+		{
+			switch (LOWORD(param))
+			{
+				case IDC_HISTORY_BROWSE: BrowseHistoryPath(dialog); return TRUE;
+				case IDC_HISTORY_PURGE: PurgeHistory(dialog); return TRUE;
+				case IDC_HISTORY_SAVE_SETTINGS:
+					if (SaveHistorySettings(dialog)) EndDialog(dialog, IDOK);
+					return TRUE;
+				case IDCANCEL: EndDialog(dialog, GetWindowLongPtr(dialog, GWLP_USERDATA) ? IDOK : IDCANCEL); return TRUE;
+			}
+		}
+		return FALSE;
 	}
 
 	void InitializeDirectoryOptions(HWND dialog)
@@ -1634,7 +1787,6 @@ BOOL FAR PASCAL MessageHistoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARA
 		case WM_INITDIALOG:
 			state = new HistoryDialogState();
 			SetWindowLongPtr(hDlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
-			CenterWindow(hDlg);
 			InitializeHistoryList(GetDlgItem(hDlg, IDC_HISTORY_LIST));
 			for (const char* value : {"All time", "Last hour", "Last 24 hours", "Last 7 days"})
 				SendDlgItemMessageA(hDlg, IDC_HISTORY_RANGE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(value));
@@ -1645,30 +1797,19 @@ BOOL FAR PASCAL MessageHistoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARA
 			PopulateProtocolCombo(GetDlgItem(hDlg, IDC_HISTORY_PROTOCOL), true);
 			SendDlgItemMessageW(hDlg, IDC_HISTORY_SEARCH, EM_SETCUEBANNER, FALSE,
 				reinterpret_cast<LPARAM>(L"Capcode, name, agency or message"));
-			CheckDlgButton(hDlg, IDC_HISTORY_ENABLE, Profile.messageHistoryEnabled ? BST_CHECKED : BST_UNCHECKED);
-			CheckDlgButton(hDlg, IDC_HISTORY_MESSAGE, Profile.messageHistoryIncludeMessage ? BST_CHECKED : BST_UNCHECKED);
-			SetDlgItemInt(hDlg, IDC_HISTORY_RETENTION, Profile.messageHistoryRetentionDays, FALSE);
-			SetDlgItemTextA(hDlg, IDC_HISTORY_PATH, Profile.messageArchivePath);
+			FitHistory(hDlg);
 			RefreshHistory(hDlg, state, true);
 			SetFocus(GetDlgItem(hDlg, IDC_HISTORY_SEARCH));
 			return FALSE;
 
 		case WM_GETMINMAXINFO:
 			if (!state || !lParam) return FALSE;
-			pdw::display::ReviewLayout::Minimum(hDlg, lParam, 474, 356);
+			pdw::display::ReviewLayout::Minimum(hDlg, lParam, 320, 286);
 			return TRUE;
 		case WM_SIZE:
 		{
 			if (!state || wParam == SIZE_MINIMIZED) return FALSE;
-			const pdw::display::ReviewLayout layout(hDlg, 474, 356);
-			layout.Place(IDC_HISTORY_LIST, 12, 138, 450, 106, true, false, true);
-			layout.Place(IDC_HISTORY_PREVIEW_LABEL, 12, 249, 170, 10, false);
-			layout.Place(IDC_HISTORY_DETAIL, 12, 261, 450, 38, false, false, true);
-			layout.Place(IDC_HISTORY_PREVIOUS, 12, 304, 60, 18, false);
-			layout.Place(IDC_HISTORY_NEXT, 78, 304, 48, 18, false);
-			layout.Place(IDC_HISTORY_PAGE, 136, 308, 242, 12, false, false, true);
-			layout.Place(IDOK, 398, 304, 64, 18, false, true);
-			layout.Place(IDC_HISTORY_STATUS, 12, 330, 450, 18, false, false, true);
+			LayoutHistory(hDlg);
 			return TRUE;
 		}
 
@@ -1694,9 +1835,10 @@ BOOL FAR PASCAL MessageHistoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARA
 			if (!state) break;
 			switch (LOWORD(wParam))
 			{
-				case IDC_HISTORY_BROWSE: BrowseHistoryPath(hDlg); return TRUE;
-				case IDC_HISTORY_SAVE_SETTINGS:
-					if (SaveHistorySettings(hDlg)) RefreshHistory(hDlg, state, true);
+				case IDC_HISTORY_STORAGE:
+					if (GoModalDialogBoxParam(ghInstance, MAKEINTRESOURCE(HISTORY_STORAGE_DLGBOX),
+						hDlg, HistoryStorageProc, 0) == IDOK) RefreshHistory(hDlg, state, true);
+					SetFocus(GetDlgItem(hDlg, IDC_HISTORY_STORAGE));
 					return TRUE;
 				case IDC_HISTORY_REFRESH: RefreshHistory(hDlg, state, true); return TRUE;
 				case IDC_HISTORY_PROTOCOL:
@@ -1716,20 +1858,23 @@ BOOL FAR PASCAL MessageHistoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARA
 					RefreshHistory(hDlg, state, true);
 					SetFocus(GetDlgItem(hDlg, IDC_HISTORY_SEARCH));
 					return TRUE;
-				case IDC_HISTORY_EXPORT: ExportHistoryCsv(hDlg); return TRUE;
+				case IDC_HISTORY_EXPORT:
+					if (state->appliedSearch != ControlText(hDlg, IDC_HISTORY_SEARCH)) RefreshHistory(hDlg, state, true);
+					if (state->review.through >= 0) ExportHistoryCsv(hDlg);
+					return TRUE;
 				case IDC_HISTORY_COPY: CopySelectedHistoryRow(hDlg, state); return TRUE;
 				case IDC_HISTORY_ADD_CAPCODE:
 				{
 					const int selectedIndex = ListView_GetNextItem(GetDlgItem(hDlg, IDC_HISTORY_LIST), -1, LVNI_SELECTED);
 					if (selectedIndex < 0 || static_cast<std::size_t>(selectedIndex) >= state->rows.size())
 					{
-						SetHistoryExportStatus(hDlg, "Select a message row first to open or create its Capcode Directory rule.");
+						SetHistoryStatus(hDlg, "Select a message row first to open or create its Capcode Directory rule.");
 						return TRUE;
 					}
 					const pdw::archive::HistoryRow& row = state->rows[static_cast<std::size_t>(selectedIndex)];
 					if (row.event.address.empty())
 					{
-						SetHistoryExportStatus(hDlg, "The selected message has no capcode address to open in the Directory.");
+						SetHistoryStatus(hDlg, "The selected message has no capcode address to open in the Directory.");
 						return TRUE;
 					}
 					SeedCapcodeRequest seed;
@@ -1744,20 +1889,12 @@ BOOL FAR PASCAL MessageHistoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARA
 					return TRUE;
 				}
 				case IDC_HISTORY_PREVIOUS:
-					state->offset = (std::max)(0, state->offset - 200); RefreshHistory(hDlg, state, false); return TRUE;
 				case IDC_HISTORY_NEXT:
-					if (state->total - state->offset > 200) state->offset += 200;
-					RefreshHistory(hDlg, state, false); return TRUE;
-				case IDC_HISTORY_PURGE:
-				{
-					if (MessageBoxA(hDlg, "Delete message-history rows older than the configured retention period? Capcode directory entries are not deleted.",
-						"PDW Message History", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return TRUE;
-					BOOL valid = FALSE; const UINT days = GetDlgItemInt(hDlg, IDC_HISTORY_RETENTION, &valid, FALSE);
-					int removed = 0; std::string error;
-					if (!valid || !MessageArchivePurgeHistory(days, removed, error)) SetUtf8Control(hDlg, IDC_HISTORY_STATUS, valid ? error : "Enter a valid retention period.");
-					else { char status[128]; snprintf(status, sizeof(status), "Removed %d expired message-history rows.", removed); SetDlgItemTextA(hDlg, IDC_HISTORY_STATUS, status); RefreshHistory(hDlg, state, true); }
+					if (LOWORD(wParam) == IDC_HISTORY_PREVIOUS) state->offset = (std::max)(0, state->offset - 200);
+					else if (state->total - state->offset > 200) state->offset += 200;
+					RefreshHistory(hDlg, state, false);
+					SetFocus(GetDlgItem(hDlg, state->rows.empty() ? IDC_HISTORY_REFRESH : IDC_HISTORY_LIST));
 					return TRUE;
-				}
 				case IDOK:
 				case IDCANCEL: EndDialog(hDlg, TRUE); return TRUE;
 			}

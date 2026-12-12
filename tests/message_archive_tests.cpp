@@ -32,6 +32,76 @@ namespace
 		return NULL;
 	}
 
+	void CheckReview(pdw::archive::MessageArchive& archive, const std::string& path)
+	{
+		using namespace pdw::archive;
+		std::string error;
+		MessageArchive writer;
+		Expect(writer.Open(path, error), "independent synthetic arrival connection opens");
+		HistoryQuery query;
+		query.limit = 2;
+		HistoryReview empty;
+		std::vector<HistoryRow> rows;
+		int total = 0;
+		Expect(archive.QueryHistory(query, rows, total, error, &empty) && empty.through == 0 && !total,
+			"a new empty review does not include future arrivals");
+		const auto insert = [&](const char* id, const char* when) {
+			pdw::publishing::PublishEvent event;
+			event.id = id;
+			event.message = std::string("Synthetic ") + id;
+			event.timestamp = when;
+			event.mode = "FLEX-A";
+			event.filtered = event.assembled = true;
+			Expect(writer.StoreEvent(event, true, error), "arrival between page requests commits");
+		};
+		const char* stamp = "2000-02-01T12:00:00.000Z";
+		for (const char* id : {"old-b", "old-d", "old-c", "old-a"}) insert(id, stamp);
+		HistoryReview review;
+		Expect(archive.QueryHistory(query, rows, total, error, &review) && total == 4 && rows.size() == 2 &&
+			rows[0].event.id == "old-d" && rows[1].event.id == "old-c", "first two ties sort by event ID, not insertion");
+		const auto token = review.Token();
+		Expect(review.through == 4 && review.revision == 101232736939504704ULL,
+			"the anchor uses the latest inserted event and the same revision on either architecture");
+		HistoryReview resumed;
+		Expect(resumed.Parse(token) && resumed.Token() == token, "a review can be resumed with an exact clock");
+		insert("newest", "2000-02-02T12:00:00.000Z");
+		insert("old-cc", stamp);
+		insert("delayed", "2000-01-31T12:00:00.000Z");
+		Expect(archive.QueryHistory(query, rows, total, error, &empty) && !total && rows.empty(),
+			"an initially empty review stays empty after inserts");
+		query.offset = 2;
+		Expect(archive.QueryHistory(query, rows, total, error, &resumed) && total == 4 && rows.size() == 2 &&
+			rows[0].event.id == "old-b" && rows[1].event.id == "old-a" && resumed.Token() == token,
+			"new, tied and backdated arrivals cannot shift the second page or total");
+		query.protocol = "FLEX";
+		query.assembly = AssemblyFilter::Joined;
+		query.filteredOnly = true;
+		query.search = "Synthetic";
+		query.sinceUtc = "2000-01-01T12:00:00.000Z";
+		Expect(archive.QueryHistory(query, rows, total, error, &review) && total == 4 && rows.size() == 2 &&
+			rows[0].event.id == "old-b", "all filters share the same review fence");
+		std::ostringstream csv;
+		int count = 0;
+		Expect(ExportHistoryCsv(path, query, csv, count, error, &review) && count == 4 &&
+			csv.str().find("Synthetic old-d") != std::string::npos && csv.str().find("Synthetic old-a") != std::string::npos &&
+			csv.str().find("Synthetic newest") == std::string::npos && csv.str().find("Synthetic old-cc") == std::string::npos &&
+			csv.str().find("Synthetic delayed") == std::string::npos, "CSV includes every original match, not later arrivals");
+		query.offset = 0;
+		Expect(archive.QueryHistory(query, rows, total, error) && total == 7 && rows.front().event.id == "newest",
+			"unanchored callers still see new arrivals");
+		Expect(writer.PurgeHistory(1, count, error) && count == 7, "retention does not wait for the reader between pages");
+		Expect(!archive.QueryHistory(query, rows, total, error, &review) && rows.empty() && !total && !error.empty(),
+			"a purged review cannot present stale rows");
+		for (const char* id : {"next-a", "next-b", "next-c", "next-d"}) insert(id, stamp);
+		std::ostringstream stale;
+		Expect(!archive.QueryHistory(query, rows, total, error, &review) && rows.empty() &&
+			!ExportHistoryCsv(path, query, stale, count, error, &review) && !count && stale.str().empty(),
+			"reused row numbers cannot silently redirect an old review or CSV export");
+		review = {};
+		Expect(archive.QueryHistory(query, rows, total, error, &review) && total == 4 && rows.front().event.id == "next-d",
+			"refresh starts a new review after retention");
+	}
+
 	class FailingStreamBuffer : public std::streambuf
 	{
 	protected:
@@ -784,6 +854,7 @@ static void CheckHistory(pdw::archive::MessageArchive& archive, const char* data
 		Expect(beforeRollback[i].id == afterRollback[i].id, "active database IDs remain unchanged");
 	Expect(target.ReplaceCapcodesAtomically({}, [](std::string&) { return true; }, error) &&
 		target.ListCapcodes(std::string(), afterRollback, error) && afterRollback.empty(), "successful empty restore commits");
+	CheckReview(target, secondPath);
 	target.Close();
 	DeleteFileA(secondPath.c_str()); DeleteFileA((secondPath + "-wal").c_str()); DeleteFileA((secondPath + "-shm").c_str());
 	archive.Close();

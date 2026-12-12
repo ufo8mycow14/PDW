@@ -1145,24 +1145,25 @@ bool MessageArchiveMergeLegacyFilters(const FILTERLIST& filters,
 }
 
 bool MessageArchiveQueryHistory(const pdw::archive::HistoryQuery& query,
-	std::vector<pdw::archive::HistoryRow>& rows, int& total, std::string& error)
+	std::vector<pdw::archive::HistoryRow>& rows, int& total, std::string& error,
+	pdw::archive::HistoryReview* review)
 {
 	const ArchiveConfig config = CurrentConfig();
 	const std::string resolvedPath = ResolveArchivePath(config.path);
 	ArchiveOperationGuard operation(resolvedPath);
 	return EnsureOpen(resolvedPath, error) &&
-		g_archive.QueryHistory(query, rows, total, error);
+		g_archive.QueryHistory(query, rows, total, error, review);
 }
 
 bool MessageArchiveExportHistoryCsv(const pdw::archive::HistoryQuery& query,
-	std::ostream& output, int& exported, std::string& error)
+	std::ostream& output, int& exported, std::string& error, const pdw::archive::HistoryReview* review)
 {
 	// Capture the configured path once. The exporter owns a separate hardened
 	// read-only SQLite connection, so path changes and background writes cannot
 	// retarget or serialize the streaming snapshot through g_archive.
 	const ArchiveConfig config = CurrentConfig();
 	const std::string resolvedPath = ResolveArchivePath(config.path);
-	return pdw::archive::ExportHistoryCsv(resolvedPath, query, output, exported, error);
+	return pdw::archive::ExportHistoryCsv(resolvedPath, query, output, exported, error, review);
 }
 
 bool MessageArchivePurgeHistory(unsigned int retentionDays, int& removed,
@@ -1175,18 +1176,21 @@ bool MessageArchivePurgeHistory(unsigned int retentionDays, int& removed,
 		g_archive.PurgeHistory(retentionDays, removed, error);
 }
 
-std::string MessageArchiveBuildMessagesJson(const pdw::archive::HistoryQuery& query)
+std::string MessageArchiveBuildMessagesJson(const pdw::archive::HistoryQuery& query,
+	pdw::archive::HistoryReview* review)
 {
 	std::vector<pdw::archive::HistoryRow> rows;
 	int total = 0;
 	std::string error;
 	std::ostringstream output;
-	if (!MessageArchiveQueryHistory(query, rows, total, error))
+	if (!MessageArchiveQueryHistory(query, rows, total, error, review))
 	{
 		output << "{\"version\":1,\"total\":0,\"error\":\"Archive unavailable\",\"events\":[]}\n";
 		return output.str();
 	}
-	output << "{\"version\":1,\"total\":" << total << ",\"offset\":" << query.offset << ",\"events\":[";
+	output << "{\"version\":1,\"total\":" << total << ",\"offset\":" << query.offset;
+	if (review) output << ",\"review\":\"" << review->Token() << '"';
+	output << ",\"events\":[";
 	for (std::size_t index = 0; index < rows.size(); ++index)
 	{
 		if (index) output << ',';

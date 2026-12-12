@@ -458,6 +458,7 @@ class FLEX
 				long int frame[200];
 				unsigned int damagedWords[88]{};
 				bool correctedTwice[88]{};
+				bool otherWordsClean = false;
 				char ppp;
 				FLEX();
 				~FLEX();

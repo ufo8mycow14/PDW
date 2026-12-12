@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <utility>
@@ -294,6 +295,81 @@ namespace
 			bound = sqlite3_bind_int(statement, index, static_cast<int>(query.assembly)) == SQLITE_OK && bound;
 		return bound;
 	}
+
+	using HistoryStatement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
+
+	ULONGLONG HistoryRevision(const std::string& id)
+	{
+		ULONGLONG hash = 14695981039346656037ULL;
+		for (unsigned char byte : id) hash = (hash ^ byte) * 1099511628211ULL;
+		return hash;
+	}
+
+	class HistorySelection
+	{
+	public:
+		explicit HistorySelection(const HistoryQuery& query) : query_(query),
+			filtered_(!query.search.empty() || !query.protocol.empty() || query.filteredOnly ||
+				!query.sinceUtc.empty() || query.assembly != AssemblyFilter::All) {}
+
+		bool Open(sqlite3* database, HistoryReview* review, std::string& error)
+		{
+			if (!review) return true;
+			through_ = review->through;
+			if (through_ == 0) return true;
+			const bool capture = through_ < 0;
+			const char* sql = capture ? "SELECT rowid,id FROM message_history ORDER BY rowid DESC LIMIT 1;" :
+				"SELECT rowid,id FROM message_history WHERE rowid=?;";
+			sqlite3_stmt* statement = nullptr;
+			const int prepared = sqlite3_prepare_v2(database, sql, -1, &statement, nullptr);
+			boundary_.reset(statement);
+			if (prepared != SQLITE_OK || (!capture && sqlite3_bind_int64(statement, 1, through_) != SQLITE_OK))
+			{
+				error = sqlite3_errmsg(database);
+				return false;
+			}
+			const int result = sqlite3_step(statement);
+			if (result == SQLITE_DONE && capture)
+			{
+				review->through = through_ = 0;
+				review->revision = 0;
+				return true;
+			}
+			if (result == SQLITE_ROW)
+			{
+				const long long row = sqlite3_column_int64(statement, 0);
+				const auto revision = HistoryRevision(ColumnText(statement, 1));
+				if (row > 0 && (capture || revision == review->revision))
+				{
+					review->through = row;
+					review->revision = revision;
+					return true;
+				}
+			}
+			error = result == SQLITE_DONE || result == SQLITE_ROW ?
+				"History has changed. Refresh before continuing." : sqlite3_errmsg(database);
+			return false;
+		}
+
+		std::string Where() const
+		{
+			std::string where = filtered_ ? HistoryFilterWhereSql() : "";
+			if (through_ >= 0) where += filtered_ ? " AND h.rowid<=:through" : " WHERE h.rowid<=:through";
+			return where;
+		}
+
+		bool Bind(sqlite3_stmt* statement) const
+		{
+			return (!filtered_ || BindHistoryFilter(statement, query_)) && (through_ < 0 ||
+				sqlite3_bind_int64(statement, sqlite3_bind_parameter_index(statement, ":through"), through_) == SQLITE_OK);
+		}
+
+	private:
+		const HistoryQuery& query_;
+		bool filtered_;
+		long long through_ = -1;
+		HistoryStatement boundary_{nullptr, sqlite3_finalize};
+	};
 
 	bool ReadCapcodeRow(sqlite3_stmt* statement, CapcodeEntry& entry)
 	{
@@ -611,16 +687,23 @@ namespace
 
 
 	bool ExportHistoryCsvFromDatabase(sqlite3* database, const HistoryQuery& query,
-		std::ostream& output, int& exported, std::string& error)
+		std::ostream& output, int& exported, std::string& error, const HistoryReview* review)
 	{
-		const std::string selectSql = std::string("SELECT h.received_utc,h.mode,h.address,") + HistoryAliasNameSql +
-			",COALESCE(current_alias.agency,''),h.message_type,h.message,h.filter_label" + HistoryWithAliasSql() +
-			HistoryFilterWhereSql() + " ORDER BY h.received_utc DESC,h.id DESC;";
 		ProgressDeadline deadline(EXPORT_LIMIT_MS);
 		ProgressGuard progress(database, &deadline);
+		HistorySelection selection(query);
+		if (review)
+		{
+			HistoryReview boundary = *review;
+			if (boundary.through < 0) { error = "Refresh History before exporting."; return false; }
+			if (!selection.Open(database, &boundary, error)) return false;
+		}
+		const std::string selectSql = std::string("SELECT h.received_utc,h.mode,h.address,") + HistoryAliasNameSql +
+			",COALESCE(current_alias.agency,''),h.message_type,h.message,h.filter_label" + HistoryWithAliasSql() +
+			selection.Where() + " ORDER BY h.received_utc DESC,h.id DESC;";
 		sqlite3_stmt* statement = NULL;
 		if (sqlite3_prepare_v2(database, selectSql.c_str(), -1, &statement, NULL) != SQLITE_OK ||
-			!BindHistoryFilter(statement, query))
+			!selection.Bind(statement))
 		{
 			error = deadline.expired ? "Message archive CSV export exceeded five minutes." :
 				sqlite3_errmsg(database);
@@ -698,14 +781,14 @@ namespace
 }
 
 bool ExportHistoryCsv(const std::string& utf8Path, const HistoryQuery& query,
-	std::ostream& output, int& exported, std::string& error)
+	std::ostream& output, int& exported, std::string& error, const HistoryReview* review)
 {
 	exported = 0;
 	error.clear();
 	sqlite3* database = NULL;
 	if (!OpenReadOnlyArchive(utf8Path, database, error)) return false;
 	const bool success = ExportHistoryCsvFromDatabase(database, query, output,
-		exported, error);
+		exported, error, review);
 	const int closeResult = sqlite3_close(database);
 	if (success && closeResult != SQLITE_OK)
 	{
@@ -1594,7 +1677,7 @@ bool MessageArchive::ListCapcodes(const std::string& search,
 }
 
 bool MessageArchive::QueryHistory(const HistoryQuery& query,
-	std::vector<HistoryRow>& rows, int& total, std::string& error)
+	std::vector<HistoryRow>& rows, int& total, std::string& error, HistoryReview* review)
 {
 	LockGuard guard(&lock_);
 	rows.clear();
@@ -1605,22 +1688,23 @@ bool MessageArchive::QueryHistory(const HistoryQuery& query,
 	ProgressGuard progress(database_, &deadline);
 	const int limit = (std::max)(1, (std::min)(500, query.limit));
 	const int offset = (std::max)(0, query.offset);
-	const bool filtered = !query.search.empty() || !query.protocol.empty() || query.filteredOnly ||
-		!query.sinceUtc.empty() || query.assembly != AssemblyFilter::All;
-	const std::string where = filtered ? HistoryFilterWhereSql() : "";
+	HistorySelection selection(query);
+	if (!selection.Open(database_, review, error)) return false;
+	const std::string where = selection.Where();
 	const std::string countSql = "SELECT COUNT(*) FROM message_history h" + where + ";";
 
 	sqlite3_stmt* countStatement = NULL;
-	if (sqlite3_prepare_v2(database_, countSql.c_str(), -1, &countStatement, NULL) != SQLITE_OK ||
-		(filtered && !BindHistoryFilter(countStatement, query)) || sqlite3_step(countStatement) != SQLITE_ROW)
+	const int prepared = sqlite3_prepare_v2(database_, countSql.c_str(), -1, &countStatement, NULL);
+	HistoryStatement countGuard(countStatement, sqlite3_finalize);
+	if (prepared != SQLITE_OK || !selection.Bind(countStatement) || sqlite3_step(countStatement) != SQLITE_ROW)
 	{
 		error = deadline.expired ? "Message archive query exceeded three seconds." :
 			sqlite3_errmsg(database_);
-		if (countStatement) sqlite3_finalize(countStatement);
 		return false;
 	}
-	total = sqlite3_column_int(countStatement, 0);
-	sqlite3_finalize(countStatement);
+	const auto matches = sqlite3_column_int64(countStatement, 0);
+	if (matches > INT_MAX) { error = "Too many matching messages. Narrow the search."; return false; }
+	total = static_cast<int>(matches);
 	if (offset >= total) return true;
 
 	const std::string selectSql = std::string(
@@ -1629,14 +1713,14 @@ bool MessageArchive::QueryHistory(const HistoryQuery& query,
 		HistoryAliasNameSql + ",current_alias.agency,current_alias.color" + HistoryWithAliasSql() +
 		where + " ORDER BY h.received_utc DESC,h.id DESC LIMIT :page_limit OFFSET :page_offset;";
 	sqlite3_stmt* statement = NULL;
-	if (sqlite3_prepare_v2(database_, selectSql.c_str(), -1, &statement, NULL) != SQLITE_OK ||
-		(filtered && !BindHistoryFilter(statement, query)) ||
+	const int pagePrepared = sqlite3_prepare_v2(database_, selectSql.c_str(), -1, &statement, NULL);
+	HistoryStatement pageGuard(statement, sqlite3_finalize);
+	if (pagePrepared != SQLITE_OK || !selection.Bind(statement) ||
 		sqlite3_bind_int(statement, sqlite3_bind_parameter_index(statement, ":page_limit"), limit) != SQLITE_OK ||
 		sqlite3_bind_int(statement, sqlite3_bind_parameter_index(statement, ":page_offset"), offset) != SQLITE_OK)
 	{
 		error = deadline.expired ? "Message archive query exceeded three seconds." :
 			sqlite3_errmsg(database_);
-		if (statement) sqlite3_finalize(statement);
 		return false;
 	}
 	int result = sqlite3_step(statement);
@@ -1666,9 +1750,12 @@ bool MessageArchive::QueryHistory(const HistoryQuery& query,
 		rows.push_back(std::move(row));
 		result = sqlite3_step(statement);
 	}
-	if (result != SQLITE_DONE) error = deadline.expired ?
-		"Message archive query exceeded three seconds." : sqlite3_errmsg(database_);
-	sqlite3_finalize(statement);
+	if (result != SQLITE_DONE)
+	{
+		rows.clear();
+		total = 0;
+		error = deadline.expired ? "Message archive query exceeded three seconds." : sqlite3_errmsg(database_);
+	}
 	return result == SQLITE_DONE;
 }
 

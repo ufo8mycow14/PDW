@@ -118,10 +118,9 @@ A **nonzero** vector start before the first address would occupy one of the
 control words. PDW excludes that layout, but **still counts the checksum
 match** so it cannot restore the disputed header bits.
 
-All remaining candidates must agree on both boundaries **before** PDW looks
-at addresses or text. Zero, an empty layout and a later vector position all
-retain their veto if they disagree. PDW does not use the appearance of the
-text to choose one interpretation over another.
+Normally all remaining candidates must agree on both boundaries. Zero and
+empty layouts can still veto recovery. The exception below tests a required
+control checksum, never whether the message looks like plausible text.
 
 The restored layout must contain at least one regular short address, only
 alpha vectors, valid extra control words and valid lengths. Every vector
@@ -130,6 +129,29 @@ PDW does not repair an address or vector in the same pass, or use this path to s
 The recovered layout cannot establish frame identity for a recently reused
 message number. `layoutOnlyBlocks` is included in `recoveredBlocks`, which in
 turn is included in `badBlocks`. These are not additional lost frames.
+
+### Competing message pointers
+
+Sometimes one possible header describes a single address and another puts
+the first message pointer inside that message. Dropping the whole block can
+lose the start or end of a chain. After the ordinary agreement check fails,
+PDW can still use the single-address layout if **all** these conditions hold:
+
+- All 87 words after the damaged header needed **no** BCH correction. Even
+  one corrected bit elsewhere disallows this additional check.
+- All remaining layouts start their address list at the same word. One
+  actually specifies a single address. The first address must be an ordinary
+  short address, not a group, reserved or long address.
+- Every competing layout is non-empty, fits in the phase and puts its first
+  vector inside the single message's declared extent, including its header.
+  Each such word must fail the required four-bit control checksum. An all-zero
+  or all-one word, a valid checksum or an out-of-body rival stops recovery.
+- The single vector and any extra control words pass their checks. The alpha
+  fragment fits and passes K without any repair.
+
+Only the layout is used. PDW cannot use the ambiguous header to set the
+clock or to authorise reuse of a recent number. This does not reconstruct
+absent transmissions. [Test limits](REPOSITORY_AUDIT.md#competing-vectors).
 
 ## Recovering a message pointer
 

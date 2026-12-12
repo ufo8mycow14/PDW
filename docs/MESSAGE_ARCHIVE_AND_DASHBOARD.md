@@ -24,9 +24,16 @@ these columns:
 protocol,address,display_name,agency,color,notes,enabled
 ```
 
-Open **View > Message history** to enable the local archive, choose whether
-message text may be retained, set a 1-3650 day retention period, and search or
-page through stored events. History is disabled by default and message text is
+Open **View > Message history** to search or page through stored events.
+Choose **Storage and retention** (**Alt+O**) to enable the local archive,
+choose whether text may be retained and set a period of 1–3650 days.
+**Apply** saves these options; **Cancel** discards drafts. **Purge expired**
+is a separate confirmed operation using the days shown. It does not apply
+other edits and cannot be undone by Cancel. Apply a changed database path
+before purging. Blank paths, paths longer than 511 bytes and paths that do
+not round-trip through the Windows profile encoding are rejected.
+Disabling History also disables the dashboard but does not erase old rows.
+History is disabled by default and message text is
 also excluded by default. The database is `pdw-history.sqlite3` beside PDW
 unless another path is selected. **Export CSV...** writes every message that
 matches Search, Protocol, Received, Assembly and Filtered, not only the
@@ -39,7 +46,9 @@ Received,Protocol,Capcode,Name,Agency,Type,Message,Filter
 **Ctrl+H** opens History. Select a row for its read-only detail, or enlarge the
 window to display more results. Received uses the archive's UTC receipt time,
 not the radio time shown on a delayed fragment. The desktop window takes the
-cutoff at Search or filter change and keeps it for paging and export. The CSV
+cutoff on Refresh or filter change and keeps it for paging and export.
+The review also remembers the last insertion, so even a late arrival with an
+older timestamp cannot move rows between pages. The CSV
 column order is unchanged. **Incomplete** includes rows marked fragmented;
 **Joined** requires an assembled row that is not also marked fragmented. This
 precedence also applies to older rows where both flags are set. Older builds did
@@ -69,12 +78,13 @@ instead of being converted into a PDW archive.
 ## Review a live or historical page
 
 In the native history window, **Alt+S** focuses Search, **Alt+R** refreshes
-the first page and **Alt+F** clears Search, Protocol, Received, Assembly and Filtered together.
-If retention removes the current page, refreshing the page returns to the
-first available results. A failed query clears the old list and paging state.
+the first page and **Alt+F** clears Search, Protocol, Received, Assembly and
+Filtered together. **Alt+P** and **Alt+N** move between pages and focus the
+list. On narrow windows, the protocol, time and assembly selectors move to
+a second row. A failed query clears the old list and paging state.
 
 Open **Outputs > Local live dashboard** to enable a read-only browser view.
-Use **Message history...** there to configure retention without leaving setup.
+Use **Message history... > Storage and retention** to configure the archive.
 **Open dashboard** uses the actual listener, not an unsaved or inactive port.
 The dashboard is disabled by default, requires message history, binds only to
 `127.0.0.1`, and rejects Host headers other than `localhost` or `127.0.0.1` on
@@ -90,9 +100,9 @@ The browser requests 50 rows initially; choose 25, 50, 100, 250 or 500.
 Search matches addresses, protocol, type, retained message text, filter labels,
 names and agencies. **Clear filters** keeps the page size. **Pause live** stops
 automatic updates; searches, paging and manual refresh still work. **Older**
-and **Newer** pause polling. Each page is a new query, not a frozen snapshot:
-new arrivals and purges can shift offsets. **Resume live** starts at the newest
-page. Live mode waits three seconds after a request finishes before polling
+and **Newer** pause polling and keep the arrival boundary, even across Hide
+and Show. **Refresh**, changing a filter or **Resume live** starts a new
+review at the newest page. Live mode waits three seconds after a request finishes before polling
 again. A newer search supersedes the previous request. Hidden tabs suspend
 polling. A failed request is not reported as an empty archive.
 
@@ -110,7 +120,7 @@ history, logs and issue reports. Responses have `Cache-Control: no-store`.
 | Route | Inputs | Successful JSON |
 | --- | --- | --- |
 | `/health` | None | `status: "ok"` and `local_only: true` describe the listener, not database health. |
-| `/api/v1/messages` | `limit` 1–500 (default 200), `offset` 0–100000000 (default 0), `q`, `protocol` prefix, `filtered=1`, `assembly=incomplete` or `joined`, `hours=1`, `24` or `168` | `version`, total matches before paging, `offset` and `events` ordered by descending received UTC then descending ID. |
+| `/api/v1/messages` | `limit` 1–500 (default 200), `offset` 0–100000000 (default 0), `q`, `protocol` prefix, `filtered=1`, `assembly=incomplete` or `joined`, `hours=1`, `24` or `168`, optional `review` | `version`, total matches before paging, `offset`, optional `review` and `events` ordered by descending received UTC then descending ID. |
 | `/api/v1/capcodes` | Optional `q` | `version` and `capcodes` with directory metadata, enabled state and output routing. |
 
 For example, requesting `/api/v1/messages?protocol=FLEX&limit=25&offset=0`
@@ -129,12 +139,30 @@ Page parameters accept decimal digits only; missing, malformed or out-of-range
 values use the corresponding defaults. No write or control endpoints are available.
 
 For example, `/api/v1/messages?protocol=FLEX&assembly=incomplete&hours=1`
-returns flagged FLEX rows received in the preceding hour. The browser recomputes
-this window at each request. Omit `hours` or `assembly` or leave them empty for
+returns flagged FLEX rows received in the preceding hour. Without `review`,
+each request uses the current clock and the original v1 response shape.
+Omit `hours` or `assembly` or leave them empty for
 no restriction on that field. Unsupported non-empty review filters return 400
 rather than silently expanding the result. Internal archive errors are not sent
 to the browser. Review [assembly rules](FLEX_FRAGMENTS.md) before interpreting
 missing or joined rows.
+
+### Paging while messages arrive
+
+1. Request `/api/v1/messages?review=start&hours=24&limit=50` and keep the
+   response's `review` string intact. Do not parse it as a number.
+2. Request the next page with the same filters, `offset=50` and that string
+   in place of `start`. Keep using it for earlier and later pages.
+3. To include new arrivals, request `review=start` again at offset zero.
+
+This optional marker fixes the insertion boundary and UTC reference time,
+not an immutable copy of the archive. Directory edits and retention deletions
+can still change results. No database cursor stays open between requests.
+If the anchor row disappears or is reused for another event, the API returns
+the ordinary archive error, not a different page. Refresh to retry. A review
+started on an empty archive remains empty. Bare, blank, repeated or malformed
+`review` parameters return HTTP 400. Treat markers as temporary local metadata,
+not credentials, authorisation or a way to preserve deleted rows.
 
 The API counts stored events, not physical transmissions or pane displays.
 When a repeated join fills a missing pane, PDW does not insert a second

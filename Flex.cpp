@@ -972,6 +972,7 @@ void FLEX::showblock(int blknum)
 		memset(frame, 0, sizeof(frame));
 		memset(damagedWords, 0, sizeof(damagedWords));
 		memset(correctedTwice, 0, sizeof(correctedTwice));
+		otherWordsClean = true;
 	}
 
 	for (int i=0; i<8; i++)	// format 32 bit frame into output buffer to do error correction
@@ -997,6 +998,7 @@ void FLEX::showblock(int blknum)
 		err = ecd();		// do error correction (ecd also updates quality counters)
 
 		k = (blknum << 3) + i;
+		if (k > 0 && err != 0) otherWordsClean = false;
 		if (k >= 0 && k < 88) correctedTwice[k] = err == 2;
 
 		cc = 0x0000l;
@@ -1025,7 +1027,7 @@ void FLEX::showblock(int blknum)
 	{
 		if (frame[0] > 0x3fffffL)
 		{
-			recoveredBlock = pdw::flex::RecoverAlphaBlock(frame, damagedWords, ecs, MODE_ALPHA);
+			recoveredBlock = pdw::flex::RecoverAlphaBlock(frame, damagedWords, ecs, MODE_ALPHA, otherWordsClean);
 			if (recoveredBlock.Valid())
 			{
 				if (recoveredBlock.LayoutOnly()) ++pdw::flex::Reception().layoutOnlyBlocks;

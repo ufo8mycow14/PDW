@@ -10,8 +10,17 @@
 #include <thread>
 #include <vector>
 
-std::string MessageArchiveBuildMessagesJson(const pdw::archive::HistoryQuery& query)
+std::string MessageArchiveBuildMessagesJson(const pdw::archive::HistoryQuery& query,
+	pdw::archive::HistoryReview* review)
 {
+	if (review)
+	{
+		if (query.search == "clock" && (review->through != 21 || review->revision != 91 ||
+			query.sinceUtc != pdw::archive::HistorySinceHours(24, 134000000000000000ULL)))
+			return "{\"error\":\"Review not preserved\"}";
+		if (review->through < 0) review->through = 0;
+		return "{\"version\":1,\"total\":0,\"offset\":0,\"review\":\"" + review->Token() + "\",\"events\":[]}";
+	}
 	if (query.limit == 50 && query.offset == 100 && query.search == "Test & check" && query.protocol == "FLEX" &&
 		query.filteredOnly && query.assembly == pdw::archive::AssemblyFilter::Incomplete && query.sinceUtc.size() == 24)
 		return "{\"version\":1,\"total\":100,\"offset\":100,\"events\":[]}";
@@ -145,7 +154,17 @@ int main(int argc, char** argv)
 		"&protocol=FLEX&filtered=1&assembly=incomplete&hours=24 HTTP/1.1\r\nHost: localhost\r\n\r\n");
 	Expect(page.find("HTTP/1.1 200 OK") == 0 && page.find("Cache-Control: no-store") != std::string::npos &&
 		page.find("\"offset\":100") != std::string::npos, "versioned API forwards every typed page parameter");
-	for (const char* invalid : { "hours=3", "hours=24x", "assembly=unknown", "assembly=joined%00" })
+	const auto start = Exchange(endpoint, "GET /api/v1/messages?review=start HTTP/1.1\r\nHost: localhost\r\n\r\n");
+	Expect(start.find("\"review\":\"0.0.") != std::string::npos, "a new review has a clock even on an empty archive");
+	const auto resumed = Exchange(endpoint, "GET /api/v1/messages?q=clock&hours=24&review=21.91.134000000000000000 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+	Expect(resumed.find("\"review\":\"21.91.134000000000000000\"") != std::string::npos,
+		"resuming a review preserves the original UTC window and insertion boundary");
+	for (const char* invalid : { "hours=3", "hours=24x", "assembly=unknown", "assembly=joined%00",
+		"review", "review=", "review=start&review=start", "review=start&%72eview=21.91.134000000000000000",
+		"review=start%00", "review=1.1", "review=1.1.0", "review=1..134000000000000000",
+		"review=0.1.134000000000000000", "review=-1.1.134000000000000000", "review=1.1.134000000000000000.",
+		"review=9223372036854775808.1.134000000000000000", "review=1.18446744073709551616.134000000000000000",
+		"review=1.1.18446744073709551616", "review=1.1.134000000000000000%00" })
 	{
 		const std::string request = std::string("GET /api/v1/messages?") + invalid + " HTTP/1.1\r\nHost: localhost\r\n\r\n";
 		Expect(Exchange(endpoint, request).find("HTTP/1.1 400 ") == 0, "invalid review filters must not broaden a query");

@@ -1,5 +1,20 @@
 # PDW v6.0.0 2026 Release handover
 
+## Competing vectors and History — 13 December 2026
+
+The clean-remainder check recovered another 516 correct layout decisions
+in the 79,360-case matrix. Two 100-message synthetic stress sequences went
+from 87 and 80 exact payloads to 92 and 89 per target. The remaining 8 and
+11 were withheld. [Cases and limits](docs/REPOSITORY_AUDIT.md#competing-vectors).
+Do not convert these into an on-air success percentage. Both developer
+Release builds passed 63/63 CTest cases, 18 transfer checks and the browser
+fixture including 400% zoom. Hardware and manual acceptance are separate.
+
+In **Ctrl+H**, press **Alt+O** for storage settings. History, CSV and the
+paused dashboard use the same arrival rule; **Refresh** starts again with
+the newest messages. A changed or missing review anchor requires Refresh.
+Existing clients need no change. [API and retention behaviour](docs/MESSAGE_ARCHIVE_AND_DASHBOARD.md#paging-while-messages-arrive).
+
 ## Overlapping control fields — 13 December 2026
 
 The earlier Win32 build could emit the expected number of rows even when

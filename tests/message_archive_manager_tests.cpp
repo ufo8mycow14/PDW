@@ -347,6 +347,16 @@ int main()
 	Expect(rows.size() == 1 && total == 1, "bounded background queue stored the event");
 	Expect(rows[0].event.message.empty(), "message text remains excluded by default");
 	const std::string historyJson = MessageArchiveBuildMessagesJson(query);
+	pdw::archive::HistoryReview review;
+	const auto fixedHistory = MessageArchiveBuildMessagesJson(query, &review);
+	Expect(review.through > 0 && historyJson.find("\"review\":") == std::string::npos &&
+		fixedHistory.find("\"review\":\"" + review.Token() + "\"") != std::string::npos &&
+		fixedHistory.find("must remain out of default history") == std::string::npos,
+		"only an opt-in API review adds a marker and it cannot restore unretained text");
+	++review.revision;
+	const auto staleReview = MessageArchiveBuildMessagesJson(query, &review);
+	Expect(staleReview.find("\"error\":\"Archive unavailable\"") != std::string::npos &&
+		staleReview.find(event.id) == std::string::npos, "a stale review does not silently substitute events");
 	query.assembly = pdw::archive::AssemblyFilter::Incomplete;
 	Expect(MessageArchiveBuildMessagesJson(query).find("\"total\":0") != std::string::npos,
 		"browser assembly filter excludes standalone messages");

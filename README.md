@@ -84,6 +84,8 @@ information correction. **Block headers** counts damaged headers and the subset 
 from independently checked frames. **Layout only** counts recoveries where
 the address and vector boundaries are known but the full header is not. A
 nonzero vector start inside the header itself cannot be a competing layout.
+When only the block header is damaged, a failed first-vector checksum can
+also rule out a [competing layout](docs/FLEX_FRAGMENTS.md#competing-message-pointers).
 PDW leaves disputed bits unknown and still verifies the text. **FLEX alpha checks** shows how many
 received fragments passed, including unique repairs of one or two damaged
 words. **Message pointers** shows vectors recovered without guessing an address.
@@ -155,11 +157,15 @@ flowchart LR
 
 ## Review messages locally
 
-1. In **View > Message History**, choose the retention period and enable history.
-   Save settings. Text storage is a separate choice and starts off.
+1. In **View > Message History > Storage and retention**, choose the retention
+   period, enable history and select **Apply**. Text storage starts off.
+   In History, **Previous**, **Next** and **Export CSV** use the same set of
+   arrivals. Select **Refresh** to include newer messages. This does not
+   pause the receiver or the newest-first paging feed.
 2. In **Outputs > Local live dashboard**, enable the local dashboard and save.
    **Open dashboard** is available only for a running listener with saved settings.
-3. Use **Older** to pause live updates and review a page. **Resume live** returns
+3. Use **Older** to pause browser updates and review earlier pages without
+   new arrivals moving messages between them. **Resume live** returns
    to the latest matches. **Hide screen** clears the visible rows and suspends
    requests in that tab. It is not a lock or a way to stop reception.
 
@@ -178,7 +184,9 @@ flowchart LR
     Decode -->|Damaged FLEX-1600 block| Bounds[Exclude nonzero vectors inside control words]
     Bounds --> Layout{Remaining headers agree on both boundaries?}
     Layout -->|Yes| Block[Verify all short addresses, vectors and text checks]
-    Layout -->|No| Withhold[Do not interpret an uncertain layout]
+    Layout -->|No| Rival{Clean remainder and only invalid in-body rivals for one address?}
+    Rival -->|Yes| Block
+    Rival -->|No| Withhold[Do not interpret an uncertain layout]
     Block -->|Failed| Withhold
     Decode -->|One damaged pointer| Vector[Single short address and verified alpha body]
     Vector -->|Unique vector| Integrity
@@ -238,8 +246,10 @@ flowchart LR
     Route -->|History enabled| Queue[Bounded writer queue]
     Queue --> Store[(Windows SQLite)]
     Store --> History[Shared typed archive queries]
-    History --> Native[Message History and CSV]
-    History -->|Retained fields only| Local[Loopback GET API]
+    History --> Review[Arrival boundary and fixed UTC cutoff]
+    Review --> Native[Message History and CSV]
+    Review -->|Optional review token| Local[Loopback GET API]
+    History -->|Unpinned API v1| Local
     Assets[Embedded HTML, CSS and JS] --> Local
     Local --> Browser[Local browser]
 ```

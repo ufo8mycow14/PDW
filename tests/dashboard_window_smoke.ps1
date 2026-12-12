@@ -225,6 +225,40 @@ public static class DashboardFixture {
     public static bool Within(IntPtr parent, int control) {
         return Inside(Client(parent),Rect(GetDlgItem(parent,control)));
     }
+    public static void SetHistoryField(IntPtr dialog, int control, string text) {
+        if (control != 1542 && control != 1543) throw new ArgumentOutOfRangeException("control");
+        SendMessageW(GetDlgItem(dialog,control),12,IntPtr.Zero,text);
+    }
+    public static void CheckHistoryScroll(IntPtr dialog) {
+        IntPtr detail = GetDlgItem(dialog,2227);
+        if (Text(dialog,2227).Length != 0) throw new Exception("Expected empty synthetic detail");
+        try {
+            SendMessageW(detail,12,IntPtr.Zero,new string('A',4095));
+            if ((GetWindowLong(detail,-16) & 0x200000) == 0) throw new Exception("Missing vertical history scrollbar");
+            SendMessageW(detail,0xB6,IntPtr.Zero,new IntPtr(10));
+            if (SendMessageW(detail,0xCE,IntPtr.Zero,IntPtr.Zero).ToInt32() <= 0)
+                throw new Exception("Long history detail cannot be scrolled");
+        } finally { SendMessageW(detail,12,IntPtr.Zero,String.Empty); }
+    }
+    public static void CheckHistory(IntPtr dialog, bool storage) {
+        int[] fields = storage ? new int[]{1540,1541,1542,1543,1544,1545,1554,2} :
+            new int[]{1546,1547,1548,1549,1550,1551,1552,1556,1557,1558,1559,2227,2228,2229,2243,1};
+        int[] labels = storage ? new int[]{1555} : new int[]{1553,1555,2230,2244,2245,2246,2247};
+        var placed = new System.Collections.Generic.Dictionary<int,Bounds>();
+        foreach (int[] group in new int[][] {fields,labels}) {
+            foreach (int control in group) {
+                Bounds area = Rect(GetDlgItem(dialog,control));
+                if (!Within(dialog,control) || !VisibleStyle(dialog,control)) throw new Exception("Outside history: " + control);
+                if (group == fields && (area.bottom - area.top < 44 || area.right - area.left < 44))
+                    throw new Exception("Small history target: " + control + " size " + (area.right-area.left) + " x " + (area.bottom-area.top));
+                foreach (var prior in placed) {
+                    if (prior.Value.right > area.left && area.right > prior.Value.left && prior.Value.bottom > area.top && area.bottom > prior.Value.top)
+                        throw new Exception("History intersection: " + control + " and " + prior.Key);
+                }
+                placed.Add(control,area);
+            }
+        }
+    }
     public static bool VisibleStyle(IntPtr dialog, int control) {
         return (GetWindowLong(GetDlgItem(dialog,control),-16) & 0x10000000) != 0;
     }
@@ -366,7 +400,7 @@ function Save-SyntheticWindow([IntPtr]$Window, [string]$Name) {
         }
     } finally {
         $frame.Dispose()
-        if ($Name -like 'settings-*') { [DashboardFixture]::RestorePosition($Window,$origin) }
+        if ($Name -like 'settings-*' -or $Name -like 'history*') { [DashboardFixture]::RestorePosition($Window,$origin) }
     }
 }
 
@@ -895,11 +929,60 @@ $dashboard = Wait-For 'local dashboard' { Find-Window 1565 }
 $null = Wait-For 'disabled destination' { -not [DashboardFixture]::Enabled($dashboard, 1563) }
 [DashboardFixture]::Click($dashboard, 1565)
 $history = Wait-For 'nested Message History' { Find-Window 1559 }
+$null = Wait-For 'history initial view' { [DashboardFixture]::HasFocus($history,1546) -and [DashboardFixture]::Modal($dashboard,$history) }
+[DashboardFixture]::CheckHistory($history,$false)
+[DashboardFixture]::Resize($history,590,590)
+[DashboardFixture]::CheckHistory($history,$false)
+$narrow = [DashboardFixture]::Rect([DashboardFixture]::GetDlgItem($history,1547))
+if ($narrow.top -le [DashboardFixture]::Rect([DashboardFixture]::GetDlgItem($history,1546)).bottom) { throw 'Compact history filters must wrap.' }
+[DashboardFixture]::CheckHistoryScroll($history)
+Save-SyntheticWindow $history 'history-compact'
 [DashboardFixture]::Resize($history,1040,748)
+[DashboardFixture]::CheckHistory($history,$false)
+if ([DashboardFixture]::Rect([DashboardFixture]::GetDlgItem($history,1547)).top -ne [DashboardFixture]::Rect([DashboardFixture]::GetDlgItem($history,1546)).top) { throw 'Wide history filters should share one row.' }
 [DashboardFixture]::Select($history,2228,2)
 [DashboardFixture]::Select($history,2229,1)
 $null = Wait-For 'empty filtered history' { [DashboardFixture]::Text($history,1553).Contains('0 matching messages') }
+Assert-AccessibleControl $history 1549 Button 'Refresh'
 Save-SyntheticWindow $history 'history'
+function Open-HistoryStorage {
+    [DashboardFixture]::Click($history,2243)
+    $editor = Wait-For 'history storage' { Find-Window 1545 }
+    $null = Wait-For 'modal history storage' { [DashboardFixture]::Modal($history,$editor) -and [DashboardFixture]::HasFocus($editor,1540) }
+    return $editor
+}
+function Close-HistoryStorage([int]$Action) {
+    [DashboardFixture]::Click($storage,$Action)
+    $null = Wait-For 'return to history storage action' { -not (Find-Window 1545) -and [DashboardFixture]::HasFocus($history,2243) }
+}
+$storage = Open-HistoryStorage
+[DashboardFixture]::CheckHistory($storage,$true)
+Assert-AccessibleControl $storage 1540 CheckBox 'Enable local history'
+Assert-AccessibleControl $storage 1545 Button 'Apply'
+$originalPath = [DashboardFixture]::Text($storage,1543)
+if ($originalPath -cne 'pdw-history.sqlite3' -or [DashboardFixture]::Text($storage,1542) -cne '30') { throw 'Unexpected isolated storage defaults.' }
+Save-SyntheticWindow $storage 'history-storage'
+[DashboardFixture]::SetHistoryField($storage,1542,'0')
+[DashboardFixture]::Click($storage,1545)
+$null = Wait-For 'invalid retention focus' { [DashboardFixture]::Text($storage,1555).Contains('1 to 3650') -and [DashboardFixture]::HasFocus($storage,1542) }
+[DashboardFixture]::SetHistoryField($storage,1542,'31')
+[DashboardFixture]::SetHistoryField($storage,1543,'   ')
+[DashboardFixture]::Click($storage,1545)
+$null = Wait-For 'blank path validation' { [DashboardFixture]::Text($storage,1555).Contains('Enter a database path') -and [DashboardFixture]::HasFocus($storage,1543) }
+[DashboardFixture]::SetHistoryField($storage,1543,('a' * 512))
+[DashboardFixture]::Click($storage,1545)
+$null = Wait-For 'overlong path not silently clipped' { [DashboardFixture]::Text($storage,1555).Contains('too long') -and [DashboardFixture]::HasFocus($storage,1543) }
+[DashboardFixture]::SetHistoryField($storage,1543,'alternate-fixture.sqlite3')
+[DashboardFixture]::Click($storage,1554)
+$null = Wait-For 'purge refuses the wrong database' { [DashboardFixture]::Text($storage,1555).Contains('before purging') }
+Close-HistoryStorage 2
+$storage = Open-HistoryStorage
+if ([DashboardFixture]::Text($storage,1543) -cne $originalPath -or [DashboardFixture]::Text($storage,1542) -cne '30') { throw 'Cancel retained storage drafts.' }
+[DashboardFixture]::SetHistoryField($storage,1542,'31')
+Close-HistoryStorage 1545
+$storage = Open-HistoryStorage
+if ([DashboardFixture]::Text($storage,1543) -cne $originalPath -or [DashboardFixture]::Text($storage,1542) -cne '31') { throw 'Retention change did not persist.' }
+Close-HistoryStorage 2
 [DashboardFixture]::Click($history, 1559)
 [DashboardFixture]::Click($history, 1)
 $null = Wait-For 'return from history' { -not (Find-Window 1559) }
@@ -911,6 +994,11 @@ $health = Invoke-RestMethod -Uri "$base/health" -TimeoutSec 5 -MaximumRedirectio
 $page = Invoke-RestMethod -Uri "$base/api/v1/messages?limit=25&offset=0" -TimeoutSec 5 -MaximumRedirection 0
 if ($health.local_only -ne $true -or $page.version -ne 1 -or $page.offset -ne 0 -or
     $page.total -ne 0 -or $page.events.Count -ne 0) { throw 'Unexpected synthetic dashboard response' }
+if ($page.PSObject.Properties['review']) { throw 'Legacy API unexpectedly opted into a review.' }
+$pinned = Invoke-RestMethod -Uri "$base/api/v1/messages?review=start&hours=24" -TimeoutSec 5 -MaximumRedirection 0
+if ($pinned.review -notmatch '^0\.0\.\d+$' -or $pinned.total -ne 0) { throw 'Unexpected empty review marker.' }
+$resumed = Invoke-RestMethod -Uri "$base/api/v1/messages?review=$($pinned.review)&hours=24" -TimeoutSec 5 -MaximumRedirection 0
+if ($resumed.review -cne $pinned.review -or $resumed.total -ne 0) { throw 'Review changed between requests.' }
 [DashboardFixture]::Click($dashboard, 1560)
 $null = Wait-For 'unsaved change disables launch' { -not [DashboardFixture]::Enabled($dashboard, 1563) }
 [DashboardFixture]::Click($dashboard, 1562)
