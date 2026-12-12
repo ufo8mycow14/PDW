@@ -36,14 +36,16 @@ namespace
 		PdwLiveSignalSnapshot signal{};
 		SignalDiagnosticsGetLiveSnapshot(&signal);
 		const auto& counts = pdw::flex::Reception();
-		const auto matched = counts.kMatched.load(), repaired = counts.kRepaired.load(), failed = counts.kFailed.load();
-		const auto passed = static_cast<unsigned long long>(matched) + repaired;
-		const auto checked = passed + failed;
+		const pdw::flex::AlphaTotals totals(counts);
+		const auto passed = totals.Passed(), checked = totals.Checked();
+		const auto classified = static_cast<unsigned long long>(signal.flexPrefixes) +
+			signal.unmatchedContinuations + signal.numberedParts;
+		const auto other = classified < signal.incompleteRows ? signal.incompleteRows - classified : 0;
 		char checks[140] = "No FLEX alpha fragments checked yet.";
 		if (checked)
 		{
 			const auto tenths = passed * 1000 / checked;
-			snprintf(checks, sizeof(checks), "FLEX alpha checksum: %llu of %llu passed (%llu.%llu%%)",
+			snprintf(checks, sizeof(checks), "FLEX alpha checks: %llu of %llu passed (%llu.%llu%%)",
 				passed, checked, tenths / 10, tenths % 10);
 		}
 		char summary[2304]{};
@@ -54,7 +56,7 @@ namespace
 			"%s\r\nChecks cover received fragments only, not missed transmissions.\r\n\r\n"
 			"Incomplete rows\r\n"
 			"Start without an ending: %lu\r\nContinuation without a matching start: %lu\r\n"
-			"Missing numbered parts: %lu\r\n\r\n"
+			"Missing numbered parts: %lu\r\nOther incomplete rows: %llu\r\n\r\n"
 			"Numbered messages\r\n"
 			"First parts: %lu   /   Later parts: %lu   /   Sets completed: %lu\r\n"
 			"Expired waiting for a match: %lu first parts, %lu later parts\r\n"
@@ -67,6 +69,7 @@ namespace
 			"Alpha fragment checks: %lu matched, %lu repaired, %lu failed\r\n"
 			"Four-bit text repairs: %lu   /   Suspect corrections withheld: %lu\r\n"
 			"Whole-message check: %lu repairs, %lu conflicts\r\n"
+			"Two-word repairs using both checks: %lu\r\n"
 			"Block headers: %lu initially unreadable, %lu recovered\r\n"
 			"Message pointers: %lu initially unreadable, %lu recovered\r\n"
 			"Unreadable: %lu frame info, %lu addresses, %lu headers\r\n"
@@ -76,12 +79,12 @@ namespace
 			"A sequence change can also mean a break in transmission. It is not a count of lost messages.",
 			signal.acceptedDecodeRows, signal.joinedRows, signal.incompleteRows,
 			counts.pending.load(), counts.pendingText.load(), checks, signal.flexPrefixes, signal.unmatchedContinuations,
-			signal.numberedParts, counts.textStarts.load(), counts.textTails.load(), counts.textCompleted.load(),
+			signal.numberedParts, other, counts.textStarts.load(), counts.textTails.load(), counts.textCompleted.load(),
 			counts.expiredFirst.load(), counts.expiredLater.load(), counts.textDuplicates.load(), counts.textConflicts.load(),
 			counts.textResets.load(), counts.textCapacity.load(), counts.frames.load(), counts.discontinuities.load(), counts.weakSync.load(),
 			counts.recoveredSync.load(), counts.recoveredBurst.load(), counts.correctedAdjacent.load(),
-			matched, repaired, failed, counts.kFourBit.load(), counts.kSuspect.load(),
-			counts.signatureRepairs.load(), counts.signatureConflicts.load(),
+			totals.matched, totals.repaired, totals.failed, counts.kFourBit.load(), counts.kSuspect.load(),
+			counts.signatureRepairs.load(), totals.conflicts, counts.signaturePairs.load(),
 			counts.badBlocks.load(), counts.recoveredBlocks.load(),
 			counts.badVectors.load(), counts.recoveredVectors.load(), counts.badFrameInfo.load(), counts.badAddresses.load(),
 			counts.badHeaders.load(), counts.starts.load(), counts.continuations.load(), counts.completed.load(),

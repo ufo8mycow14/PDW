@@ -109,4 +109,8 @@ test data and ephemeral credentials, not saved accounts. Only the test client
 receives the temporary CA; the server provides a local certificate revocation
 list. The test requires the exact binary payload, including the intended
 filename with a space and `#`, and checks the log and temporary directory.
+It covers passive mode and active EPRT transfers, including server refusal
+in all three active FTP/FTPS variants. The active fixture accepts only an
+authenticated loopback request in the 49152–65535 dynamic port range. This
+does not test remote firewalls, NAT traversal or legacy PORT fallback.
 No Python or test dependency is needed in an installed copy of PDW.

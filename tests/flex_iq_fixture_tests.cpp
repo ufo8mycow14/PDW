@@ -815,6 +815,96 @@ void CheckSignedTriples() {
     Require(resolved==519,"Unexpected count of three-bit ties resolved");
     signatureFixture=false;
 }
+void CheckSignedPairs() {
+    using pdw::flex::CheckResult;
+    signatureFixture=true;
+    ResetFixture(5);
+    pdw::flex::ReceptionCounters counts;
+    unsigned resolved=0;
+    for (int part:{1,2,3}) {
+        const auto original=MessageFrame(part);
+        const int last=2+static_cast<int>(original[2]>>14);
+        const int left=part==1?4:5, right=left+1;
+        const unsigned leftCode=RawCodeword(original[left]),rightCode=RawCodeword(original[right]);
+        long words[200]{};
+        std::copy(original.begin(),original.end(),words);
+        unsigned damaged[88]{};
+        bool twice[88]{};
+        const auto inspect=[&](bool verified,int prefix) {
+            return pdw::flex::InspectAlpha(words,damaged,twice,3,4,last,ecs,verified,
+                [prefix](unsigned number,unsigned next){return number==17 && !next?prefix:-1;});
+        };
+        const auto damage=[&](int position,unsigned received) {
+            damaged[position]=received;
+            words[position]=0x400000L|((~received)&0x1fffffu);
+        };
+        unsigned exact=0,ties=0;
+        for (unsigned low=0;low<30;++low) for (unsigned middle=low+1;middle<31;++middle)
+        for (unsigned high=middle+1;high<32;++high) {
+            const unsigned mask=(1u<<low)|(1u<<middle)|(1u<<high);
+            damage(left,leftCode^mask);
+            damage(right,rightCode^((mask<<11)|(mask>>21)));
+            const auto before=inspect(false,-1);
+            const auto after=inspect(true,38);
+            const bool tied=before.check.result==CheckResult::Ambiguous;
+            after.Record(counts);
+            if (tied) {
+                ++ties;
+                Require(before.incomplete && !before.signatureRepair && before.check.position<0,
+                    "Unverified paired damage exposed a replacement");
+                if (part==1) Require(inspect(true,-1).incomplete,"Paired repair used a missing prefix");
+                twice[3]=true;
+                Require(inspect(true,38).incomplete,"Uncertain header authorised paired correction");
+                twice[3]=false;
+                twice[last]=true;
+                Require(inspect(true,38).incomplete,"Additional two-bit repair authorised paired correction");
+                twice[last]=false;
+            }
+            if (after.check.position>=0) {
+                Require(!after.incomplete && after.check.result==CheckResult::Repaired && after.signatureRepair==tied &&
+                    after.check.Read(words,left)==static_cast<long>(original[left]) &&
+                    after.check.Read(words,right)==static_cast<long>(original[right]),"Paired recovery changed the original text");
+                ++exact;
+                if (tied) ++resolved;
+            } else Require(tied && after.incomplete && after.check.secondPosition<0,
+                "Unresolved paired damage was not withheld together");
+        }
+        std::cout<<"Signed pair "<<part<<": "<<4960-ties<<" K only, "<<exact<<" exact, "<<4960-exact
+            <<" withheld, 0 wrong"<<std::endl;
+        Require(exact==(part==1?4947u:4957u) && ties==(part==1?618u:part==2?617u:601u),
+            "Signed paired damage coverage changed");
+        for (int invalid:{left-1,left,last,88})
+            Require(pdw::flex::CheckSignedBody(words,damaged,3,4,last,left,part==1?38:0,ecs,invalid).result==CheckResult::Unchecked,
+                "Invalid paired offsets admitted a repair");
+        if (part==1) {
+            words[left]=static_cast<long>(original[left]);
+            words[right]=0x1464c9L;
+            const int prefix=127-pdw::flex::AlphaSum(words,4,last,false);
+            words[3]&=~1023L;
+            unsigned checksum=1023;
+            for (int index=3;index<=last;++index)
+                checksum-=pdw::flex::CheckContribution(static_cast<unsigned>(words[index]),index==3);
+            words[3]|=checksum&1023u;
+            damage(left,leftCode^7u);
+            damage(right,RawCodeword(0x1464c9u)^(1u<<3)^(1u<<10)^(1u<<12));
+            const auto collision=inspect(true,prefix);
+            Require(collision.incomplete && collision.check.result==CheckResult::Ambiguous &&
+                collision.check.position<0 && collision.check.secondPosition<0 && !collision.signatureRepair,
+                "A paired collision sharing both checks exposed a replacement");
+        }
+    }
+    const pdw::flex::AlphaTotals totals(counts);
+    Require(resolved==1817 && counts.signatureRepairs.load()==resolved && counts.signaturePairs.load()==resolved &&
+        totals.Passed()==14861 && totals.Checked()==14880 && totals.failed==19,"Incorrect paired fragment counts");
+    pdw::flex::AlphaDelivery conflict;
+    conflict.check.result=CheckResult::Matched;
+    conflict.signatureConflict=true;
+    conflict.Record(counts);
+    const pdw::flex::AlphaTotals withheld(counts);
+    Require(withheld.Passed()==totals.Passed() && withheld.Checked()==totals.Checked()+1 && withheld.conflicts==1,
+        "A K collision inflated the verified fragment rate");
+    signatureFixture=false;
+}
 void CheckSignedDelivery() {
     signatureFixture=true;
     const auto& counts=pdw::flex::Reception();
@@ -869,6 +959,7 @@ void CheckFragmentDelivery() {
         CheckFourBitDamage(part);
     }
     CheckSignedTriples();
+    CheckSignedPairs();
     CheckSignedDelivery();
     unsigned lost=0,incorrect=0;
     const auto& counters=pdw::flex::Reception();
@@ -960,7 +1051,10 @@ std::vector<unsigned char> AdjacentIq() {
         auto symbols=AdjacentFrame(part,2,24u+part,signatureFixture?0:part==0?3:part==1?4:0);
         if (signatureFixture) {
             if (part==1 || part==2) for (unsigned bit=0;bit<4;++bit) symbols.at(32+157+8*bit)^=3;
-            if (part==3) for (unsigned bit:{0u,9u,16u}) symbols.at(32+157+8*bit)^=3;
+            if (part==3) {
+                for (unsigned bit:{0u,9u,16u}) symbols.at(32+157+8*bit)^=3;
+                for (unsigned bit:{0u,1u,2u}) symbols.at(32+158+8*bit)^=3;
+            }
         } else if (part<2) {
             const size_t sync=part?32:256;
             const unsigned damaged=part?3:4;

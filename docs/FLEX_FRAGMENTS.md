@@ -106,8 +106,10 @@ addresses, damaged block headers and competing pointer candidates are excluded.
 **View > Reception details > Alpha fragment checks** counts individual FLEX
 alphanumeric vectors, before duplicate suppression and filtering. A message
 can span several fragments, and several recipients can reference the same
-words. The percentage is `(matched + repaired) / (matched + repaired + failed)`
-rounded down to a tenth of a percent. With no observations it shows a waiting
+words. **FLEX alpha checks** uses `(matched + repaired - signatureConflicts) /
+(matched + repaired + failed)`, rounded down to a tenth of a percent. A K match
+with a competing whole-message correction stays in the denominator, not the
+numerator. With no observations it shows a waiting
 message. It is not the proportion of all transmitted messages received.
 
 - **Matched** (`kMatched`): after normal error correction, the ten-bit K
@@ -150,19 +152,28 @@ the established compatibility behaviour.
 The S field is a seven-bit additive checksum over the whole message, not a
 digital signature ([TI SPRA193, §2.4, p. 28](https://www.ti.com/lit/ml/spra193/spra193.pdf#page=28)).
 For this extra recovery path PDW requires a nonzero S, printable ASCII,
-one affected text word away from the signature and final padding, and a
+damage away from the signature and final padding, and a
 standalone message or an expected final fragment. Trailing ETX/NUL fill is
 excluded. A buffered prefix contributes only a seven-bit sum from matching,
 verified fragments, never the text of another message. A stale, truncated,
 tentative, out-of-order pending or differently keyed prefix cannot authorise
 the correction. PDW requires exactly one replacement that satisfies both
-checks. For an unreadable odd-parity word it can resolve a tie between
-three-bit corrections; for even parity it checks the four-bit candidates.
+checks. For one unreadable odd-parity word it can resolve a tie between
+three-bit corrections; for one even-parity word it checks the four-bit candidates.
+
+If **two** unreadable text words each have three-bit candidates and K cannot
+choose between pairs, PDW compares the combined seven-bit sum of the two
+words with the remaining whole-message checksum. It considers at most 100
+pairs, requires a verified frame with no other two-bit corrections, and
+accepts both words together or neither. It never searches for a replacement
+address, header, signature or final word using this rule.
 If two candidates still agree with both checks, the text stays incomplete.
 An already K-matched word with a competing K and S alternative
 is marked incomplete, not replaced. A clean K match is not rejected merely
 because a sender uses a different signature or padding convention.
 
+`signaturePairs` counts two-word repairs using both checks. Each repaired
+pair contributes **one** to `signatureRepairs` and `kRepaired`, not two.
 `signatureRepairs` and `kFourBit` are overlapping subsets of `kRepaired`;
 do not add them to each other or to the total.
 `signatureConflicts` counts K matches withheld from assembly. Even these checks
@@ -263,8 +274,9 @@ different recipient or nearby timestamp. Mismatched brackets are not markers.
 5. For content-free troubleshooting, `scripts/observe-receiver-health.ps1`
    reports `joinedRows`, `incompleteRows`, `flexPrefixes`,
    `unmatchedContinuations` and `numberedParts`. The last three are subsets
-   of incomplete rows, not additional rows. Truncation, direct fallback or
-   legacy delivery can account for a remainder. Look at lag, sample progress,
+   of incomplete rows, not additional rows. **Other incomplete rows** is the
+   remainder, including truncation, direct fallback or legacy delivery.
+   Look at lag, sample progress,
    uncorrectable words and resets alongside these counters.
    `weakSync` counts candidates. `recoveredSync` and `recoveredBurst` count
    accepted adjacent and independently verified candidates respectively.
@@ -336,9 +348,11 @@ two exact K repairs, two matched checks, two exact joined
 rows in order, one POCSAG control row and no pending or incomplete parts.
 `receiver-native-signature-recovery` uses the same expected rows but inserts
 four-bit errors in the final FLEX fragment and a separate numbered message,
-plus three bits of damage in the remaining numbered message. All three need
+plus three bits of damage in each of two words of the remaining numbered
+message. All three affected fragments need
 the whole-message check. The native UI and the diagnostic reader must each
-report three signature repairs and no conflicts. The four-bit count is two.
+report three signature repairs and no conflicts. The four-bit count is two;
+the two-word count is one.
 Live-network acceptance still
 requires licensed, synthetic, or redacted recordings; private pager traffic
 must not be committed.

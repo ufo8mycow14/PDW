@@ -80,14 +80,14 @@ inline TripleCandidates FindTripleCandidates(unsigned received, const unsigned (
 	return candidates;
 }
 
-inline int AlphaSum(const long (&frame)[200], int first, int last, bool initial, int skip = -1)
+inline int AlphaSum(const long (&frame)[200], int first, int last, bool initial, int skip = -1, int skipSecond = -1)
 {
 	if (first < 0 || first > last || last >= 88) return -1;
 	unsigned sum = 0;
 	bool padding = false;
 	for (int index = first; index <= last; ++index)
 	{
-		if (index == skip) continue;
+		if (index == skip || index == skipSecond) continue;
 		const unsigned word = static_cast<unsigned>(frame[index]);
 		if (word > 0x1fffffu) return -1;
 		for (unsigned shift = 0; shift <= 14; shift += 7)
@@ -153,32 +153,53 @@ inline FragmentCheck CheckFourBitBody(unsigned received, const unsigned (&parity
 	return match;
 }
 
+inline FragmentCheck MatchTriples(const TripleCandidates& primary, const TripleCandidates& secondary,
+	unsigned sum, bool header, int position, int second, int signatureTarget = -1)
+{
+	FragmentCheck match{CheckResult::Failed};
+	for (unsigned left = 0; left < primary.count; ++left)
+	{
+		const unsigned subtotal = sum + CheckContribution(primary.words[left], header);
+		for (unsigned right = 0; right < secondary.count; ++right)
+		{
+			if (((subtotal + CheckContribution(secondary.words[right], false)) & 1023u) != 1023u) continue;
+			if (signatureTarget >= 0)
+			{
+				const int leftSum = PrintableSum(primary.words[left]);
+				const int rightSum = second < 0 ? 0 : PrintableSum(secondary.words[right]);
+				if (leftSum < 0 || rightSum < 0 || ((leftSum + rightSum) & 127) != signatureTarget) continue;
+			}
+			if (match.position >= 0) return {CheckResult::Ambiguous};
+			match = {CheckResult::Repaired, position, static_cast<long>(primary.words[left]),
+				second, static_cast<long>(secondary.words[right])};
+		}
+	}
+	return match;
+}
+
 inline FragmentCheck CheckSignedBody(const long (&frame)[200], const unsigned (&damaged)[88],
-	int header, int first, int last, int position, int prefix, const unsigned (&parityMasks)[25])
+	int header, int first, int last, int position, int prefix, const unsigned (&parityMasks)[25], int second = -1)
 {
 	if (header < 0 || header >= first || first > position || position >= last || last >= 88 ||
 		prefix < 0 || prefix > 127 || frame[header] < 0 || frame[header] > 0x1fffffL || (frame[header] & 1024)) return {};
 	const bool initial = ((frame[header] >> 11) & 3) == 3;
 	if (initial && (position == first || prefix)) return {};
-	const int rest = AlphaSum(frame, first, last, initial, position);
+	if (second >= 0 && (second <= position || second >= last ||
+		frame[position] <= 0x3fffffL || frame[second] <= 0x3fffffL)) return {};
+	const int rest = AlphaSum(frame, first, last, initial, position, second);
 	if (rest < 0) return {};
 	const int target = 127 - ((prefix + rest) & 127);
 	if (frame[position] <= 0x1fffffL && PrintableSum(static_cast<unsigned>(frame[position])) == target) return {};
 	unsigned sum = CheckContribution(static_cast<unsigned>(frame[header]), true);
 	for (int index = first; index <= last; ++index)
-		if (index != position) sum += CheckContribution(static_cast<unsigned>(frame[index]), false);
-	if (frame[position] > 0x3fffffL && ReceivedPattern(damaged[position], parityMasks).oddParity)
+		if (index != position && index != second) sum += CheckContribution(static_cast<unsigned>(frame[index]), false);
+	if (second >= 0 || (frame[position] > 0x3fffffL && ReceivedPattern(damaged[position], parityMasks).oddParity))
 	{
-		const auto candidates = FindTripleCandidates(damaged[position], parityMasks);
-		FragmentCheck match{CheckResult::Failed};
-		for (unsigned index = 0; index < candidates.count; ++index)
-		{
-			const unsigned body = candidates.words[index];
-			if (((sum + CheckContribution(body, false)) & 1023u) != 1023u || PrintableSum(body) != target) continue;
-			if (match.position >= 0) return {CheckResult::Ambiguous};
-			match = {CheckResult::Repaired, position, static_cast<long>(body)};
-		}
-		return match;
+		TripleCandidates secondary;
+		if (second >= 0) secondary = FindTripleCandidates(damaged[second], parityMasks);
+		else secondary.count = 1;
+		return MatchTriples(FindTripleCandidates(damaged[position], parityMasks), secondary,
+			sum, false, position, second, target);
 	}
 	return CheckFourBitBody(damaged[position], parityMasks, position, sum, target);
 }
@@ -205,19 +226,7 @@ inline FragmentCheck CheckAlphaFragment(const long (&frame)[200], const unsigned
 	TripleCandidates secondary;
 	if (second >= 0) secondary = FindTripleCandidates(damaged[second], parityMasks);
 	else secondary.count = 1;
-	FragmentCheck match{CheckResult::Failed};
-	for (unsigned left = 0; left < primary.count; ++left)
-	{
-		const unsigned subtotal = sum + CheckContribution(primary.words[left], missing == header);
-		for (unsigned right = 0; right < secondary.count; ++right)
-		{
-			if (((subtotal + CheckContribution(secondary.words[right], false)) & 1023u) != 1023u) continue;
-			if (match.position >= 0) return {CheckResult::Ambiguous};
-			match = {CheckResult::Repaired, missing, static_cast<long>(primary.words[left]),
-				second, static_cast<long>(secondary.words[right])};
-		}
-	}
-	return match;
+	return MatchTriples(primary, secondary, sum, missing == header, missing, second);
 }
 
 struct AlphaDelivery
@@ -240,6 +249,7 @@ struct AlphaDelivery
 		else if (check.result != CheckResult::Unchecked) ++counts.kFailed;
 		if (suspect) ++counts.kSuspect;
 		if (signatureRepair) ++counts.signatureRepairs;
+		if (signatureRepair && check.secondPosition >= 0) ++counts.signaturePairs;
 		if (signatureConflict) ++counts.signatureConflicts;
 	}
 };
@@ -252,13 +262,14 @@ inline AlphaDelivery InspectAlpha(const long (&frame)[200], const unsigned (&dam
 	AlphaDelivery delivery;
 	if (headerIndex < 0 || headerIndex >= first || first > last || last >= 88) return delivery;
 	bool corrected = correctedTwice[headerIndex];
-	int candidate = -1;
+	int candidate = -1, second = -1;
 	unsigned affected = 0;
 	for (int index = first; index <= last; ++index)
 	{
 		if (correctedTwice[index]) corrected = true;
 		if (!correctedTwice[index] && frame[index] <= 0x3fffffL) continue;
-		candidate = index;
+		if (candidate < 0) candidate = index;
+		else second = index;
 		++affected;
 	}
 	auto& check = delivery.check;
@@ -268,10 +279,11 @@ inline AlphaDelivery InspectAlpha(const long (&frame)[200], const unsigned (&dam
 	const bool trusted = verified && !correctedTwice[headerIndex] && header >= 0 && header <= 0x1fffffL;
 	if (trusted && (header & 1024) && !corrected && check.result == CheckResult::Matched)
 		delivery.alphaSum = AlphaSum(frame, first, last, fragment == 3);
-	if (trusted && !(header & 1024) && affected == 1 && check.position < 0)
+	const bool pairedTie = affected == 2 && !corrected && check.result == CheckResult::Ambiguous;
+	if (trusted && !(header & 1024) && (affected == 1 || pairedTie) && check.position < 0)
 	{
 		const int prefix = fragment == 3 ? 0 : prefixFor((header >> 13) & 63, fragment);
-		const auto stronger = CheckSignedBody(frame, damaged, headerIndex, first, last, candidate, prefix, parityMasks);
+		const auto stronger = CheckSignedBody(frame, damaged, headerIndex, first, last, candidate, prefix, parityMasks, second);
 		if (check.result == CheckResult::Matched)
 			delivery.signatureConflict = stronger.position >= 0 || stronger.result == CheckResult::Ambiguous;
 		else if (stronger.position >= 0)

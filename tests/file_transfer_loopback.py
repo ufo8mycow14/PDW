@@ -30,8 +30,9 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def run_client(client, mode, port, trust, expected, password):
-    process = subprocess.run([str(client), '--loopback', str(mode), str(port), str(trust), expected],
+def run_client(client, mode, port, trust, expected, password, active=False):
+    option = '--active-loopback' if active else '--loopback'
+    process = subprocess.run([str(client), option, str(mode), str(port), str(trust), expected],
                              input=password + '\n', text=True, capture_output=True, timeout=24)
     if process.returncode:
         raise RuntimeError(f'Native fixture failed ({mode}, {expected}): {process.stderr.strip()}')
@@ -114,9 +115,10 @@ def connection(server, context=None):
     return context.wrap_socket(channel, server_side=True) if context else channel
 
 
-def ftp_exchange(control, context, mode, password, expected, state):
+def ftp_exchange(control, context, mode, password, expected, state, active):
     protected = False
     data_listener = None
+    active_port = None
     try:
         control.sendall(b'220 fixture\r\n')
         while True:
@@ -149,15 +151,25 @@ def ftp_exchange(control, context, mode, password, expected, state):
                 require(value == 'P', 'Clear FTP data requested')
                 protected = True
             elif verb == 'EPSV':
+                require(not active and state['authenticated'] and not data_listener, 'Unexpected passive request')
                 data_listener = listener()
                 reply = f'229 Entering Extended Passive Mode (|||{data_listener.getsockname()[1]}|)'
+            elif verb == 'EPRT':
+                require(active and state['authenticated'] and not active_port, 'Unexpected active request')
+                fields = value.split('|')
+                require(len(fields) == 5 and fields[:3] == ['', '1', HOST] and not fields[4] and
+                        fields[3].isdecimal() and 49152 <= int(fields[3]) < 65536, 'Expected local ephemeral port')
+                active_port = int(fields[3])
             elif verb == 'STOR':
                 require(state['authenticated'] and value == NAME and protected == bool(mode), 'Wrong upload contract')
+                require(active_port if active else data_listener, 'Missing data connection negotiation')
+                state['requested'] = True
                 if expected == 'denied':
                     control.sendall(b'550 private-reply\r\n')
                     return
                 control.sendall(b'150 Send file\r\n')
-                with connection(data_listener, context if protected else None) as data:
+                channel = socket.create_connection((HOST, active_port), 12) if active else connection(data_listener)
+                with channel, context.wrap_socket(channel, server_side=True) if protected else channel as data:
                     while chunk := data.recv(16384):
                         state['received'].extend(chunk)
                         require(len(state['received']) <= len(PAYLOAD), 'Oversized upload')
@@ -176,15 +188,15 @@ def ftp_exchange(control, context, mode, password, expected, state):
         control.close()
 
 
-def check_ftp(client, context, mode, authority, expected):
+def check_ftp(client, context, mode, authority, expected, active=False):
     password = secrets.token_hex(24)
-    state = dict(received=bytearray(), login=False, authenticated=False)
+    state = dict(received=bytearray(), login=False, authenticated=False, requested=False)
     errors = []
     with listener() as server:
         def serve():
             try:
                 channel = connection(server, context if mode == 2 else None)
-                ftp_exchange(channel, context, mode, password, expected, state)
+                ftp_exchange(channel, context, mode, password, expected, state, active)
             except (ConnectionError, ssl.SSLError) as error:
                 if expected != 'untrusted':
                     errors.append(error)
@@ -193,14 +205,15 @@ def check_ftp(client, context, mode, authority, expected):
 
         thread = threading.Thread(target=serve, daemon=True)
         thread.start()
-        run_client(client, mode, server.getsockname()[1], authority, expected, password)
+        run_client(client, mode, server.getsockname()[1], authority, expected, password, active)
         thread.join(18)
         require(not thread.is_alive(), 'FTP fixture did not finish')
     if errors:
         raise errors[0]
     require(state['login'] == (expected != 'untrusted'), 'Unexpected authentication attempt')
+    require(state['requested'] == (expected != 'untrusted'), 'Unexpected file request')
     require(state['received'] == (PAYLOAD if expected == 'success' else b''), 'Incorrect FTP transfer')
-    print(('FTP', 'explicit FTPS', 'implicit FTPS')[mode], expected, 'passed', flush=True)
+    print('Active' if active else 'Passive', ('FTP', 'explicit FTPS', 'implicit FTPS')[mode], expected, 'passed', flush=True)
 
 
 async def check_sftp(client, destination, ssh, trusted):
@@ -248,6 +261,9 @@ def main():
             for mode in (1, 2):
                 check_ftp(client, context, mode, '-', 'untrusted')
                 check_ftp(client, context, mode, authority, 'success')
+            for mode in (0, 1, 2):
+                for expected in ('success', 'denied'):
+                    check_ftp(client, context, mode, authority if mode else '-', expected, active=True)
         for failure in ('revoked', 'wrong_host'):
             with tls_material(folder, **{failure: True}) as (context, authority):
                 print(failure, flush=True)

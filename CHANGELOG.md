@@ -2,8 +2,10 @@
 
 ## PDW v6.0.0 2026 Release
 
-**12 December 2026 — source candidate, not a signed release**
+**13 December 2026 — source candidate, not a signed release**
 
+- `fix(flex)`: resolve two damaged text words together only when one pair satisfies both checks. Exclude conflicting checksum matches from the pass rate. Show two-word repairs and other incomplete rows in Reception details.
+- `test(transfer)`: exercise active FTP and both FTPS modes for exact uploads and refused writes on loopback.
 - `fix(flex)`: use an eligible whole-message checksum to resolve three-bit text repairs that tie on the fragment checksum. Keep a tie on both checks incomplete. Verify the result through the native receiver, logs, panes and counters.
 - `fix(transfer)`: keep one exclusive delete-on-close snapshot for each selected file. Check copy and upload lengths, including read-only and growing sources. Log file positions and error categories rather than hostnames, paths or server replies.
 - `fix(flex)`: recover a uniquely verified single-address message pointer and selected four-bit text errors. Cross-check eligible corrections against the whole-message signature. Hold suspect corrections out of both join queues.

@@ -1,22 +1,23 @@
 # PDW v6.0.0 2026 Release handover
 
-## File transfer — 12 December 2026
+## File transfer — 13 December 2026
 
 `file-transfer-snapshot` must pass on both architectures. Run the separate
 [loopback checks](docs/FTP_UPLOAD.md#isolated-verification) with freshly built
 `PDWFileTransferTests` binaries. The native test is independent of the PDW
-profile and Credential Manager. Each target passed all twelve local transfer
+profile and Credential Manager. Each target passed all eighteen local transfer
 cases. Do not reuse any of the test keys or certificates. The test creates
-no system trust entries. Active FTP, real hosts and service-specific quota
+no system trust entries. Legacy PORT fallback, real hosts and service-specific quota
 or retry policies still need their own acceptance.
 
-## Message integrity and numbered parts — 12 December 2026
+## Message integrity and numbered parts — 13 December 2026
 
 In `receiver-native-signature-recovery`, the first pair needs a verified
 prefix and a four-bit text repair in the final fragment. The two numbered messages arrive
-in reverse order and need a four-bit repair and a three-bit tie resolved by
+in reverse order and need a four-bit repair and a two-word tie resolved by
 the whole-message check. Require three signature-assisted repairs in total,
-two of them four-bit, no conflicts and one untouched POCSAG control row.
+two of them four-bit, one `signaturePairs`, no conflicts and one untouched
+POCSAG control row. See [paired results](docs/REPOSITORY_AUDIT.md#two-damaged-text-words).
 The separate two-checksum tie must stay incomplete. These are synthetic
 conditions, not an estimate of the percentage of transmissions received.
 

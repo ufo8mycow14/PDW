@@ -242,11 +242,12 @@ try {
                     }
                     $fourBitRepairs = if ($SignatureFrames) { 2 } else { 0 }
                     $signedRepairs = if ($SignatureFrames) { 3 } else { 0 }
+                    $pairRepairs = if ($SignatureFrames) { 1 } else { 0 }
                     if ($health.textStarts -ne 1 -or $health.textTails -ne 1 -or $health.textCompleted -ne 1 -or
                         $health.textDuplicates -ne 0 -or $health.expiredFirst -ne 0 -or $health.expiredLater -ne 0 -or
                         $health.textConflicts -ne 0 -or $health.textCapacity -ne 0 -or $health.textResets -ne 0 -or
                         $health.kFourBit -ne $fourBitRepairs -or $health.kSuspect -ne 0 -or
-                        $health.signatureRepairs -ne $signedRepairs -or $health.signatureConflicts -ne 0) {
+                        $health.signatureRepairs -ne $signedRepairs -or $health.signaturePairs -ne $pairRepairs -or $health.signatureConflicts -ne 0) {
                         throw 'Numbered-message and correction diagnostics did not match the synthetic input.'
                     }
                     $repairs = if ($AdjacentFrames) { 2 } else { $signedRepairs }

@@ -127,7 +127,8 @@ void CheckLoopback(const Fixture& fixture, char** arguments)
 	Require(task.protocol >= FTP_PROTOCOL_FTP && task.protocol <= FTP_PROTOCOL_SFTP && task.port > 1023 &&
 		task.port < 65536, "Invalid test arguments");
 	task.username = "fixture";
-	task.passive = true;
+	task.passive = std::string(arguments[1]) == "--loopback";
+	Require(task.passive || task.protocol != FTP_PROTOCOL_SFTP, "Invalid active transfer protocol");
 	Require(std::getline(std::cin, task.password) && task.password.size() == 48, "Missing ephemeral input");
 	if (task.protocol == FTP_PROTOCOL_SFTP)
 	{
@@ -168,7 +169,7 @@ int main(int argc, char** argv) try
 {
 	Fixture fixture;
 	Require(CurlRuntimeAcquire(), "libcurl unavailable");
-	if (argc == 6 && std::string(argv[1]) == "--loopback")
+	if (argc == 6 && (std::string(argv[1]) == "--loopback" || std::string(argv[1]) == "--active-loopback"))
 	{
 		CheckLoopback(fixture, argv);
 		CurlRuntimeRelease();

@@ -1,6 +1,6 @@
 # PDW product roadmap
 
-Updated: 12 December 2026
+Updated: 13 December 2026
 
 This is the concise delivery roadmap. `MODERNIZATION.md` contains the detailed
 technical strategy, while the root `HANDOVER.md` records exact repository,
@@ -21,6 +21,9 @@ compatible and preserve original text when a chain cannot be completed.
 New arrivals are committed at the top of each routed pane without an animated
 scroll. A new installation has no preset, selected receiver or frequency;
 **Apply** acts on the chosen source. Upgrades retain saved configuration.
+Verified FLEX-1600 text can now use the whole-message checksum to resolve
+two damaged words together. Reception details separates those repairs from
+conflicts and excludes conflicts from the passing percentage.
 Before promotion, complete clean dual-architecture CI, assistive-technology
 and physical input acceptance, installer verification and trusted signing.
 

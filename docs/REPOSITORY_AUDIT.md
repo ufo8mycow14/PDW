@@ -159,6 +159,29 @@ also exercises one of the ties through modulated IQ, reversed numbered parts
 and the real application. These tests do not measure on-air reliability,
 missed messages or signatures generated under other conventions.
 
+### Two damaged text words
+
+On `ae75a0d` the fragment checksum alone left 1,836 pairs ambiguous despite
+available whole-message evidence. The focused test failed before the change.
+On both architectures the test now uses all 4,960 three-bit masks on the first
+word, rotating each mask left by 11 bits for the second. This is a paired
+sample, **not** the Cartesian product of all possible errors.
+
+| Synthetic case | K alone exact | Exact with S | Withheld | Incorrect replacements |
+| --- | ---: | ---: | ---: | ---: |
+| Expected final fragment | 4,342 | 4,947 | 13 | 0 |
+| Numbered part 2 | 4,343 | 4,957 | 3 | 0 |
+| Numbered part 1 | 4,359 | 4,957 | 3 | 0 |
+
+In these cases 14,861 of 14,880 pairs were exact, 1,817 more than before.
+The separate collision sharing both checks remains incomplete. Controls
+cover missing prefix evidence, invalid offsets, unverified frames and an extra
+two-bit correction. Both native targets replay the two damaged words through
+modulated IQ and require the original numbered message exactly once. One
+repaired pair counts as one fragment. A K match withheld on conflict does
+not count as a pass. These measurements do not cover absent transmissions,
+arbitrary error distributions or on-air character accuracy.
+
 ### File-transfer snapshots and transport
 
 On `f239e41` a synthetic read-only file and rejected destination left a
@@ -177,13 +200,14 @@ moving the bounded copy buffer off the stack and updating the clock and
 variable names, incremental MSVC analysis reported no warnings in the
 recompiled units. This is not a whole-tree warning count.
 The optional [protocol fixture](FTP_UPLOAD.md#isolated-verification)
-also passed these twelve cases per target:
+also passed these eighteen cases per target, including six added active-mode cases:
 
 | Local service | Exact success | Rejections |
 | --- | --- | --- |
 | Passive FTP | 131,329 bytes | Server refuses the upload |
-| Explicit FTPS | Same bytes over TLS | Unknown CA, revoked certificate, wrong host |
-| Implicit FTPS | Same bytes over TLS | Unknown CA, revoked certificate, wrong host |
+| Passive explicit FTPS | Same bytes over TLS | Unknown CA, revoked certificate, wrong host |
+| Passive implicit FTPS | Same bytes over TLS | Unknown CA, revoked certificate, wrong host |
+| Active FTP, explicit and implicit FTPS | Same bytes in each mode, TLS on both FTPS channels | Server refuses the upload in each mode |
 | SFTP | Same bytes with the expected SHA-256 key | Wrong host key before password authentication |
 
 Each case checks for a leftover snapshot and for identifying text in the log.

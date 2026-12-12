@@ -20,12 +20,24 @@ struct ReceptionCounters
 	std::atomic<unsigned long> weakSync{0}, recoveredBurst{0}, recoveredBlocks{0}, correctedAdjacent{0};
 	std::atomic<unsigned long> kMatched{0}, kRepaired{0}, kFailed{0};
 	std::atomic<unsigned long> recoveredVectors{0}, kFourBit{0}, kSuspect{0};
-	std::atomic<unsigned long> signatureRepairs{0}, signatureConflicts{0};
+	std::atomic<unsigned long> signatureRepairs{0}, signaturePairs{0}, signatureConflicts{0};
 	std::atomic<unsigned long> badBlocks{0}, badVectors{0}, badAddresses{0}, badHeaders{0};
 	std::atomic<unsigned long> starts{0}, continuations{0}, completed{0}, conflicts{0}, duplicates{0};
 	std::atomic<unsigned long> pending{0}, pendingText{0};
 	std::atomic<unsigned long> textStarts{0}, textTails{0}, textCompleted{0}, textDuplicates{0};
 	std::atomic<unsigned long> expiredFirst{0}, expiredLater{0}, textConflicts{0}, textResets{0}, textCapacity{0};
+};
+
+struct AlphaTotals
+{
+	unsigned long matched, repaired, failed, conflicts;
+
+	explicit AlphaTotals(const ReceptionCounters& counts)
+		: matched(counts.kMatched.load()), repaired(counts.kRepaired.load()),
+		  failed(counts.kFailed.load()), conflicts(counts.signatureConflicts.load()) {}
+
+	std::uint64_t Checked() const { return static_cast<std::uint64_t>(matched) + repaired + failed; }
+	std::uint64_t Passed() const { return static_cast<std::uint64_t>(matched > conflicts ? matched - conflicts : 0) + repaired; }
 };
 
 inline ReceptionCounters& Reception()

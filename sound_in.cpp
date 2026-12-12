@@ -772,7 +772,7 @@ void PublishReceiverHealthIfRequested()
 			"\"expiredFirst\":%lu,\"expiredLater\":%lu,\"textConflicts\":%lu,\"textResets\":%lu,\"textCapacity\":%lu,"
 			"\"weakSync\":%lu,\"recoveredBurst\":%lu,\"correctedAdjacent\":%lu,"
 			"\"recoveredVectors\":%lu,\"kFourBit\":%lu,\"kSuspect\":%lu,"
-			"\"signatureRepairs\":%lu,\"signatureConflicts\":%lu,"
+			"\"signatureRepairs\":%lu,\"signaturePairs\":%lu,\"signatureConflicts\":%lu,"
 			"\"kMatched\":%lu,\"kRepaired\":%lu,\"kFailed\":%lu}",
 			GetCurrentProcessId(), g_modernCaptureKind, bCapturing ? 1 : 0, bPauseFlag ? 1 : 0,
 			iq ? 1 : 0, iq ? now - iq : 0, worker.running ? 1 : 0,
@@ -798,7 +798,7 @@ void PublishReceiverHealthIfRequested()
 			counts.expiredFirst.load(), counts.expiredLater.load(), counts.textConflicts.load(), counts.textResets.load(), counts.textCapacity.load(),
 			counts.weakSync.load(), counts.recoveredBurst.load(), counts.correctedAdjacent.load(),
 			counts.recoveredVectors.load(), counts.kFourBit.load(), counts.kSuspect.load(),
-			counts.signatureRepairs.load(), counts.signatureConflicts.load(),
+			counts.signatureRepairs.load(), counts.signaturePairs.load(), counts.signatureConflicts.load(),
 			counts.kMatched.load(), counts.kRepaired.load(), counts.kFailed.load());
 		InterlockedExchange(stamp, written > 0 && static_cast<DWORD>(written) < capacity - sizeof(LONG) ? static_cast<LONG>(sequence) : 0);
 		UnmapViewOfFile(view);

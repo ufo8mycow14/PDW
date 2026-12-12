@@ -74,11 +74,12 @@ the other recipient's copy. [Timing, limits and troubleshooting](docs/FLEX_FRAGM
 **View > Reception details** separates recovered adjacent frames from recovered
 bursts. The next line shows how many adjacent recoveries also needed frame
 information correction. **Block headers** counts damaged headers and the subset recovered
-from independently checked frames. **FLEX alpha checksum** shows how many
+from independently checked frames. **FLEX alpha checks** shows how many
 received fragments passed, including unique repairs of one or two damaged
 words. **Message pointers** shows vectors recovered without guessing an address.
-The **Whole-message check** uses a second checksum where available. A conflicting
-correction stays incomplete even if the fragment check passed. The percentage
+The **Whole-message check** can select a unique repair of two damaged text
+words together. It counts a pair once. A conflicting correction stays incomplete
+and does not count as a pass even if the fragment checksum matches. The percentage
 cannot measure missing transmissions or guarantee character accuracy.
 Under **Numbered messages**, compare first and later parts that expired with
 conflicts, resets and full buffers. These are parts, not additional messages.
@@ -124,7 +125,7 @@ flowchart LR
     Predict -->|Verified FLEX alpha| Integrity
     Decode -->|Eligible FLEX alpha| Integrity
     Decode -->|Clipped FLEX body| Incomplete[Mark incomplete]
-    Integrity -->|Eligible three-bit tie or four-bit damage| Whole[Check complete message signature if available]
+    Integrity -->|One or two tied words or isolated four-bit damage| Whole[Check complete message signature if available]
     Whole -->|Unique correction| Join[Optional FLEX and numbered text assembly]
     Whole -->|Conflicting evidence| Incomplete
     Integrity -->|Unambiguous| Join
