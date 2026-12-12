@@ -60,7 +60,7 @@ At most 128 message chains and 8,192 completed identities are retained. Duplicat
 tracking uses one fixed start record plus the last accepted and pending record
 for each `0`, `1`, and `2` position; it does not grow with the number of wrapped
 fragments. A matching, clean continuation can arrive up to **four minutes**
-after the previous part (one FLEX cycle). The earlier one-minute cutoff could
+after the previous part (one FLEX cycle). The v5.5.7 cutoff of 25 seconds could
 split valid late traffic. Completed identities expire after 240 seconds.
 The next service tick performs the flush. This is an inactivity limit, not a
 delay for complete messages. A truly missing part now takes longer to report.

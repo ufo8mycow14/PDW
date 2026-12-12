@@ -252,12 +252,18 @@ int main()
 			std::vector<float> samples(8820);
 			for (std::size_t i = 0; i < samples.size(); ++i)
 				samples[i] = static_cast<float>(std::sin(2.0 * 3.141592653589793 * hz * i / 44100.0));
-			double inRms = 0.0;
-			for (std::size_t i = samples.size() - 2000; i < samples.size(); ++i) inRms += samples[i] * samples[i];
+			const auto tailEnergy = [&samples]() {
+				double energy = 0.0;
+				for (std::size_t index = samples.size() - 2000; index < samples.size(); ++index)
+				{
+					const double sample = samples[index];
+					energy += sample * sample;
+				}
+				return energy;
+			};
+			const double inputEnergy = tailEnergy();
 			f.Process(samples.data(), samples.size());
-			double outRms = 0.0;
-			for (std::size_t i = samples.size() - 2000; i < samples.size(); ++i) outRms += samples[i] * samples[i];
-			return std::sqrt(outRms / inRms);
+			return std::sqrt(tailEnergy() / inputEnergy);
 		};
 		Expect(sineGain(1000.0) > 0.9, "paging baseband filter passes symbol-rate energy");
 		Expect(sineGain(3200.0) > 0.5, "paging baseband filter covers 3200-symbol/s content");

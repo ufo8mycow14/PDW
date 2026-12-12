@@ -28,13 +28,17 @@ analysis utilities, generated output and operator data are not release inputs.
 
 ### Developer evidence
 
-- Both local v143 Release targets passed the initial 50-case suite. Added
+- Both local v143 Release targets passed all 51 tests after adding
   `receiver-native-filtered-feed` to check the real executable with an
   isolated directory, generated radio data and a control protocol. Both
   architectures passed the filtered and unfiltered native flows. The
   strongest regression checks first failed on pre-paint pixel offsets and
   a late numbered replay interleaved with a fresh chain, then passed after
   the fixes. The fixtures neither tune a real receiver nor require history.
+- CodeQL on `693ff6d` reported four pre-existing high-severity arithmetic
+  warnings in two audio test programs. A finite peak sample reproduced
+  overflow in the RMS test helper. Widening samples before squaring keeps
+  power in double precision without changing receiver code or thresholds.
 - Eight tests repeated 15 times on each target: message-pane reflow, bounded
   decode worker, SMTP replies, archive, local dashboard, both reassemblers
   and legacy message safety. All 240 invocations passed. Browser tests passed

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 using namespace pdw::signal;
@@ -22,7 +23,11 @@ std::vector<float> Tone(double hz, float amplitude, unsigned int rate = 48000)
 double Rms(const std::vector<float>& values)
 {
 	double sum = 0;
-	for (std::size_t n = values.size() / 2; n < values.size(); ++n) sum += values[n] * values[n];
+	for (std::size_t index = values.size() / 2; index < values.size(); ++index)
+	{
+		const double sample = values[index];
+		sum += sample * sample;
+	}
 	return std::sqrt(sum / (values.size() - values.size() / 2));
 }
 double FilteredLevel(const RadioProcessingSettings& settings, double frequency)
@@ -52,17 +57,22 @@ double ToneFraction(const std::vector<float>& audio)
 {
 	double sine = 0, cosine = 0, power = 0;
 	const std::size_t start = audio.size() / 2;
-	for (std::size_t n = start; n < audio.size(); ++n)
+	for (std::size_t index = start; index < audio.size(); ++index)
 	{
-		sine += audio[n] * std::sin(2 * PI * 1000 * n / 48000);
-		cosine += audio[n] * std::cos(2 * PI * 1000 * n / 48000);
-		power += audio[n] * audio[n];
+		const double sample = audio[index];
+		const double phase = 2 * PI * 1000 * index / 48000;
+		sine += sample * std::sin(phase);
+		cosine += sample * std::cos(phase);
+		power += sample * sample;
 	}
 	return 2 * (sine * sine + cosine * cosine) / ((audio.size() - start) * power);
 }
 }
 int main()
 {
+	const float peak = (std::numeric_limits<float>::max)();
+	Check(Rms({peak, peak}) == static_cast<double>(peak), "RMS preserves finite peak samples");
+	Check(ToneFraction({peak, peak}) > 0.0, "Tone power does not overflow before normalization");
 	auto settings = DefaultRadioProcessingSettings();
 	Check(RtlTcpConfig().nfmBandwidthHz == 12500, "Receiver default must be 12500 Hz");
 	Check(settings.demodulation == RADIO_NFM && !settings.squelchEnabled &&
