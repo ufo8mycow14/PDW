@@ -197,11 +197,23 @@ jobs:
             -Setup "out\installer\PDW-v6.0.0-2026-Release-Setup-package\PDW-v6.0.0-2026-Release-Setup.exe" `
             -TestRoot "out\installer-smoke-${{ github.run_id }}"
 
+      - name: Include exact architecture manifests for update verification
+        shell: pwsh
+        run: |
+          $package = 'out\installer\PDW-v6.0.0-2026-Release-Setup-package'
+          foreach ($target in 'Win32', 'x64') {
+            Copy-Item -LiteralPath "out\installer-input\$target\PDW_INSTALLER_INPUT_SHA256SUMS.txt" `
+              -Destination "$package\PDW-$target.sha256" -ErrorAction Stop
+          }
+
       - name: Upload unsigned CI Setup candidate
         uses: actions/upload-artifact@v7
         with:
           name: PDW-v6.0.0-2026-Release-Setup-Unsigned-CI
+          compression-level: 0
           path: |
             out\installer\PDW-v6.0.0-2026-Release-Setup-package\PDW-v6.0.0-2026-Release-Setup.exe
             out\installer\PDW-v6.0.0-2026-Release-Setup-package\PDW-v6.0.0-2026-Release-Setup.exe.sha256
+            out\installer\PDW-v6.0.0-2026-Release-Setup-package\PDW-Win32.sha256
+            out\installer\PDW-v6.0.0-2026-Release-Setup-package\PDW-x64.sha256
           if-no-files-found: error
