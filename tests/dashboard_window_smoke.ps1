@@ -258,6 +258,15 @@ function Find-Window([int]$Control) {
     if ($window -ne [IntPtr]::Zero) { return $window }
 }
 
+function Wait-SettingsDraft([IntPtr]$Dialog, [bool]$Dirty) {
+    $null = Wait-For "Apply and Revert enabled=$Dirty" {
+        [DashboardFixture]::GetDlgItem($Dialog,2105) -ne [IntPtr]::Zero -and
+        [DashboardFixture]::GetDlgItem($Dialog,2104) -ne [IntPtr]::Zero -and
+        [DashboardFixture]::Enabled($Dialog,2105) -eq $Dirty -and
+        [DashboardFixture]::Enabled($Dialog,2104) -eq $Dirty
+    }
+}
+
 function Assert-AccessibleControl([IntPtr]$Parent, [int]$Control, [string]$Role, [string]$Name) {
     $handle = [DashboardFixture]::GetDlgItem($Parent,$Control)
     $roles = @{ List = 33; Edit = 42; Button = 43; CheckBox = 44 }
@@ -497,9 +506,9 @@ foreach ($page in 0..8) {
     Save-SyntheticWindow $settings "settings-$page"
     if (!$page) {
         [DashboardFixture]::Click($body,2106)
-        $null = Wait-For 'pending startup edit' { [DashboardFixture]::Enabled($settings,2105) }
+        Wait-SettingsDraft $settings $true
         [DashboardFixture]::Click($settings,2104)
-        $null = Wait-For 'startup draft reverted' { ![DashboardFixture]::Enabled($settings,2105) }
+        Wait-SettingsDraft $settings $false
         [DashboardFixture]::Press($tabs,9)
         $null = Wait-For 'search keyboard focus' { [DashboardFixture]::HasFocus($settings,2103) }
         [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($settings,2103),9)
@@ -543,12 +552,12 @@ foreach ($page in 0..8) {
     }
     if ($page -eq 1) {
         [DashboardFixture]::Select($body,2108,0)
-        $null = Wait-For 'pending theme edit' { [DashboardFixture]::Enabled($settings,2105) }
+        Wait-SettingsDraft $settings $true
     }
     if ($page -eq 2) {
         if (![DashboardFixture]::Enabled($settings,2104)) { throw 'Draft lost changing pages' }
         [DashboardFixture]::Click($settings,2104)
-        $null = Wait-For 'theme reverted' { ![DashboardFixture]::Enabled($settings,2105) }
+        Wait-SettingsDraft $settings $false
         Check-SettingsEditor 2201 814 'columns'
         Check-SettingsEditor 2202 890 'scrollback'
         Check-SettingsEditor 2203 1000 'tray'
