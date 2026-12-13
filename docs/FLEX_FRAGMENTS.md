@@ -87,18 +87,26 @@ both pieces. When that message contained `Part 1 of 2`, a correctly received
 `Part 2 of 2` could expire on its own. This is a reproduced failure mode, not
 evidence that every missing part was transmitted.
 
-PDW now makes one narrow exception for **two consecutive FLEX-1600 frames**.
+PDW rechecks a new pair only in **two consecutive FLEX-1600 frames**.
 Both the earlier and the new message must each be a verified alpha start and
 final F0 for the same short address, message number and type. Each pair needs:
 
-- valid uncorrected frame information, consecutive frame numbers (including
-  rollover), no restored layout and at most four seconds between observations;
+- valid uncorrected frame information, no restored layout and at most four
+  seconds between observations;
 - two matched fragment checks (K), no two-bit correction in the relevant
   control or message words, printable text and a nonzero signature (S) that
   matches the complete text;
 - different start and end checks from previous pairs for this identity, a
   different S and different character sums for **each** half. A replay of the
   old ending cannot verify against the new start.
+
+The **earlier** pair can be consecutive or have one intervening frame. For
+the latter PDW must have received all three frame numbers in order, including
+rollover, with verified frame information and valid two-level block headers
+throughout. A missing, repeated or restored middle frame cannot qualify.
+The frame in between contributes no message text or identity. This retains
+the earlier pair's checks for rejecting replays. It does not allow a gap in
+the new pair or extend the deadline. See the [interleaved test](REPOSITORY_AUDIT.md#interleaved-history).
 
 Up to 128 candidate starts can wait separately from normal assembly. Each
 keeps the set of prohibited ending checks from the time the start arrived.

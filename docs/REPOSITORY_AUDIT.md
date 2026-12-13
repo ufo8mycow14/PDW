@@ -46,6 +46,38 @@ parity, wrong timing, excess damage, disabled mode, invalid block or reset.
 before using dynamic control handles. Neither change adds an endpoint or
 requires a new service. The release package still requires a clean checkout.
 
+### Interleaved history
+
+An isolated mock receiver sent the same eight synthetic frames to both
+`ca1ec9b` packages. A previous message used two frames. A later numbered
+Part 2 arrived for five recipients before Part 1. Part 1 itself spanned two
+frames and one recipient reused the previous message number. Its pair was
+then repeated. All 20 fragment checks passed with no frame gaps or audio drops.
+
+| Placement of the unrelated control | Earlier sets completed | Updated developer builds | Incomplete rows before → after |
+| --- | ---: | ---: | ---: |
+| After the previous pair | 5/5 | 5/5 | 0 → 0 |
+| Between its halves | 4/5 | 5/5 | 1 → 0 |
+
+The earlier code displayed the original pair but did not retain its ending
+check and sums unless the two frames were adjacent. Both observations of the
+changed start were then suppressed. A complete copy for another recipient
+was already visible when the unmatched Part 2 was released. Check both the
+exact output bytes and the per-recipient completion counts. In the short
+mock run the end of input caused a reset, not an ordinary timeout.
+
+The new history check requires a continuous verified run of three frames
+within four seconds. The new pair still needs consecutive frames and all
+the [existing checks](FLEX_FRAGMENTS.md#when-the-same-number-is-used-again).
+On each architecture `flex-adjacent-frame-continuation` went from zero to
+four correct second messages across ordinary and rollover positions. All
+48 negative controls stayed withheld. The older 8,192-case matrix and all
+20 expiry cases were unchanged. An additional state model exercised all
+1,920 starting positions at 3,750 and 4,000 ms. All 3,840 eligible pairs
+completed and all 76,800 invalid cases stayed withheld per architecture.
+These are synthetic decisions, not an estimate of radio accuracy. Counts
+alone cannot identify the cause of a particular live split.
+
 ### Number reuse at expiry
 
 With the decoder from `faa8972`, `flex-adjacent-frame-continuation` delivered

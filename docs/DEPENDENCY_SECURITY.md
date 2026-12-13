@@ -6,6 +6,15 @@ This record must be refreshed from official upstream release and security
 pages before each PDW release. A newer version is not adopted until it passes
 the complete Win32 and x64 gates and preserves legacy support.
 
+## 13 December 2026 interleaved history follow-up
+
+The decoder tracks the preceding verified frame position and sequence
+continuity. It retains no extra message text or recipient identifier, does
+not extend either deadline and adds no dependency, setting, output or API.
+Checksums remain integrity checks, not sender authentication. The same-day
+supplier review below applies. Both native targets still require separate
+build, replay, packaging and installation checks.
+
 ## 13 December 2026 replay-expiry follow-up
 
 The pending number check retains a fixed 1,024-bit set of earlier ending

@@ -4,6 +4,8 @@
 
 **13 December 2026 — source candidate, not a signed release**
 
+- `fix(flex)`: retain the checks for a completed pair separated by one verified intervening frame. A later consecutive pair reusing its number can now supply a missing numbered part without borrowing another recipient's text.
+- `test(flex)`: check sequence rollover, restored or invalid layouts, missing and repeated frames, expiry, replayed endings and the stricter rule for the new pair.
 - `fix(flex)`: preserve a verified pair when a previous use of its number expires between halves. An exact same-frame repeat no longer cancels the pair or extends its deadline. Keep rejecting old endings.
 - `test(flex)`: exercise both sides of the four-minute replay boundary with duplicate starts, service ticks and frame rollover, plus conflicting, expired and unrelated endings.
 - `fix(flex)`: prevent a repeated zero ending from closing a shortened message after a frame gap. Rejoin a late three-part cycle only when all five pieces and the whole-message check agree.

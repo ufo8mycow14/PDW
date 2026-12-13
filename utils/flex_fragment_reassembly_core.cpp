@@ -629,14 +629,16 @@ void FragmentReassembler::BeginSlot(Slot& slot, const FragmentObservation& obser
 	Append(slot, start);
 }
 
-bool FragmentReassembler::VerifiedPair(const Slot::Part& start, const Slot::Part& end)
+bool FragmentReassembler::VerifiedPair(const Slot::Part& start, const Slot::Part& end, bool earlierCompletion)
 {
-	return start.fragmentNumber == 3 && start.continuation && !end.fragmentNumber && !end.continuation &&
-		!start.text.empty() && !end.text.empty() && VerifiedPart(start.evidence, start.alphaSum) &&
-		VerifiedPart(end.evidence, end.alphaSum) &&
-		end.evidence.frame == (start.evidence.frame + 1) % 1920 &&
-		end.observedAtMs >= start.observedAtMs && end.observedAtMs - start.observedAtMs <= RecheckWindowMs &&
-		start.evidence.signature > 0 && start.evidence.signature <= 127 && start.alphaSum + end.alphaSum == 127;
+	if (start.fragmentNumber != 3 || !start.continuation || end.fragmentNumber || end.continuation ||
+		start.text.empty() || end.text.empty() || !VerifiedPart(start.evidence, start.alphaSum) ||
+		!VerifiedPart(end.evidence, end.alphaSum) || end.observedAtMs < start.observedAtMs ||
+		end.observedAtMs - start.observedAtMs > RecheckWindowMs || start.evidence.signature <= 0 ||
+		start.evidence.signature > 127 || start.alphaSum + end.alphaSum != 127) return false;
+	const int distance = FrameDistance(start.evidence, end.evidence);
+	return distance == 1 || (earlierCompletion && distance == 2 && end.evidence.verifiedThreeFrameRun &&
+		start.evidence.discontinuities == end.evidence.discontinuities);
 }
 
 bool FragmentReassembler::SuspectWrappedEnd(const Slot& slot, const FragmentObservation& observation)
@@ -758,7 +760,8 @@ bool FragmentReassembler::CheckCompletion(const FragmentObservation& observation
 		result.status = FRAGMENT_DUPLICATE;
 		result.heldInBuffer = true;
 		if (eligible && !pending->previousEndChecks.test(evidence.check) &&
-			pending->start.text.size() <= maximumBytes_ - observation.length && VerifiedPair(pending->start, MakePart(observation)))
+			pending->start.text.size() <= maximumBytes_ - observation.length &&
+			VerifiedPair(pending->start, MakePart(observation), false))
 		{
 			const auto slot = FindFree();
 			if (slot != kNoSlot)
@@ -824,7 +827,7 @@ bool FragmentReassembler::RememberCompletion(const Slot& slot)
 	completion.observedAtMs = slot.observedAtMs;
 	completion.startCheck = slot.start.evidence.check;
 	if (!slot.truncated && !slot.accepted[1].present && !slot.accepted[2].present &&
-		VerifiedPair(slot.start, slot.accepted[0]))
+		VerifiedPair(slot.start, slot.accepted[0], true))
 	{
 		completion.endCheck = slot.accepted[0].evidence.check;
 		completion.signature = slot.start.evidence.signature;

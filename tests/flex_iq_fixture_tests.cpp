@@ -1694,7 +1694,9 @@ void CheckRapidReuse() {
             for (unsigned shift=0;shift<=16;shift+=8) check-=(words[index]>>shift)&255u;
         words[3]|=check&1023u;
         std::copy(words.begin(),words.end(),phase_A.frame);
+        flexContinuity.Begin(false);
         flexContinuity.Information((ordinal/128)%15,ordinal%128,trusted);
+        flexContinuity.ConfirmBlock(true,true);
         phase='A';
         phase_A.showframe(1,2);
         fixtureClockMs+=1875;
@@ -1768,6 +1770,43 @@ void CheckRapidReuse() {
             "Repeated-number matrix lost a distinct pair or accepted an ambiguous combination");
     }
     std::cout<<"Rapid number reuse: "<<accepted<<" exact, "<<withheld<<" withheld, 0 incorrect"<<std::endl;
+    unsigned interleaved=0, rejected=0;
+    for (const unsigned first:{0u,126u,1918u,1919u}) for (unsigned fault=0;fault<=12;++fault) {
+        ResetFixture(5);
+        Profile.flexFragmentReassemblyEnabled=true;
+        fixtureClockMs=1000;
+        const auto intervening=[](unsigned ordinal,unsigned error) {
+            flexContinuity.Begin(false);
+            flexContinuity.Information((ordinal/128)%15,ordinal%128,error!=2);
+            flexContinuity.ConfirmBlock(error!=3,error!=5);
+            if (error==4) flexContinuity.RestoredLayout();
+        };
+        transmit(0,first,0,0);
+        if (fault==12) flexContinuity=pdw::flex::FrameContinuity();
+        if (fault!=1) intervening(first+(fault==8?5:1),fault);
+        if (fault==11) intervening(first+1,0);
+        fixtureClockMs=fault==6?5001:4750;
+        transmit(1,first+2,0,0,fault!=7);
+        transmit(0,first+3,1,2);
+        if (fault==9) {
+            intervening(first+4,0);
+            fixtureClockMs+=1875;
+        }
+        transmit(1,first+(fault==9?5:4),1,fault==10?0:2);
+        Require(!incompleteRows && !g_flexFragmentReassembler.ActiveCount() && !displayedMessages.empty() &&
+            displayedMessages.front()=="SYNTHETIC FLEX COMPLETE","Interleaved original or pending state changed");
+        if (fault) {
+            Require(displayedMessages.size()==1,"Unverified history or non-adjacent new pair escaped replay suppression");
+            ++rejected;
+        } else if (displayedMessages==std::vector<std::string>{"SYNTHETIC FLEX COMPLETE","TYNTHETIC FLEX EOMPLETE"}) {
+            transmit(0,first+5,1,2);
+            transmit(1,first+6,1,2);
+            Require(displayedMessages.size()==2 && !g_flexFragmentReassembler.ActiveCount(),"Repeated pair escaped quarantine");
+            ++interleaved;
+        }
+    }
+    std::cout<<"Interleaved history: "<<interleaved<<" exact, "<<rejected<<" withheld"<<std::endl;
+    Require(interleaved==4 && rejected==48,"One intervening verified frame in the earlier pair hid a later message");
     nativeSplitFixture=fragmentFixture=messageFixture=signatureFixture=false;
 }
 void CheckConsecutiveSplitFrames() {

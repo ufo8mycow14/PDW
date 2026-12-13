@@ -1,5 +1,18 @@
 # PDW v6.0.0 2026 Release handover
 
+## An intervening frame in the earlier pair — 13 December 2026
+
+The `ca1ec9b` Win32 and x64 packages each displayed a complete synthetic
+message followed by an isolated copy of its Part 2. All 20 fragment checks
+passed. Moving a control frame outside the earlier pair removed the split.
+Both updated developer builds completed all five numbered sets in either
+order. [Reproduction and limits](docs/REPOSITORY_AUDIT.md#interleaved-history).
+
+The exception affects only evidence retained for the earlier completion.
+Do not relax adjacency for a new pair. A changed start is not proof that a
+transmission is new. Keep the expiry, reset and repeated-copy counters
+separate when troubleshooting. No tuning or configuration change is needed.
+
 ## Reused number across expiry — 13 December 2026
 
 Both `faa8972` packages passed the normal-speed late-cycle replay. A

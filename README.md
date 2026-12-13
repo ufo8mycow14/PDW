@@ -84,6 +84,9 @@ up to 12 seconds for the missing pieces. A verified pair still appears immediate
 When a sender [reuses a message number](docs/FLEX_FRAGMENTS.md#when-the-same-number-is-used-again),
 an identical start in the same frame no longer cancels a pending check. The two
 halves can still join if the earlier message expires between them.
+If one verified frame separated the halves of the **earlier** message, PDW
+can still recognise a distinct new pair. The new halves must be consecutive.
+This avoids leaving a numbered Part 2 on its own when Part 1 was received.
 
 **View > Reception details** separates recovered adjacent frames from recovered
 bursts. The next line shows how many adjacent recoveries also needed frame

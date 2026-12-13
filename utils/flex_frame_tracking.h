@@ -54,6 +54,9 @@ class FrameContinuity
 public:
 	void Begin(bool recovered)
 	{
+		const int previous = confirmed_ ? VerifiedOrdinal() : -1;
+		consecutiveHistory_ = previousOrdinal_ >= 0 && previous == (previousOrdinal_ + 1) % 1920;
+		previousOrdinal_ = previous;
 		elapsed_ = recovered ? infoDelay : 0;
 		countdown_ = 0;
 		confirmed_ = false;
@@ -88,6 +91,10 @@ public:
 	int VerifiedOrdinal() const
 	{
 		return verifiedInfo_ && !restoredLayout_ && expected_ >= 0 ? (expected_ + 1919) % 1920 : -1;
+	}
+	bool VerifiedThreeFrameRun() const
+	{
+		return confirmed_ && consecutiveHistory_ && VerifiedOrdinal() == (previousOrdinal_ + 1) % 1920;
 	}
 
 	void ConfirmBlock(bool valid, bool twoLevel1600)
@@ -164,6 +171,8 @@ public:
 private:
 	static constexpr int frameSymbols = 3000;
 	static constexpr int infoDelay = 48;
+	int previousOrdinal_ = -1;
+	bool consecutiveHistory_ = false;
 	int expected_ = -1, elapsed_ = 0, countdown_ = 0, syncErrors_ = 0;
 	bool confirmed_ = false, adjacent_ = false, inverted_ = false, verifiedInfo_ = false;
 	bool restoredLayout_ = false;
