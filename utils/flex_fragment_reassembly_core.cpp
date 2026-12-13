@@ -632,11 +632,11 @@ void FragmentReassembler::BeginSlot(Slot& slot, const FragmentObservation& obser
 bool FragmentReassembler::VerifiedPair(const Slot::Part& start, const Slot::Part& end)
 {
 	return start.fragmentNumber == 3 && start.continuation && !end.fragmentNumber && !end.continuation &&
-		!start.text.empty() && !end.text.empty() && start.evidence.frame >= 0 &&
+		!start.text.empty() && !end.text.empty() && VerifiedPart(start.evidence, start.alphaSum) &&
+		VerifiedPart(end.evidence, end.alphaSum) &&
 		end.evidence.frame == (start.evidence.frame + 1) % 1920 &&
 		end.observedAtMs >= start.observedAtMs && end.observedAtMs - start.observedAtMs <= RecheckWindowMs &&
-		start.evidence.check >= 0 && end.evidence.check >= 0 && start.evidence.signature > 0 &&
-		start.alphaSum >= 0 && end.alphaSum >= 0 && start.alphaSum + end.alphaSum == 127;
+		start.evidence.signature > 0 && start.evidence.signature <= 127 && start.alphaSum + end.alphaSum == 127;
 }
 
 bool FragmentReassembler::SuspectWrappedEnd(const Slot& slot, const FragmentObservation& observation)
@@ -736,10 +736,48 @@ FragmentResult FragmentReassembler::ObserveCycle(std::size_t slotIndex, const Fr
 bool FragmentReassembler::CheckCompletion(const FragmentObservation& observation, FragmentResult& result)
 {
 	const bool initial = observation.fragmentNumber == 3 && observation.continuation;
+	const bool ending = observation.fragmentNumber == 0 && !observation.continuation;
 	const auto& evidence = observation.evidence;
-	bool changed = initial && evidence.check >= 0;
-	bool eligible = evidence.frame >= 0 && evidence.check >= 0 && observation.alphaSum >= 0 &&
+	const auto pending = std::find_if(rechecks_.begin(), rechecks_.end(), [&](const Recheck& candidate)
+	{
+		return candidate.address == observation.address && candidate.messageNumber == observation.messageNumber &&
+			candidate.messageType == observation.messageType;
+	});
+	if (pending != rechecks_.end() && initial && Matches(pending->start, observation) &&
+		pending->start.alphaSum == observation.alphaSum && pending->start.evidence.frame == evidence.frame &&
+		pending->start.evidence.check == evidence.check && pending->start.evidence.signature == evidence.signature)
+	{
+		result.status = FRAGMENT_DUPLICATE;
+		result.heldInBuffer = true;
+		return true;
+	}
+	bool eligible = VerifiedPart(evidence, observation.alphaSum) &&
 		observation.length && observation.length <= maximumBytes_ && completions_.size() < maximumCompletedIdentities_;
+	if (pending != rechecks_.end() && ending)
+	{
+		result.status = FRAGMENT_DUPLICATE;
+		result.heldInBuffer = true;
+		if (eligible && !pending->previousEndChecks.test(evidence.check) &&
+			pending->start.text.size() <= maximumBytes_ - observation.length && VerifiedPair(pending->start, MakePart(observation)))
+		{
+			const auto slot = FindFree();
+			if (slot != kNoSlot)
+			{
+				BeginSlot(slots_[slot], observation, pending->start);
+				result = AcceptAndDrain(slot, observation);
+				result.rechecked = true;
+			}
+		}
+		rechecks_.erase(pending);
+		return true;
+	}
+	if (pending != rechecks_.end())
+	{
+		rechecks_.erase(pending);
+		eligible = false;
+	}
+	bool changed = initial && evidence.check >= 0;
+	std::bitset<1024> previousEndChecks;
 	bool found = false;
 	for (const auto& prior : completions_)
 	{
@@ -748,49 +786,26 @@ bool FragmentReassembler::CheckCompletion(const FragmentObservation& observation
 		found = true;
 		if (prior.startCheck < 0 || prior.startCheck == evidence.check) changed = false;
 		if (prior.signature <= 0 || observation.observedAtMs < prior.observedAtMs) eligible = false;
-		if (initial)
+		if (initial && eligible)
 		{
-			if (evidence.signature <= 0 || evidence.signature == prior.signature || observation.alphaSum == prior.prefixSum ||
+			if (prior.endCheck >= 0) previousEndChecks.set(prior.endCheck);
+			if (evidence.signature <= 0 || evidence.signature > 127 || evidence.signature == prior.signature ||
+				observation.alphaSum == prior.prefixSum ||
 				((observation.alphaSum + 128 - evidence.signature) & 127) == ((prior.prefixSum + 128 - prior.signature) & 127))
 				eligible = false;
 		}
-		else if (prior.endCheck == evidence.check) eligible = false;
 	}
-	const auto pending = std::find_if(rechecks_.begin(), rechecks_.end(), [&](const Recheck& candidate)
-	{
-		return candidate.address == observation.address && candidate.messageNumber == observation.messageNumber &&
-			candidate.messageType == observation.messageType;
-	});
-	if (!found)
-	{
-		if (pending != rechecks_.end()) rechecks_.erase(pending);
-		return false;
-	}
+	if (!found) return false;
 	result.status = FRAGMENT_DUPLICATE;
 	result.heldInBuffer = true;
 	result.changedStart = changed;
-	if (pending == rechecks_.end())
+	if (eligible && changed && rechecks_.size() < slots_.size())
 	{
-		if (eligible && changed && rechecks_.size() < slots_.size())
-		{
-			rechecks_.push_back({observation.address, observation.messageNumber, observation.messageType, MakePart(observation)});
-			result.status = FRAGMENT_BUFFERED_START;
-			result.rechecked = true;
-		}
-		return true;
+		rechecks_.push_back({observation.address, observation.messageNumber, observation.messageType,
+			MakePart(observation), previousEndChecks});
+		result.status = FRAGMENT_BUFFERED_START;
+		result.rechecked = true;
 	}
-	if (eligible && !observation.fragmentNumber && !observation.continuation &&
-		pending->start.text.size() <= maximumBytes_ - observation.length && VerifiedPair(pending->start, MakePart(observation)))
-	{
-		const auto slot = FindFree();
-		if (slot != kNoSlot)
-		{
-			BeginSlot(slots_[slot], observation, pending->start);
-			result = AcceptAndDrain(slot, observation);
-			result.rechecked = true;
-		}
-	}
-	rechecks_.erase(pending);
 	return true;
 }
 

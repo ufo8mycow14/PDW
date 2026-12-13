@@ -1726,6 +1726,28 @@ void CheckRapidReuse() {
         } else Require(displayedMessages.size()==1,"Unverified, late, mixed or overlapping pair escaped quarantine");
         Require(g_flexFragmentReassembler.DrainAll().empty() && !incompleteRows,"Recheck leaked a split copy");
     }
+    unsigned crossed=0, lost=0, orphaned=0;
+    for (unsigned delay:{0u,1u,1000u,1875u,1876u}) for (bool tick:{false,true}) for (bool repeated:{false,true}) {
+        ResetFixture(5);
+        Profile.flexFragmentReassemblyEnabled=true;
+        fixtureClockMs=1000;
+        transmit(0,1791,0,0);
+        transmit(1,1792,0,0);
+        fixtureClockMs=1000+pdw::flex::FragmentWindowMs+delay;
+        transmit(0,1919,1,2);
+        if (repeated) {
+            fixtureClockMs-=1875;
+            transmit(0,1919,1,2);
+        }
+        if (tick) Require(g_flexFragmentReassembler.DrainExpired(fixtureClockMs).empty(),
+            "The service tick released part of a pending pair");
+        transmit(1,1920,1,2);
+        if (displayedMessages==std::vector<std::string>{"SYNTHETIC FLEX COMPLETE","TYNTHETIC FLEX EOMPLETE"}) ++crossed;
+        else ++lost;
+        if (!g_flexFragmentReassembler.DrainAll().empty() || incompleteRows) ++orphaned;
+    }
+    std::cout<<"Number reuse across expiry: "<<crossed<<" exact, "<<lost<<" lost, "<<orphaned<<" split"<<std::endl;
+    Require(crossed==20 && !lost && !orphaned,"A verified pair broke when earlier replay history expired or its start repeated");
     unsigned accepted=0, withheld=0;
     for (unsigned prefix=0;prefix<8;++prefix) for (unsigned expected=0;expected<32;++expected)
     for (unsigned received=0;received<32;++received) {

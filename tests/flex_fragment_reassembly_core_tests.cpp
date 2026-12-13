@@ -71,6 +71,66 @@ namespace
 		return observation;
 	}
 
+	void CheckRecheckDeadline()
+	{
+		using namespace pdw::flex;
+		const auto pairPart = [](unsigned generation, bool start, std::uint64_t observed)
+		{
+			static const unsigned char text[] = "ABCDEF";
+			static const int checks[] = {11, 0, 18, 1023, 24, 42};
+			const unsigned offset = 2 * generation + (start ? 0 : 1);
+			auto item = CyclePart(start ? 0 : 4, start ? 0 : 1, 1919);
+			item.observedAtMs = observed;
+			item.text = text + offset;
+			item.evidence.signature = start ? 124 - 4 * static_cast<int>(generation) : -1;
+			item.evidence.check = checks[offset];
+			item.alphaSum = (text[offset] + (start ? item.evidence.signature : 0)) & 127;
+			return item;
+		};
+		for (bool multiple : { false, true }) for (int trial = 0; trial < 10; ++trial)
+		{
+			FragmentReassembler receiver;
+			receiver.Observe(pairPart(0, true, 1000));
+			Expect(receiver.Observe(pairPart(0, false, 2875)).text == "AB", "initial pair missing");
+			if (multiple)
+			{
+				receiver.Observe(pairPart(1, true, 3500));
+				Expect(receiver.Observe(pairPart(1, false, 5375)).text == "CD", "second pair missing");
+			}
+			const auto boundary = 2875 + FragmentWindowMs;
+			auto start = pairPart(2, true, boundary);
+			Expect(receiver.Observe(start).rechecked && receiver.ActiveCount() == 1, "candidate not held at expiry");
+			Expect(receiver.DrainExpired(boundary + 1).empty(), "expiry flushed a pending pair");
+			start.observedAtMs += 2;
+			Expect(receiver.Observe(start).status == FRAGMENT_DUPLICATE && receiver.ActiveCount() == 1,
+				"an exact repeat cancelled the pending pair");
+			auto end = pairPart(2, false, boundary + (trial == 9 ? 4001 : 4000));
+			switch (trial)
+			{
+			case 1: end.evidence.check = 0; break;
+			case 2: end.evidence.check = multiple ? 1023 : 0; break;
+			case 3: end.evidence.check = -1; break;
+			case 4: end.evidence.check = 1024; break;
+			case 5: end.evidence.frame = 1; break;
+			case 6: ++end.alphaSum; break;
+			case 7: receiver.Reset(); break;
+			case 8: ++end.address; break;
+			}
+			const auto result = receiver.Observe(end);
+			if (trial == 0)
+			{
+				Expect(result.assembled && result.rechecked && result.text == "EF" && !receiver.ActiveCount(),
+					"an intact pair must survive expiry through its four-second deadline");
+			}
+			else if (trial <= 6)
+			{
+				Expect(result.status == FRAGMENT_DUPLICATE && !result.assembled && !receiver.ActiveCount() &&
+					result.evicted.empty(), "a rejected ending escaped its original replay checks");
+			}
+			else Expect(!result.assembled && !result.rechecked, "expired, reset or unrelated ending was accepted");
+		}
+	}
+
 	void CheckCycleLimits()
 	{
 		using namespace pdw::flex;
@@ -213,6 +273,7 @@ int main()
 	using namespace pdw::flex;
 	CheckDelayedCycle();
 	CheckCycleLimits();
+	CheckRecheckDeadline();
 
 	Expect(!pdw::flex::ShouldHoldOriginalFragment(FRAGMENT_STANDALONE),
 		"standalone FLEX messages retain the direct display path");

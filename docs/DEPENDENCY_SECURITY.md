@@ -6,6 +6,15 @@ This record must be refreshed from official upstream release and security
 pages before each PDW release. A newer version is not adopted until it passes
 the complete Win32 and x64 gates and preserves legacy support.
 
+## 13 December 2026 replay-expiry follow-up
+
+The pending number check retains a fixed 1,024-bit set of earlier ending
+checks per candidate (128 candidates maximum). The decoder bounds the
+checksum before indexing the set. Neither the four-second candidate lifetime
+nor the four-minute completion lifetime increases. No additional payload,
+address, persistent state, dependency or external interface is introduced.
+This is replay suppression, not authentication.
+
 ## 13 December 2026 late-cycle follow-up
 
 One extra ending per existing FLEX slot, no new queue, service, dependency,

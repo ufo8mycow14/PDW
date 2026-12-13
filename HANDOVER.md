@@ -1,5 +1,15 @@
 # PDW v6.0.0 2026 Release handover
 
+## Reused number across expiry — 13 December 2026
+
+Both `faa8972` packages passed the normal-speed late-cycle replay. A
+separate [timing regression](docs/REPOSITORY_AUDIT.md#number-reuse-at-expiry)
+found a lost start when the previous use of a number expired between halves.
+Keep the original ending vetoes for each candidate, not the entire replay
+record. Both targets now pass all 20 timing cases. This fix does not recover
+an unreceived word or turn a failed checksum into a valid message. Do not
+infer live accuracy from replay success or from counts of displayed rows.
+
 ## Late fragment cycle — 13 December 2026
 
 `38f91aa` passed the GitHub build and CodeQL workflows and installed through

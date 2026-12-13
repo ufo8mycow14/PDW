@@ -1,6 +1,7 @@
 #ifndef PDW_FLEX_FRAGMENT_REASSEMBLY_CORE_H
 #define PDW_FLEX_FRAGMENT_REASSEMBLY_CORE_H
 
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -184,6 +185,7 @@ private:
 		unsigned int messageNumber;
 		unsigned int messageType;
 		Slot::Part start;
+		std::bitset<1024> previousEndChecks;
 	};
 
 	void ExpireInto(std::uint64_t nowMs, std::vector<FragmentResult>& flushed);

@@ -81,6 +81,9 @@ the other recipient's copy. [Timing, limits and troubleshooting](docs/FLEX_FRAGM
 After a frame gap, a five-part message can look like a two-part one. For a
 [disputed ending](docs/FLEX_FRAGMENTS.md#when-zero-repeats-after-a-gap), PDW waits
 up to 12 seconds for the missing pieces. A verified pair still appears immediately.
+When a sender [reuses a message number](docs/FLEX_FRAGMENTS.md#when-the-same-number-is-used-again),
+an identical start in the same frame no longer cancels a pending check. The two
+halves can still join if the earlier message expires between them.
 
 **View > Reception details** separates recovered adjacent frames from recovered
 bursts. The next line shows how many adjacent recoveries also needed frame
@@ -211,7 +214,8 @@ flowchart LR
     Whole -->|Unique interior correction| Join
     Whole -->|Conflicting evidence| Incomplete
     Integrity -->|Unambiguous| Join
-    Join -->|Recently completed number| Replay{Distinct verified pair?}
+    Join -->|Recently completed number| Recheck[Keep earlier ending checks for up to four seconds]
+    Recheck --> Replay{Distinct verified pair?}
     Replay -->|Yes| Numbered[Check numbered text]
     Replay -->|No| Suppress[Keep replay suppressed]
     Numbered -->|Set ready| Route

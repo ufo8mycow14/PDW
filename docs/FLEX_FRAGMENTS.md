@@ -100,8 +100,14 @@ final F0 for the same short address, message number and type. Each pair needs:
   different S and different character sums for **each** half. A replay of the
   old ending cannot verify against the new start.
 
-Up to 128 candidate starts can wait separately from normal assembly. A second
-competing start, wrong ending, reset, expired candidate or checksum conflict
+Up to 128 candidate starts can wait separately from normal assembly. Each
+keeps the set of prohibited ending checks from the time the start arrived.
+The earlier pair still expires after 240 seconds. If expiry falls between
+the new halves, the new pair can finish its own four-second check without
+accepting an old ending. An identical start in the same verified frame does
+not cancel or restart that clock. See the [timing tests](REPOSITORY_AUDIT.md#number-reuse-at-expiry).
+
+A competing start, wrong ending, reset, expired candidate or checksum conflict
 leaves the replay suppressed. PDW never uses this buffer to repair a damaged
 word or to emit a speculative partial. A verified pair follows the ordinary
 numbered-text, filtering and display path. Checksums can collide; they are

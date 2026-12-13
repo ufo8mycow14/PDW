@@ -46,6 +46,34 @@ parity, wrong timing, excess damage, disabled mode, invalid block or reset.
 before using dynamic control handles. Neither change adds an endpoint or
 requires a new service. The release package still requires a clean checkout.
 
+### Number reuse at expiry
+
+With the decoder from `faa8972`, `flex-adjacent-frame-continuation` delivered
+both complete synthetic messages in only 6 of 20 timing cases on each target.
+Twelve of the 14 misses also left an unmatched ending. The first start was
+at 1,000 ms and the first ending at 2,875 ms. The next start reused the number
+240,000 ms after the first start, plus 0, 1, 1,000, 1,875 or 1,876 ms. Each
+offset ran with and without an identical start and a service tick. The new
+pair crossed frame 1,919 to 0. These are selected simulated-clock cases, not
+an on-air sample.
+
+Expiring the old completion discarded the pending start on the next lookup.
+A second observation of the same start also cancelled the check. Keeping the
+previous ending checks with the candidate and ignoring an exact same-frame
+repeat restored both messages in all 20 cases on Win32 and x64. The existing
+8,192-case matrix remained at 217 exact and 7,975 withheld. Separate core
+tests check the four-second limit, replayed checks 0 and 1,023, invalid
+evidence, reset, different addresses and multiple previous completions.
+
+An isolated Windows replay used the actual clock and two bursts of synthetic
+IQ. The second burst began 239 seconds after the first began. It carried
+Part 2, then Part 1 split across two frames reusing the earlier number.
+Both old packages received five valid fragments but displayed one complete
+message, a detached ending and an isolated Part 2. The harness expected the
+two partials to be pending. They had already appeared, so check the actual
+bytes as well as the pending counts. Both corrected developer builds emitted
+the two exact complete messages in order, with no extras or drops.
+
 ### Late fragment cycle
 
 An isolated mock-receiver replay gave the Win32 and x64 packages at `38f91aa`
