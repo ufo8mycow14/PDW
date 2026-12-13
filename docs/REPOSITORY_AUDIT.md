@@ -6,6 +6,22 @@ The scope is the maintained source index, not build outputs, unrelated local
 analysis scripts, recordings, installed profiles or historical release trees.
 The first review below predates the native monitor and receiver changes.
 
+### Completed pager counts and delivered-page correction
+
+The original marker test failed on `1 of 3 parts`. The regression now mixes
+three marker forms out of order and rejects prose, dates and mismatched
+brackets. `receiver-delivered-pager-merge` first checks two raw FLEX deliveries,
+one numbered set and a POCSAG control. Five accepted observations must give
+three complete pagers and three scrollback entries. After a normal restart,
+a split first page and a standalone last page form one message. An orphan
+stays incomplete. Toggle its warning off, on and off without losing body text.
+The cumulative count must be five, with no rewritten or duplicate raw log rows.
+`pager-totals` compares 20,000 deterministic actions with an independent event
+list and checks clock rollback, daylight saving, half-hour offsets, corruption
+and restart. These are synthetic regressions, not a live reception reference.
+
+### Earlier candidate coverage
+
 For the paired-ending candidate, recomputed all 418 indexed blob IDs. All
 137 C++ unit names were present in CMake and both generated project sets.
 The index includes 105 headers. Scanned 352 text files for private key and

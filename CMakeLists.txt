@@ -363,6 +363,7 @@ set_source_files_properties(
   utils/multi_channel_manager.cpp
 	utils/multipart_message_reassembly_core.cpp
   utils/output_health.cpp
+  utils/pager_totals.cpp
   utils/publishing_delivery_state.cpp
   utils/publishing_job_store.cpp
 	utils/rtl_signal_conditioner.cpp
@@ -546,6 +547,10 @@ if(BUILD_TESTING)
 	target_include_directories(PDWReceptionCheckTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/utils")
 	target_compile_options(PDWReceptionCheckTests PRIVATE /W4 /WX)
 	add_test(NAME reception-check COMMAND PDWReceptionCheckTests)
+	add_executable(PDWPagerTotalsTests tests/pager_totals_tests.cpp utils/pager_totals.cpp)
+	target_include_directories(PDWPagerTotalsTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/utils")
+	target_compile_options(PDWPagerTotalsTests PRIVATE /W4 /WX)
+	add_test(NAME pager-totals COMMAND PDWPagerTotalsTests)
 
 	add_executable(PDWDecodedEventTests
 		tests/decoded_event_tests.cpp
@@ -748,6 +753,13 @@ if(BUILD_TESTING)
 		-FlexFixture $<TARGET_FILE:PDWFlexIqFixtureTests> -PocsagFixture $<TARGET_FILE:PDWPocsagFixtureTests>
 		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/receiver-native-split")
 	set_tests_properties(receiver-native-split-messages PROPERTIES TIMEOUT 60)
+	add_test(NAME receiver-delivered-pager-merge
+		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
+		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1" -SplitMessages -Delivered
+		-Executable $<TARGET_FILE:PDW> -MockReceiver $<TARGET_FILE:PDWMockRtlSdr>
+		-FlexFixture $<TARGET_FILE:PDWFlexIqFixtureTests> -PocsagFixture $<TARGET_FILE:PDWPocsagFixtureTests>
+		-TestRoot "${CMAKE_CURRENT_BINARY_DIR}/receiver-delivered")
+	set_tests_properties(receiver-delivered-pager-merge PROPERTIES TIMEOUT 110)
 	add_test(NAME receiver-native-frame-recovery
 		COMMAND "${PDW_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
 		"${CMAKE_CURRENT_SOURCE_DIR}/tests/receiver_startup_smoke.ps1" -SplitMessages -AdjacentFrames

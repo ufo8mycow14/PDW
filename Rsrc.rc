@@ -117,6 +117,7 @@ BEGIN
         MENUITEM "&Monitor only\tCtrl+2",             IDM_VIEW_MONITOR
         MENUITEM "&Filtered only\tCtrl+3",            IDM_VIEW_FILTERED
         MENUITEM "&Activity summary",                 IDM_VIEW_ACTIVITY
+        MENUITEM "Show &incomplete message warnings", IDM_VIEW_WARNINGS
         MENUITEM "&Reception details...\tCtrl+Shift+R", IDM_RECEPTION_DETAILS
         MENUITEM "Focus &workspace\tF6",              IDM_FOCUS_WORKSPACE
         MENUITEM SEPARATOR

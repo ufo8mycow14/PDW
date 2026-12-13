@@ -855,6 +855,26 @@ static void CheckHistory(pdw::archive::MessageArchive& archive, const char* data
 	Expect(target.ReplaceCapcodesAtomically({}, [](std::string&) { return true; }, error) &&
 		target.ListCapcodes(std::string(), afterRollback, error) && afterRollback.empty(), "successful empty restore commits");
 	CheckReview(target, secondPath);
+	{
+		pdw::publishing::PublishEvent sample;
+		sample.timestamp = "2026-08-10T01:02:59.999Z";
+		sample.messageType = "ALPHA";
+		for (int index = 0; index < 9; ++index)
+		{
+			sample.id = "count-" + std::to_string(index);
+			sample.source = index == 5 ? "Channel" : "PDW";
+			sample.mode = index == 1 ? "ERMES-1" : index == 2 ? "POCSAG-3" : index == 6 ? "ACARS" : "FLEX-A";
+			sample.assembled = index == 0;
+			sample.fragmented = index == 3;
+			sample.rejected = index == 4;
+			sample.blockedDuplicate = index == 7;
+			if (index == 8) sample.messageType = " INSTR ";
+			Expect(target.StoreEvent(sample, false, error), "count-only fixture");
+		}
+		pdw::pagers::Counts counts;
+		Expect(target.PagerCounts(29772062, 29772062, counts) && counts == pdw::pagers::Counts{{29772062, 3}},
+			"history seed excludes incomplete, blocked, rejected, control, worker and non-paging traffic");
+	}
 	target.Close();
 	DeleteFileA(secondPath.c_str()); DeleteFileA((secondPath + "-wal").c_str()); DeleteFileA((secondPath + "-shm").c_str());
 	archive.Close();

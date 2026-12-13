@@ -334,6 +334,7 @@
 #include "headers\output_health.h"
 #include "headers\publishing.h"
 #include "utils\multi_channel_manager.h"
+#include "utils/pager_totals.h"
 #include "headers\settings_center.h"
 #include "headers\status_bar.h"
 #include "headers\workspace.h"
@@ -761,6 +762,7 @@ int PASCAL WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, _
 	Profile.FlexTIME			= 0;	// Flag for FlexTIME as systemtime
 	Profile.FlexGroupMode		= 0;
 	Profile.flexFragmentReassemblyEnabled = 0;
+	Profile.hideIncompleteWarnings = 0;
 
 	Profile.xPos  = 0;
 	Profile.yPos  = 0;
@@ -967,6 +969,8 @@ int PASCAL WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, _
 	PublishingManagerInitialize();
 	DataOutputManagerInitialize();
 	MessageArchiveManagerInitialize();
+	pdw::pagers::Initialise(szPath, channelWorker ? pdw::multichannel::WorkerIndex() + 1 : 0,
+		channelWorker ? nullptr : MessageArchivePagerCounts);
 	GatewayOutboxInitialize();
 	MigrateLegacyFiltersToDirectory();
 
@@ -2426,6 +2430,7 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 			if (SettingsCenterWindow()) EndDialog(SettingsCenterWindow(), IDCANCEL);
 			flex_fragment_reassembly_service(true);
 			multipart_message_reassembly_service(true);
+			pdw::pagers::Refresh(true);
 
 			// Stop background destinations while their configuration and shared state still exist.
 			if (!pdw::multichannel::WorkerActive())
@@ -10694,6 +10699,7 @@ BOOL GetPrivateProfileSettings(LPCTSTR lpszAppTitle, LPCTSTR lpszIniPathName, PP
 	pProfile->FlexGroupMode	= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("FlexGroupMode"), pProfile->FlexGroupMode, lpszIniPathName);
 	pProfile->flexFragmentReassemblyEnabled = (INT) GetPrivateProfileInt(lpszAppTitle,
 		TEXT("FlexFragmentReassembly"), pProfile->flexFragmentReassemblyEnabled, lpszIniPathName);
+	pProfile->hideIncompleteWarnings = GetPrivateProfileInt(lpszAppTitle, TEXT("HideIncompleteWarnings"), 0, lpszIniPathName) == 1;
 	pProfile->SystemTray	= (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("SystemTray"), pProfile->SystemTray, lpszIniPathName);
 	pProfile->SystemTrayRestore = (INT) GetPrivateProfileInt(lpszAppTitle, TEXT("SystemTrayRestore"), pProfile->SystemTrayRestore, lpszIniPathName);
 
@@ -11407,6 +11413,7 @@ bool TryWriteSettings()
 		fprintf(pFile, "FlexTIME=%i\n",					Profile.FlexTIME);
 		fprintf(pFile, "FlexGroupMode=%i\n",			Profile.FlexGroupMode);
 		fprintf(pFile, "FlexFragmentReassembly=%i\n",	Profile.flexFragmentReassemblyEnabled);
+		fprintf(pFile, "HideIncompleteWarnings=%i\n", Profile.hideIncompleteWarnings);
 		fprintf(pFile, "SystemTray=%i\n",				Profile.SystemTray);
 		fprintf(pFile, "SystemTrayRestore=%i\n",		Profile.SystemTrayRestore);
 

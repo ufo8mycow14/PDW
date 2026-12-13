@@ -11,6 +11,7 @@
 void MessageArchiveManagerInitialize(void);
 void MessageArchiveManagerShutdown(void);
 void MessageArchiveSettingsChanged(void);
+bool MessageArchivePagerCounts(pdw::pagers::Minute begin, pdw::pagers::Minute end, pdw::pagers::Counts& counts);
 void MessageArchivePublishEvent(const pdw::publishing::PublishEvent& event);
 bool MessageArchiveAnnotateEvent(pdw::publishing::PublishEvent& event);
 

@@ -8,6 +8,13 @@ window sized for its category and the display work area. Editors return focus
 to the action that opened them. It is neither a side panel nor a detachable
 toolbox. The main window keeps the message panes and compact action strip.
 
+The activity strip fits three pager values between the navigation actions
+when wide and moves them to a separate row at compact widths. **Reception
+details** also lists the day before yesterday. Changes are labelled **Up**,
+**Down** or **No change**, not conveyed by colour alone. **View > Show
+incomplete message warnings** toggles the generated spans in both panes and
+reflows wrapped text without editing the received body.
+
 **View > Read newest message** and **Find in scrollback** share one resizable
 window. Results and reading are two states of that window. At narrow widths
 the query uses its own row. Reading hides the search controls and gives the

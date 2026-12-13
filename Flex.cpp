@@ -472,6 +472,8 @@ void FLEX::showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recove
 			flexFragmentResult = pdw::flex::FragmentResult();
 			fragmentHeader = 0;
 			int rawFragment = -1;
+			pdw::flex::FragmentObservation observation;
+			bool displayAfterDelivery = false;
 			bool unreliableAlpha = false;
 			iContinuationFlag = 0;
 			cc2 = frame[j] & 0x1fffffl;	// Check if this can be the low part of a long address
@@ -559,10 +561,11 @@ void FLEX::showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recove
 				fragmentHeader = check.Read(frame, headerIndex);
 				iFragmentNumber = static_cast<int>((fragmentHeader >> 11) & 3);
 				iContinuationFlag = static_cast<int>((fragmentHeader >> 10) & 1);
-				const bool reassemblyEligible = Profile.flexFragmentReassemblyEnabled && !unreliableAlpha &&
+				const bool eligibleAddress = !unreliableAlpha &&
 					!Profile.FlexGroupMode && !bFLEX_groupmessage && capcode >= 0 &&
 					(capcode < 2029568 || capcode > 2029583) &&
 					strchr(Current_MSG[MSG_CAPCODE], '?') == NULL;
+				const bool reassemblyEligible = Profile.flexFragmentReassemblyEnabled && eligibleAddress;
 				const bool headerClean = fragmentHeader >= 0 && fragmentHeader <= 0x3fffffl;
 				unsigned int recoveredMsgNumber = 0;
 				unsigned int recoveredNextFrag = 3;
@@ -660,9 +663,12 @@ void FLEX::showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recove
 				// Group mode stays entirely on its proven legacy behavior. Outside
 				// group mode, enabled reassembly holds buffered fragments until the
 				// chain completes or flushes losslessly on timeout/conflict.
-				if (reassemblyEligible)
+				displayAfterDelivery = !Profile.flexFragmentReassemblyEnabled && eligibleAddress && headerClean &&
+					(iFragmentNumber < 3 || iContinuationFlag) && vt == MODE_ALPHA && !bLongAddress &&
+					check.result == pdw::flex::CheckResult::Matched && alphaSum >= 0 && iMessageIndex > 0 &&
+					!correctedTwice[0] && !correctedTwice[j] && !correctedTwice[vb] && pdw::flex::ValidControlWord(frame[vb]);
+				if (reassemblyEligible || displayAfterDelivery)
 				{
-					pdw::flex::FragmentObservation observation;
 					observation.address = static_cast<std::uint32_t>(capcode);
 					observation.messageNumber = hasRecoveredChain ? recoveredMsgNumber :
 						static_cast<unsigned int>((fragmentHeader >> 13) & 0x3f);
@@ -692,6 +698,9 @@ void FLEX::showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recove
 					observation.text = message_buffer;
 					observation.colors = reinterpret_cast<const std::uint8_t*>(message_color);
 					observation.length = static_cast<std::size_t>(iMessageIndex);
+				}
+				if (reassemblyEligible)
+				{
 					if (headerClean || hasRecoveredChain)
 					{
 						flexFragmentResult = g_flexFragmentReassembler.Observe(observation);
@@ -937,6 +946,7 @@ void FLEX::showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recove
 					(pdw::flex::ShouldHoldOriginalFragment(flexFragmentResult.status) ||
 					 flexFragmentResult.heldInBuffer);
 				if (suppressOriginalFlex) SuppressCurrentMessage();
+				else if (displayAfterDelivery) ShowDeliveredFlex(observation);
 				else if (unreliableAlpha) ShowIncompleteFlexMessage(-1);
 				else if (rawFragment >= 0 || flexFragmentResult.status == pdw::flex::FRAGMENT_CONFLICT ||
 					flexFragmentResult.status == pdw::flex::FRAGMENT_CAPACITY_REACHED) ShowIncompleteFlexMessage(rawFragment);

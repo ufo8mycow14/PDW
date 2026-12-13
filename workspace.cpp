@@ -5,6 +5,7 @@
 #include "Headers/sound_in.h"
 #include "Headers/ui_theme.h"
 #include "utils/workspace_layout.h"
+#include "utils/pager_totals.h"
 #include "utils/reception_check.h"
 #include "utils/flex_frame_tracking.h"
 #include "utils/review_layout.h"
@@ -28,6 +29,8 @@ namespace
 	View view = View::Split;
 	bool covered = false, activity = true;
 	int activityHeight = 0;
+	RECT pagerArea{};
+	pdw::pagers::Captions pagerLabels = pdw::pagers::Describe({});
 	pdw::display::ActivityWindow trend;
 	PdwLiveSignalSnapshot latest{};
 	bool stacked = false;
@@ -136,7 +139,9 @@ namespace
 			counts.resetParts.load(), signal.decodeQueueDrops,
 			signal.decodeResetDiscardedBlocks, signal.decoderLagMs);
 		const HWND text = GetDlgItem(dialog, IDC_RECEPTION_TEXT);
-		SetWindowTextA(text, summary);
+		const auto details = std::string(summary) + "\r\n\r\nCompleted pager messages\r\n" + pagerLabels.summary +
+			"\r\nCounts use local calendar days and exclude incomplete rows and playback.";
+		SetWindowTextA(text, details.c_str());
 		SendMessage(text, EM_SETSEL, 0, 0);
 		SendMessage(text, EM_SCROLLCARET, 0, 0);
 		NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, text, OBJID_CLIENT, CHILDID_SELF);
@@ -240,6 +245,28 @@ namespace
 		RestoreDC(context, saved);
 	}
 
+	void DrawPagers(HDC context)
+	{
+		const char* headings[] = {"Pagers in last 24h", "Yesterday", "vs day before"};
+		const std::string* values[] = {&pagerLabels.rolling, &pagerLabels.yesterday, &pagerLabels.change};
+		const int width = pagerArea.right - pagerArea.left;
+		for (int index = 0; index < 3; ++index)
+		{
+			const int left = pagerArea.left + index * width / 3;
+			const int right = pagerArea.left + (index + 1) * width / 3;
+			if (index) Fill(context, {left, pagerArea.top + Unit(7), left + 1, pagerArea.bottom - Unit(7)}, PdwThemeBorderColor());
+			const int middle = pagerArea.top + Unit(21);
+			Label(context, {left, pagerArea.top + Unit(1), right, middle}, headings[index], PdwThemeMutedTextColor(), DT_CENTER);
+			const auto original = SelectObject(context, PdwThemeMetricFont(bar));
+			const auto& value = *values[index];
+			SIZE size{};
+			if (GetTextExtentPoint32A(context, value.c_str(), static_cast<int>(value.size()), &size) && size.cx > right - left - Unit(6))
+				SelectObject(context, original);
+			Label(context, {left + 1, middle, right, pagerArea.bottom - Unit(2)}, value.c_str(), PdwThemeTextColor(), DT_CENTER);
+			SelectObject(context, original);
+		}
+	}
+
 	void DrawActivity(HDC context, RECT area)
 	{
 		const int width = area.right;
@@ -328,6 +355,7 @@ namespace
 				else
 				{
 					Fill(context, {0, 0, bounds.right, bounds.bottom - activityHeight}, PdwThemeHeaderColor());
+					if (!IsRectEmpty(&pagerArea)) DrawPagers(context);
 					if (activityHeight) DrawActivity(context, bounds);
 				}
 				SelectObject(context, previous);
@@ -343,6 +371,7 @@ namespace
 		HMENU menu = GetMenu(parent);
 		CheckMenuRadioItem(menu, IDM_VIEW_SPLIT, IDM_VIEW_FILTERED, Selected(), MF_BYCOMMAND);
 		CheckMenuItem(menu, IDM_VIEW_ACTIVITY, MF_BYCOMMAND | (activity ? MF_CHECKED : MF_UNCHECKED));
+		CheckMenuItem(menu, IDM_VIEW_WARNINGS, MF_BYCOMMAND | (Profile.hideIncompleteWarnings ? MF_UNCHECKED : MF_CHECKED));
 		CheckMenuItem(menu, IDM_HIDE_MESSAGES, MF_BYCOMMAND | (covered ? MF_CHECKED : MF_UNCHECKED));
 		for (const auto& action : actions)
 		{
@@ -397,8 +426,21 @@ void WorkspaceResize(HWND parent, int width, int top, int bottom)
 	stacked = width < Unit(525);
 	const int buttonHeight = Unit(46);
 	const int navigation = buttonHeight * (stacked ? 2 : 1);
-	activityHeight = activity && bottom - top - navigation >= Unit(56) + 2 * (header + row) ? Unit(56) : 0;
-	const int barHeight = navigation + activityHeight;
+	const int spare = bottom - top - navigation - 2 * (header + row);
+	const int gapLeft = Unit(10 + 65 + 88 + 84 + 6);
+	const int gapRight = width - Unit(10 + 68 + 84 + 106 + 6);
+	const bool inlineTotals = gapRight - gapLeft >= Unit(420);
+	const int extra = activity && !inlineTotals && spare >= buttonHeight ? buttonHeight : 0;
+	pagerArea = {};
+	if (activity && inlineTotals)
+	{
+		const int extent = (std::min)(Unit(580), gapRight - gapLeft);
+		const int start = (gapLeft + gapRight - extent) / 2;
+		pagerArea = {start, 0, start + extent, buttonHeight};
+	}
+	else if (extra) pagerArea = {0, navigation, width, navigation + extra};
+	activityHeight = activity && spare - extra >= Unit(56) ? Unit(56) : 0;
+	const int barHeight = navigation + extra + activityHeight;
 	MoveWindow(bar, 0, top, width, barHeight, TRUE);
 	int left = Unit(10);
 	for (int index = 0; index < actionCount; ++index)
@@ -433,11 +475,17 @@ void WorkspaceObserve(const PdwLiveSignalSnapshot& signal)
 	if (!bar || !IsWindow(bar)) return;
 	latest = signal;
 	trend.Observe(GetTickCount64() / 1000, signal.acceptedDecodeRows);
-	char summary[256]{};
-	snprintf(summary, sizeof(summary), "Monitor workspace. %lu rows in the last minute. %lu joined. %lu incomplete. %llu drops. Queue lag %llu ms. Reception details: Ctrl+Shift+R.",
+	auto updated = pdw::pagers::Describe(pdw::pagers::Refresh());
+	if (updated.summary != pagerLabels.summary)
+	{
+		pagerLabels = std::move(updated);
+		if (!IsRectEmpty(&pagerArea)) InvalidateRect(bar, &pagerArea, FALSE);
+	}
+	char summary[640]{};
+	snprintf(summary, sizeof(summary), "Monitor workspace. %lu rows in the last minute. %lu joined. %lu incomplete. %llu drops. Queue lag %llu ms. %s Reception details: Ctrl+Shift+R.",
 		std::accumulate(trend.seconds.begin(), trend.seconds.end(), 0UL), latest.joinedRows,
-		latest.incompleteRows, latest.decodeQueueDrops, latest.decoderLagMs);
-	char previous[256]{};
+		latest.incompleteRows, latest.decodeQueueDrops, latest.decoderLagMs, pagerLabels.summary.c_str());
+	char previous[640]{};
 	GetWindowTextA(bar, previous, static_cast<int>(_countof(previous)));
 	if (strcmp(summary, previous) != 0) SetWindowTextA(bar, summary);
 	if (!activityHeight) return;
@@ -463,6 +511,10 @@ bool WorkspaceCommand(HWND parent, UINT command)
 			view = view == View::Monitor ? View::Filtered : View::Monitor;
 			break;
 		case IDM_VIEW_ACTIVITY: activity = !activity; break;
+		case IDM_VIEW_WARNINGS:
+			WorkspaceShowWarnings(Profile.hideIncompleteWarnings != 0);
+			WriteSettings();
+			break;
 		case IDM_RECEPTION_DETAILS:
 		{
 			const HWND origin = GetFocus();

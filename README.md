@@ -64,8 +64,17 @@ new arrivals. No scroll animation is required.
 **View > Activity summary** shows the age of the last accepted row, joined and
 incomplete counts, dropped audio blocks and, when space permits, queue lag and
 one minute of activity. These are session counters, not a count of radio frames
-that never arrived. The strip folds into two rows at compact widths; the summary
-steps aside when there is too little room for messages.
+that never arrived. The strip adapts to narrow windows and gives priority to
+the message panes when space is short.
+
+**Pagers in last 24h** counts complete, accepted POCSAG, FLEX and ERMES messages
+once per delivery, not wrapped lines or copies in both panes. **Yesterday** is
+the previous local calendar day. **vs day before** shows how many more or fewer
+messages yesterday had than the preceding day, not a comparison with today.
+`3 in 15 min` means counting started 15 minutes ago. `No data` means there is
+not enough coverage; `~` marks an estimate from optional History. Press
+`Ctrl+Shift+R` for all three totals, including the day before yesterday.
+[Count storage and boundaries](docs/MESSAGE_ARCHIVE_AND_DASHBOARD.md#pager-totals).
 
 If Monitor already has a message and a matching recipient later gets the same
 joined text, the first eligible copy appears at the top of Filtered. It does
@@ -73,7 +82,14 @@ not add another Monitor line, History record or alert. **Reception details**
 (`Ctrl+Shift+R`) separates these deliveries from joins already shown in every
 requested pane. User-defined rejection and duplicate rules still apply.
 
-To join FLEX headers, open **Settings > Display > View and columns** and enable
+With Group Mode off, PDW can **join already displayed pieces** automatically.
+It replaces verified FLEX alpha fragments with one message in each eligible
+pane. It also handles numbered pages such as `[1 of 3 parts]`, including a
+page split across several radio fragments. The replacement does not send
+another alert, rewrite History or edit a log. It cannot recreate missing
+characters or safely join unrelated unmarked text just because it arrived close together.
+
+To wait for FLEX parts **before routing**, open **Settings > Display > View and columns** and enable
 **Join FLEX alpha/secure parts** with Group Mode off. Numbered text such as
 `Part 1 of 2` or `Part: [1/2]` is handled independently. A missing part cannot be recreated from
 the other recipient's copy. [Timing, limits and troubleshooting](docs/FLEX_FRAGMENTS.md).
@@ -114,8 +130,11 @@ message when both halves and the complete message verify. **Expired** separates
 missing endings, lone tails and gaps inside a chain from resets.
 Under **Numbered messages**, compare first and later parts that expired with
 conflicts, resets and full buffers. These are parts, not additional messages.
-Missing endings, unpaired continuations and incomplete numbered messages stay
-visible inline. Signal quality is not the percentage of text decoded correctly.
+Missing endings, unpaired continuations and incomplete numbered messages carry
+an inline warning by default. Untick **View > Show incomplete message warnings**
+to hide just PDW's annotations on existing and new messages. Tick it again to
+restore them. This does not hide the received text or reset the Incomplete
+counter. Signal quality is not the percentage of text decoded correctly.
 
 ### Check a period of reception
 
@@ -232,6 +251,12 @@ flowchart LR
     Missing --> Batch
     Seen -->|Yes| Suppress
     Batch --> Display[Newest-first circular pane storage]
+    Display -->|Identified fragments| Verified{Complete and verified in this pane?}
+    Verified -->|Yes| Replace[Replace those rows only, no new output]
+    Replace --> Snapshot
+    Display -->|Accepted complete pager| Totals[Minute counts and local calendar comparison]
+    Replace --> Totals
+    Totals --> Workspace
     Display --> Snapshot[Bounded snapshot for Find and Message reader]
     Worker --> Metrics[Content-free receiver metrics]
     Decode --> Metrics

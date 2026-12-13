@@ -1,4 +1,4 @@
-# Optional FLEX fragment assembly
+# FLEX fragment assembly and delivered pages
 
 PDW can hold related FLEX alpha or secure parts and route a single joined
 message instead of displaying a start, a continuation and a third combined
@@ -8,6 +8,32 @@ handled separately, including when the header setting is off.
 In **Settings > Display > View and columns**, turn off FLEX Group Mode and select
 **Join FLEX alpha/secure parts (show incomplete text on timeout)**. This
 changes *when* filters, logging and any enabled outputs receive held text.
+
+## Joining messages after delivery
+
+With that setting off and Group Mode off, short-address FLEX alpha fragments
+can be delivered immediately and corrected in scrollback. PDW needs a matching
+recipient, message number and type, clean fragment checks, a nonzero start
+signature, all positions and a matching whole-message sum. It tracks up to 64
+active chains for four minutes of inactivity and accepts 2–32 pieces without
+truncation. Exact repeated pieces of an active chain share a display identity;
+an ambiguous repeat or a different signature does not authorise removal.
+
+Numbered text accepts markers such as `[1 of 3 parts]`, `Part 2 of 3 parts:`
+and `(3 of 3 pages)`. A verified radio chain can supply one page of a longer
+set in either arrival order. A complete set removes the recognised markers
+and preserves the body. A timed-out numbered part can be retired if a freshly
+completed set independently reproduces the same recipient, protocol family,
+type, part number, total and text within the bounded retention window. PDW
+does not paste stale text into a new set just because the numbers fit.
+
+A correction requires all constituent deliveries still in the same pane and
+a permitted final filter match. No notification, log, History record or filter
+hit is repeated for the correction. Incomplete session counts remain intact.
+To hide PDW's own labels in the panes, uncheck **View > Show incomplete message
+warnings** (`HideIncompleteWarnings=1`). The default is checked. Refresh a
+previously opened reader snapshot to see changes. This is not a text search
+and replace: a received word such as “missing” remains part of the message.
 
 ## What happens to a message
 
@@ -35,6 +61,9 @@ flowchart TD
     Incomplete --> Route[Existing filters and duplicate rules]
     Normal --> Route
     Route -->|First delivery or ordinary copy| Output[Eligible panes and enabled outputs]
+    Output -->|Delivered checked pieces| Check{All parts verified and retained in this pane?}
+    Check -->|Yes| Replace[Replace only these rows without routing again]
+    Check -->|No| Keep[Leave the original text and warning state intact]
     Route -->|Same joined text and type| Repeat[Display only where a complete copy is missing]
 ```
 
@@ -456,7 +485,7 @@ Never use the percentage of passing fragment checks as that success rate.
    partials already released. A change of frame sequence can also be a pause
    in transmission; it is not a count of lost messages. A recovered sync is
    one accepted frame header, not necessarily a completed chain.
-   **Missing end** means a prefix expired; **Continuation F0/F1/F2** is an
+   **Missing end** means a prefix has no confirmed ending; **Continuation F0/F1/F2** is an
    unpaired continuation, not an absolute sequence number. **Missing parts**
    denotes incomplete numbered text. These annotations share the message
    line without changing its content or radio bitrate. Old records with a

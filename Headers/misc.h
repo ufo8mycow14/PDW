@@ -1,7 +1,7 @@
 #ifndef PDW_MISC_H
 #define PDW_MISC_H
 
-namespace pdw { namespace flex { struct FragmentResult; } }
+namespace pdw { namespace flex { struct FragmentResult; struct FragmentObservation; } }
 
 #define MSG_CAPCODE		1
 #define MSG_TIME		2
@@ -44,6 +44,7 @@ void PdwResetPaneHistory(PaneStruct *pane);
 int PdwPaneRowOffset(const PaneStruct* pane, int row);
 void PdwResizeMessagePane(PaneStruct *pane, int width, int height);
 void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& result);
+void ShowDeliveredFlex(pdw::flex::FragmentObservation& observation);
 void ShowIncompleteFlexMessage(int fragmentNumber);
 void SuppressCurrentMessage(void);
 void multipart_message_reassembly_reset(void);

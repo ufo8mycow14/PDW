@@ -34,11 +34,12 @@ struct MultipartObservation
 	const unsigned char* text;
 	const std::uint8_t* colors;
 	std::size_t length;
+	std::vector<std::uint64_t> deliveries;
 
 	MultipartObservation();
 };
 
-enum class FlushCause { None, Timeout, Conflict, Reset };
+enum class FlushCause { None, Timeout, Conflict, Reset, DisplayJoin };
 
 struct MultipartResult
 {
@@ -47,6 +48,7 @@ struct MultipartResult
 	bool assembled;
 	bool truncated;
 	bool isPartialFlush;
+	bool displayOnly = false;
 	unsigned int partNumber;
 	unsigned int totalParts;
 	std::string address;
@@ -58,6 +60,8 @@ struct MultipartResult
 	std::string text;
 	std::vector<std::uint8_t> colors;
 	std::vector<MultipartResult> evicted;
+	std::uint64_t delivery = 0;
+	std::vector<std::uint64_t> replaced;
 
 	MultipartResult();
 };
@@ -96,6 +100,7 @@ private:
 		std::vector<std::uint8_t> colors;
 		std::string rawText;
 		std::vector<std::uint8_t> rawColors;
+		std::vector<std::uint64_t> deliveries;
 		std::string address;
 		std::string protocol;
 		std::string messageType;
@@ -131,6 +136,12 @@ private:
 
 		Completion();
 	};
+	struct Released
+	{
+		std::uint64_t delivery, releasedAt;
+		std::string address, protocolKey, messageType, text;
+		unsigned int number, total;
+	};
 
 	void ExpireInto(std::uint64_t nowMs, std::vector<MultipartResult>& flushed);
 	void FlushSlotInto(std::size_t index, std::vector<MultipartResult>& flushed, FlushCause cause);
@@ -146,6 +157,8 @@ private:
 
 	std::vector<Slot> slots_;
 	std::vector<Completion> completions_;
+	std::vector<Released> released_;
+	std::uint64_t nextDelivery_ = 1;
 	std::size_t maximumCompletedChains_;
 	std::uint64_t timeoutMs_;
 	std::uint64_t completionTimeoutMs_;

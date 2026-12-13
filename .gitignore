@@ -30,6 +30,7 @@ ipch/
 /pdw-history.sqlite3
 /pdw-history.sqlite3-wal
 /pdw-history.sqlite3-shm
+/pdw-pager-counts*.dat*
 /PDW-signal.wav
 /PDW-signal.sigmf-meta
 /PDW-signal.sigmf-data

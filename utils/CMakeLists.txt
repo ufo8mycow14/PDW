@@ -21,6 +21,7 @@ set( PDW_INCLUDES
   ${CMAKE_CURRENT_SOURCE_DIR}/file_transfer_core.h
   ${CMAKE_CURRENT_SOURCE_DIR}/transfer_snapshot.h
   ${CMAKE_CURRENT_SOURCE_DIR}/pane_history.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/pager_totals.h
   ${CMAKE_CURRENT_SOURCE_DIR}/ini_preservation_core.h
   ${CMAKE_CURRENT_SOURCE_DIR}/ipcnfg.h
   ${CMAKE_CURRENT_SOURCE_DIR}/local_dashboard_server.h
@@ -101,6 +102,7 @@ set( PDW_SRCS
 	${CMAKE_CURRENT_SOURCE_DIR}/multipart_message_reassembly_core.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/mysql_odbc_output.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/output_health.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/pager_totals.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/output_health_core.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/publishing.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/publishing_core.cpp

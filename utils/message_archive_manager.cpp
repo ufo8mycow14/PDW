@@ -679,6 +679,14 @@ void MessageArchiveManagerInitialize(void)
 	MessageArchiveSettingsChanged();
 }
 
+bool MessageArchivePagerCounts(pdw::pagers::Minute begin, pdw::pagers::Minute end, pdw::pagers::Counts& counts)
+{
+	const auto config = CurrentConfig();
+	if (!config.historyEnabled) return false;
+	ArchiveOperationGuard operation(ResolveArchivePath(config.path));
+	return g_archive.PagerCounts(begin, end, counts);
+}
+
 void MessageArchiveManagerShutdown(void)
 {
 	// Stop accepting dashboard work before clearing the writer queue. Joining

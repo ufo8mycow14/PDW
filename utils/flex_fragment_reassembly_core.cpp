@@ -151,6 +151,7 @@ FragmentResult FragmentReassembler::Observe(const FragmentObservation& observati
 				 slot.start.evidence.check == observation.evidence.check)))
 			{
 				result.status = FRAGMENT_DUPLICATE;
+				result.repeatOf = SameDelivery(slot.start, observation);
 				result.heldInBuffer = true;
 				result.evicted.swap(evicted);
 				return result;
@@ -244,6 +245,7 @@ FragmentResult FragmentReassembler::Observe(const FragmentObservation& observati
 	}
 	if (Matches(slot.pending[observation.fragmentNumber], observation))
 	{
+		result.repeatOf = SameDelivery(slot.pending[observation.fragmentNumber], observation);
 		result.status = FRAGMENT_DUPLICATE;
 		result.heldInBuffer = true;
 		result.evicted.swap(evicted);
@@ -267,6 +269,7 @@ FragmentResult FragmentReassembler::Observe(const FragmentObservation& observati
 
 	if (WasAccepted(slot, observation))
 	{
+		result.repeatOf = SameDelivery(slot.accepted[observation.fragmentNumber], observation);
 		result.status = FRAGMENT_DUPLICATE;
 		result.heldInBuffer = true;
 		result.evicted.swap(evicted);
@@ -536,6 +539,7 @@ int FragmentReassembler::VerifiedPrefix(std::uint32_t address, unsigned int mess
 
 void FragmentReassembler::Append(Slot& slot, const Slot::Part& part)
 {
+	if (part.delivery && slot.deliveries.size() < 33) slot.deliveries.push_back(part.delivery);
 	if (part.fragmentNumber == 3) slot.alphaSum = part.alphaSum;
 	else if (slot.alphaSum < 0 || part.alphaSum < 0) slot.alphaSum = -1;
 	else slot.alphaSum = (slot.alphaSum + part.alphaSum) & 127;
@@ -566,6 +570,7 @@ FragmentReassembler::Slot::Part FragmentReassembler::MakePart(
 	part.present = true;
 	part.alphaSum = observation.alphaSum;
 	part.evidence = observation.evidence;
+	part.delivery = observation.delivery;
 	part.fragmentNumber = observation.fragmentNumber;
 	part.continuation = observation.continuation;
 	part.observedAtMs = observation.observedAtMs;
@@ -593,6 +598,13 @@ bool FragmentReassembler::Matches(const Slot::Part& part,
 	return observation.length == 0 ||
 		std::equal(part.text.begin(), part.text.end(),
 			reinterpret_cast<const char*>(observation.text));
+}
+
+std::uint64_t FragmentReassembler::SameDelivery(const Slot::Part& part, const FragmentObservation& observation)
+{
+	return part.delivery && observation.delivery && part.evidence.check >= 0 &&
+		part.evidence.check == observation.evidence.check && part.evidence.signature == observation.evidence.signature &&
+		part.alphaSum >= 0 && part.alphaSum == observation.alphaSum ? part.delivery : 0;
 }
 
 bool FragmentReassembler::HasPendingParts(const Slot& slot)
@@ -697,6 +709,7 @@ FragmentResult FragmentReassembler::ObserveCycle(std::size_t slotIndex, const Fr
 	{
 		if (Matches(destination, observation) && destination.evidence.check == observation.evidence.check)
 		{
+			result.repeatOf = SameDelivery(destination, observation);
 			result.heldInBuffer = true;
 			result.status = FRAGMENT_DUPLICATE;
 			return result;
@@ -749,6 +762,7 @@ bool FragmentReassembler::CheckCompletion(const FragmentObservation& observation
 		pending->start.alphaSum == observation.alphaSum && pending->start.evidence.frame == evidence.frame &&
 		pending->start.evidence.check == evidence.check && pending->start.evidence.signature == evidence.signature)
 	{
+		result.repeatOf = SameDelivery(pending->start, observation);
 		result.status = FRAGMENT_DUPLICATE;
 		result.heldInBuffer = true;
 		return true;
@@ -897,6 +911,9 @@ FragmentResult FragmentReassembler::Complete(std::size_t slotIndex)
 		return result;
 	}
 	result.status = FRAGMENT_ASSEMBLED;
+	if (!slot.truncated && slot.alphaSum == 127 && slot.start.evidence.signature > 0 &&
+		slot.deliveries.size() >= 2 && slot.deliveries.size() <= 32)
+		result.deliveries.swap(slot.deliveries);
 	result.assembled = true;
 	result.heldInBuffer = true;
 	result.truncated = slot.truncated;

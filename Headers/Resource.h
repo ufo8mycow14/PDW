@@ -169,6 +169,7 @@
 #define IDM_VIEW_ACTIVITY          310
 #define IDM_RECEPTION_DETAILS      311
 #define IDM_READ_MESSAGE           312
+#define IDM_VIEW_WARNINGS          313
 
 #define IDS_APPNAME                591
 #define IDS_SHORT_APPNAME          592

@@ -25,6 +25,7 @@
 #include "utils\filter_match_core.h"
 #include "utils/pane_history.h"
 #include "utils/monitor_statistics.h"
+#include "utils/pager_totals.h"
 #include "utils\flex_fragment_reassembly_core.h"
 #include "utils\message_archive.h"
 #include "utils\multi_channel_manager.h"
@@ -133,7 +134,9 @@ FILE *pBlocked = NULL;						// PH: Used for blocked messages
 
 static bool g_dscLastWasCr = false;
 static auto g_multipartMessageReassembler = pdw::multipart::MultipartReassembler::ForPaging(MAX_STR_LEN - 1);
+static pdw::flex::FragmentReassembler g_displayFragments(64, pdw::flex::FragmentWindowMs, MAX_STR_LEN - 1, 512);
 static pdw::assembled::VisibilityGuard g_assembledMessageVisibility(64, 120000);
+static pdw::assembled::VisibilityGuard g_countedPagers(64, 120000);
 
 namespace
 {
@@ -394,6 +397,24 @@ void PdwResetPaneHistory(PaneStruct *pane)
 {
 	PaneDataGuard guard;
 	HistoryFor(pane) = pdw::display::PaneHistory{};
+	HistoryFor(pane).ShowWarnings(SurfaceFor(pane), !Profile.hideIncompleteWarnings, 0);
+}
+
+static void RefreshEditedRows(PaneStruct* pane, int anchor)
+{
+	pane->Bottom = HistoryFor(pane).Rows();
+	pane->iVscrollMax = (std::max)(0, static_cast<int>(pane->Bottom) - (std::max)(1, static_cast<int>(pane->cyLines)));
+	pane->iVscrollPos = (std::min)(pane->iVscrollMax, (std::max)(0, anchor));
+	if (select_pane == pane) select_on = selected = selecting = 0;
+	QueuePaneRefresh(pane);
+}
+
+void WorkspaceShowWarnings(bool show)
+{
+	PaneDataGuard guard;
+	Profile.hideIncompleteWarnings = !show;
+	for (auto* pane : {&Pane1, &Pane2})
+		RefreshEditedRows(pane, HistoryFor(pane).ShowWarnings(SurfaceFor(pane), show, pane->iVscrollPos));
 }
 
 void PdwResizeMessagePane(PaneStruct *pane, int width, int height)
@@ -743,8 +764,13 @@ static DecodedMessageNotificationContext BuildGatewayNotification(
 	return notification;
 }
 
-static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
+static pdw::multipart::MultipartResult ObserveNumberedPage(const pdw::multipart::MultipartObservation& observation);
+
+static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1, std::uint64_t delivery = 0,
+	const std::vector<std::uint64_t>* delivered = nullptr)
 {
+	std::vector<std::uint64_t> replaced;
+	if (delivered) replaced = *delivered;
 	int pos, i, j, k, iSepfile, pane;
 	int iMOBITEX=0;							// PH: Set if converting a Mobitex message
 	int BlockOnlyMsg =((Profile.BlockDuplicate & BLOCK_OPTION) == BLOCK_ONLYMSG);
@@ -794,8 +820,10 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 		bool* groupcodeComputedRef;
 		bool* playWaveRef;
 		bool* fragmentRef;
+		bool displayOnly;
 		~ShowMessageScopeGuard()
 		{
+			if (displayOnly) return;
 			const bool isGroupcode = *groupcodeComputedRef ? *groupcodeRef :
 				(memcmp(Current_MSG[MSG_CAPCODE], "20295", 5) == 0);
 			if (!iConvertingGroupcall || isGroupcode)
@@ -813,7 +841,7 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 			}
 			if (Current_MSG[MSG_MOBITEX][0]) Current_MSG[MSG_MOBITEX][0] = '\0';
 		}
-	} cleanupGuard = { &bGroupcode, &bGroupcodeComputed, &bPlayWaveFile, &bFragment };
+	} cleanupGuard = { &bGroupcode, &bGroupcodeComputed, &bPlayWaveFile, &bFragment, delivered != nullptr };
 
 	const bool isFlexTempGroupAddress =
 		strncmp(Current_MSG[MSG_MODE], "FLEX", 4) == 0 &&
@@ -821,7 +849,7 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 		strcmp(Current_MSG[MSG_CAPCODE], "2029568") >= 0 &&
 		strcmp(Current_MSG[MSG_CAPCODE], "2029583") <= 0;
 
-	if (!bFragment && !iConvertingGroupcall &&
+	if (!delivered && !bFragment && !iConvertingGroupcall &&
 		!isFlexTempGroupAddress && message_buffer[0] != 0)
 	{
 		pdw::multipart::MultipartObservation observation;
@@ -835,24 +863,8 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 		observation.text = message_buffer;
 		observation.colors = message_color;
 		observation.length = strlen(reinterpret_cast<const char*>(message_buffer));
-		const pdw::multipart::MultipartResult multipart =
-			g_multipartMessageReassembler.Observe(observation);
-		auto& counts = pdw::flex::Reception();
-		counts.pendingText.store(static_cast<unsigned long>(g_multipartMessageReassembler.ActiveCount()));
-		if (multipart.status == pdw::multipart::MULTIPART_BUFFERED || multipart.assembled)
-		{
-			if (multipart.assembled && !multipart.truncated) ++counts.textCompleted;
-			if (multipart.partNumber == 1) ++counts.textStarts;
-			else ++counts.textTails;
-		}
-		if (multipart.status == pdw::multipart::MULTIPART_DUPLICATE) ++counts.textDuplicates;
-		if (multipart.status == pdw::multipart::MULTIPART_CAPACITY_REACHED) ++counts.textCapacity;
-		if (multipart.status == pdw::multipart::MULTIPART_CONFLICT) ++counts.textConflicts;
-		for (std::size_t evIdx = 0; evIdx < multipart.evicted.size(); ++evIdx)
-		{
-			extern void ShowFlushedMultipartCopy(const pdw::multipart::MultipartResult& flushed);
-			ShowFlushedMultipartCopy(multipart.evicted[evIdx]);
-		}
+		const auto multipart = ObserveNumberedPage(observation);
+		if (multipart.displayOnly) return;
 		if (multipart.status == pdw::multipart::MULTIPART_DUPLICATE)
 		{
 			const bool fragmentGroup = iConvertingGroupcall != 0 ||
@@ -892,6 +904,7 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 			iMessageIndex = 0;
 			bFragment = multipart.truncated || length != multipart.text.size();
 			state = bFragment ? PdwRowState::Incomplete : PdwRowState::Joined;
+			if (!bFragment) replaced = multipart.replaced;
 		}
 		else if (multipart.status == pdw::multipart::MULTIPART_CONFLICT ||
 			multipart.status == pdw::multipart::MULTIPART_CAPACITY_REACHED)
@@ -929,7 +942,11 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 	bGroupcode = memcmp(Current_MSG[MSG_CAPCODE], "20295", 5) ? false : true;
 	bGroupcodeComputed = true;
 
-	if (!iConvertingGroupcall)
+	if (delivered)
+	{
+		if (bFragment || iConvertingGroupcall || Profile.FlexGroupMode || replaced.empty()) return;
+	}
+	else if (!iConvertingGroupcall)
 	{
 		nCount_Messages++;
 	}
@@ -959,7 +976,8 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 
 		if (iMatch != -1)
 		{
-			if (Profile.filters[iMatch].directory_id > 0)
+			if (delivered && Profile.filters[iMatch].reject) return;
+			if (!delivered && Profile.filters[iMatch].directory_id > 0)
 			{
 				unsigned int nextHit = Profile.filters[iMatch].hitcounter;
 				for (FILTERLIST::const_iterator entry = Profile.filters.begin();
@@ -976,14 +994,14 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 					memcpy(entry->lasthit_date, Current_MSG[MSG_DATE], 8);
 				}
 			}
-			else
+			else if (!delivered)
 			{
 				Profile.filters[iMatch].hitcounter++;
 				memcpy(Profile.filters[iMatch].lasthit_time, Current_MSG[MSG_TIME], 8);
 				memcpy(Profile.filters[iMatch].lasthit_date, Current_MSG[MSG_DATE], 8);
 			}
 
-			bUpdateFilters = true;										// Persist directory-backed hit state when idle.
+			if (!delivered) bUpdateFilters = true;
 
 			bMATCH=true;
 
@@ -1050,7 +1068,7 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 			return;
 		}
 
-		if (Profile.BlockDuplicate && !iConvertingGroupcall)	// Do we want to block duplicate messages?
+		if (!delivered && Profile.BlockDuplicate && !iConvertingGroupcall)	// Do we want to block duplicate messages?
 		{
 			bBlock = BlockChecker(Current_MSG[MSG_CAPCODE], strstr(Current_MSG[MSG_MODE], "POCSAG") ? atoi(&Current_MSG[MSG_MODE][7]) : 0, Current_MSG[MSG_MESSAGE], false);
 
@@ -1109,7 +1127,8 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 		}
 		using pdw::assembled::Copy;
 		const auto copy = bFragment ? Copy::Incomplete : assembled ? Copy::Joined : Copy::Ordinary;
-		const auto visibility = g_assembledMessageVisibility.Route(copy, Current_MSG[MSG_MESSAGE],
+		const auto visibility = delivered ? pdw::assembled::Visibility{{bMONITOR, bFILTERED}, false} :
+			g_assembledMessageVisibility.Route(copy, Current_MSG[MSG_MESSAGE],
 			Current_MSG[MSG_TYPE], GetTickCount64(), {bMONITOR, bFILTERED});
 		if (visibility.repeat)
 		{
@@ -1126,7 +1145,7 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 			bMONITOR = visibility.show.monitor;
 			bFILTERED = visibility.show.filtered;
 		}
-		if (!visibility.repeat && bTrayed && Profile.SystemTrayRestore)
+		if (!delivered && !visibility.repeat && bTrayed && Profile.SystemTrayRestore)
 		{
 			const bool shouldRestore =
 				(Profile.SystemTrayRestore == 1) ||
@@ -1155,13 +1174,28 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 				}
 			}
 		}
-		if (!bShown[MONITOR] && !bCombine) memset(szSepfilenames, 0, sizeof(szSepfilenames));
+		if (!delivered && !bShown[MONITOR] && !bCombine) memset(szSepfilenames, 0, sizeof(szSepfilenames));
 		{
 		PaneDataGuard messageGuard;
 		const auto columns = CurrentMessageColumns();
 		const auto& iItemPositions = columns.offsets;
-		if (bMONITOR) HistoryFor(&Pane1).BeginMessage();
-		if (bFILTERED) HistoryFor(&Pane2).BeginMessage();
+		if (delivered)
+		{
+			const auto complete = [&](PaneStruct* pane) {
+				return std::all_of(replaced.begin(), replaced.end(), [&](std::uint64_t id) { return HistoryFor(pane).Contains(id); });
+			};
+			bMONITOR = bMONITOR && complete(&Pane1);
+			bFILTERED = bFILTERED && complete(&Pane2);
+			if (!bMONITOR && !bFILTERED) return;
+		}
+		const auto begin = [&](PaneStruct* pane) {
+			auto& history = HistoryFor(pane);
+			if (!replaced.empty() && !bCombine)
+				RefreshEditedRows(pane, history.Retire(SurfaceFor(pane), replaced, pane->iVscrollPos));
+			history.BeginMessage(delivery);
+		};
+		if (bMONITOR) begin(&Pane1);
+		if (bFILTERED) begin(&Pane2);
 
 		for (pane=0; pane<2; pane++)	// Loop trough messageitems, first show MONITOR,
 		{								// then show FILTER
@@ -1208,7 +1242,7 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 			}
 			else bSeparator[pane] = false;
 
-			if (!bDoubleDisplay) bPreviousNumeric[pane] = bNumeric;
+			if (!delivered && !bDoubleDisplay) bPreviousNumeric[pane] = bNumeric;
 
 			if (Profile.FlexGroupMode && bShown[pane])
 			{
@@ -1241,9 +1275,11 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 				{
 					if (!Profile.FlexGroupMode && bFragment)
 					{
+						HistoryFor(pPane).BeginWarning();
 						display_color(pPane, COLOR_INSTRUCTIONS);
 						display_show_strV2(pPane, szFragment);
 						display_show_strV2(pPane, " ");
+						HistoryFor(pPane).EndWarning();
 					}
 
 					for (pos=0; message_buffer[pos] != 0; pos++, bSkip_character=false)
@@ -1392,9 +1428,11 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 					{
 						if (!iConvertingGroupcall && bFragment)
 						{
+							HistoryFor(pPane).BeginWarning();
 							display_color(pPane, COLOR_INSTRUCTIONS);
 							display_show_strV2(pPane, " ");
 							display_show_strV2(pPane, szFragment);
+							HistoryFor(pPane).EndWarning();
 						}
 
 						for (int column=PaneCurrentPosition(pPane); column<iItemPositions[MSG_CAPCODE]; column++)
@@ -1465,6 +1503,13 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1)
 		}
 
 		if (acceptedRowDisplayed) SignalDiagnosticsRecordAcceptedDecodeRow(state);
+		if (acceptedRowDisplayed && !iConvertingGroupcall && !isFlexTempGroupAddress &&
+			pdw::pagers::Eligible(Current_MSG[MSG_MODE], Current_MSG[MSG_TYPE], bFragment,
+				bPlayback || SignalDiagnosticIsReplaying()) &&
+			!g_countedPagers.Route(copy, Current_MSG[MSG_MESSAGE], Current_MSG[MSG_TYPE], GetTickCount64(),
+				{bMONITOR, bFILTERED}).repeat)
+			pdw::pagers::Record();
+		if (delivered) return;
 		if (visibility.repeat)
 		{
 			if (acceptedRowDisplayed) ++pdw::flex::Reception().joinedNewPane;
@@ -1618,9 +1663,16 @@ namespace
 		BYTE msgCol[MAX_STR_LEN + 1];
 		int msgIdx;
 		bool lastCr;
+		bool shown[2], logged[3], mobitexReplace = bMobitexReplace;
+		int match = iMatch, addressMatch = iAddrMatch, textMatch = iTextMatch, textLength = iTextLength;
+		int positions[10], lengths[10];
 
 		SavedMessageDisplayState() : msgIdx(iMessageIndex), lastCr(g_dscLastWasCr)
 		{
+			memcpy(shown, bShown, sizeof(shown));
+			memcpy(logged, bLogged, sizeof(logged));
+			memcpy(positions, iTextPositions, sizeof(positions));
+			memcpy(lengths, iTextLengths, sizeof(lengths));
 			memcpy(currentMsg, Current_MSG, sizeof(Current_MSG));
 			memcpy(previousMsg, Previous_MSG, sizeof(Previous_MSG));
 			memcpy(msgBuf, message_buffer, sizeof(message_buffer));
@@ -1630,6 +1682,15 @@ namespace
 
 		~SavedMessageDisplayState()
 		{
+			memcpy(bShown, shown, sizeof(shown));
+			memcpy(bLogged, logged, sizeof(logged));
+			memcpy(iTextPositions, positions, sizeof(positions));
+			memcpy(iTextLengths, lengths, sizeof(lengths));
+			bMobitexReplace = mobitexReplace;
+			iMatch = match;
+			iAddrMatch = addressMatch;
+			iTextMatch = textMatch;
+			iTextLength = textLength;
 			memcpy(Current_MSG, currentMsg, sizeof(Current_MSG));
 			memcpy(Previous_MSG, previousMsg, sizeof(Previous_MSG));
 			memcpy(message_buffer, msgBuf, sizeof(message_buffer));
@@ -1643,7 +1704,8 @@ namespace
 	void DisplayBufferedMessage(const std::string& text, const std::vector<std::uint8_t>& colors,
 		const std::string& address, const std::string& time, const std::string& date,
 		const std::string& mode, const std::string& type, const std::string& bitrate,
-		PdwRowState state, int fragmentNumber = -1)
+		PdwRowState state, int fragmentNumber = -1, std::uint64_t delivery = 0,
+		const std::vector<std::uint64_t>* delivered = nullptr)
 	{
 		if (text.empty()) return;
 		const auto saved = std::make_unique<SavedMessageDisplayState>();
@@ -1661,7 +1723,7 @@ namespace
 		CopyCurrentMessageField(MSG_MODE, mode);
 		CopyCurrentMessageField(MSG_TYPE, type);
 		CopyCurrentMessageField(MSG_BITRATE, bitrate);
-		RouteCurrentMessage(length < text.size() ? PdwRowState::Incomplete : state, fragmentNumber);
+		RouteCurrentMessage(length < text.size() ? PdwRowState::Incomplete : state, fragmentNumber, delivery, delivered);
 	}
 }
 
@@ -1676,7 +1738,58 @@ void ShowFlushedMultipartCopy(const pdw::multipart::MultipartResult& flushed)
 	if (flushed.cause == pdw::multipart::FlushCause::Conflict) ++counts.textConflicts;
 	if (flushed.cause == pdw::multipart::FlushCause::Reset) ++counts.textResets;
 	DisplayBufferedMessage(flushed.text, flushed.colors, flushed.address, flushed.displayTime,
-		flushed.displayDate, flushed.protocol, flushed.messageType, flushed.displayBitrate, PdwRowState::NumberedPart);
+		flushed.displayDate, flushed.protocol, flushed.messageType, flushed.displayBitrate, PdwRowState::NumberedPart, -1, flushed.delivery);
+}
+
+static pdw::multipart::MultipartResult ObserveNumberedPage(const pdw::multipart::MultipartObservation& observation)
+{
+	using namespace pdw::multipart;
+	auto pages = g_multipartMessageReassembler.Observe(observation);
+	auto& counts = pdw::flex::Reception();
+	counts.pendingText.store(static_cast<unsigned long>(g_multipartMessageReassembler.ActiveCount()));
+	if (pages.status == MULTIPART_BUFFERED || pages.assembled)
+	{
+		if (pages.assembled && !pages.truncated) ++counts.textCompleted;
+		if (pages.partNumber == 1) ++counts.textStarts;
+		else ++counts.textTails;
+	}
+	if (pages.status == MULTIPART_DUPLICATE) ++counts.textDuplicates;
+	if (pages.status == MULTIPART_CAPACITY_REACHED) ++counts.textCapacity;
+	if (pages.status == MULTIPART_CONFLICT) ++counts.textConflicts;
+	for (const auto& flushed : pages.evicted) ShowFlushedMultipartCopy(flushed);
+	if (pages.displayOnly && !pages.truncated)
+		DisplayBufferedMessage(pages.text, pages.colors, pages.address, pages.displayTime,
+			pages.displayDate, pages.protocol, pages.messageType, pages.displayBitrate,
+			PdwRowState::Joined, -1, 0, &pages.replaced);
+	return pages;
+}
+
+void ShowDeliveredFlex(pdw::flex::FragmentObservation& observation)
+{
+	static std::uint64_t nextDelivery = 2;
+	observation.delivery = nextDelivery;
+	nextDelivery += 2;
+	const auto result = g_displayFragments.Observe(observation);
+	RouteCurrentMessage(observation.fragmentNumber == 3 ? PdwRowState::FlexPrefix : PdwRowState::FlexContinuation,
+		static_cast<int>(observation.fragmentNumber), result.repeatOf ? result.repeatOf : observation.delivery);
+	if (!result.assembled || result.deliveries.empty()) return;
+	pdw::multipart::MultipartObservation page;
+	page.address = result.displayAddress;
+	page.protocol = result.displayMode;
+	page.messageType = result.displayMessageType;
+	page.displayTime = result.displayTime;
+	page.displayDate = result.displayDate;
+	page.displayBitrate = result.displayBitrate;
+	page.observedAtMs = observation.observedAtMs;
+	page.text = reinterpret_cast<const unsigned char*>(result.text.data());
+	page.colors = result.colors.data();
+	page.length = result.text.size();
+	page.deliveries = result.deliveries;
+	const auto pages = ObserveNumberedPage(page);
+	if (pages.status == pdw::multipart::MULTIPART_NOT_RECOGNIZED)
+		DisplayBufferedMessage(result.text, result.colors, result.displayAddress, result.displayTime,
+			result.displayDate, result.displayMode, result.displayMessageType, result.displayBitrate,
+			PdwRowState::Joined, -1, 0, &result.deliveries);
 }
 
 void ShowAssembledFlexCopy(const pdw::flex::FragmentResult& result)
@@ -1755,6 +1868,14 @@ void SuppressCurrentMessage(void)
 
 void multipart_message_reassembly_service(bool flushAll)
 {
+	if (flushAll || Profile.flexFragmentReassemblyEnabled || Profile.FlexGroupMode)
+	{
+		if (flushAll || g_displayFragments.ActiveCount()) g_displayFragments.Reset();
+	}
+	else
+	{
+		g_displayFragments.DrainExpired(GetTickCount64());
+	}
 	const std::vector<pdw::multipart::MultipartResult> flushed = flushAll
 		? g_multipartMessageReassembler.DrainAll()
 		: g_multipartMessageReassembler.DrainExpired(GetTickCount64());
@@ -1770,6 +1891,7 @@ void multipart_message_reassembly_reset(void)
 	multipart_message_reassembly_service(true);
 	g_multipartMessageReassembler.Reset();
 	g_assembledMessageVisibility.Reset();
+	g_countedPagers.Reset();
 }
 
 

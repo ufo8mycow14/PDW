@@ -99,6 +99,41 @@ namespace
 int main()
 {
 	using namespace pdw::display;
+	{
+		Fixture feed(48, 13);
+		feed.history.BeginMessage(11);
+		feed.Append("RX ");
+		feed.history.BeginWarning();
+		feed.Append("[Missing end] ", 5);
+		feed.history.EndWarning();
+		feed.Append("[Missing end] literal", 8);
+		feed.Finish();
+		feed.Append("filter label");
+		feed.Finish();
+		feed.history.EndMessage(feed.surface);
+		feed.history.ShowWarnings(feed.surface, false, 0);
+		Check(feed.history.RecentMessages(1, 1024).front() == "RX [Missing end] literal\r\nfilter label" &&
+			feed.surface.colors[feed.Offset(0) + 3] == 8, "hide only the generated annotation and preserve payload colours");
+		feed.history.ShowWarnings(feed.surface, true, 0);
+		Check(feed.history.RecentMessages(1, 1024).front().find("[Missing end] [Missing end]") == 3,
+			"warnings can be restored without receiving the page again");
+		feed.history.BeginMessage(12);
+		feed.history.Separate();
+		feed.Append("other");
+		feed.Finish();
+		feed.history.EndMessage(feed.surface);
+		feed.history.BeginMessage(13);
+		feed.history.Separate();
+		feed.Append("later part");
+		feed.Finish();
+		feed.history.EndMessage(feed.surface);
+		Check(feed.history.Contains(11) && feed.history.Contains(13) && !feed.history.Contains(0), "only identified pages match");
+		feed.history.Retire(feed.surface, {11, 13}, 0);
+		Check(feed.Rows() == std::vector<std::string>{"other"} && feed.history.Contains(12), "retire just the corrected deliveries, labels and separators");
+		feed.history.Resize(feed.surface, 28, 0);
+		Check(feed.history.RecentMessages(6, 2048) == feed.Rows(), "retired pages stay gone after reflow");
+		feed.Bounds();
+	}
 	const int standard[] = {1, 2, 3, 4, 5, 6, 7};
 	const auto paging = MessageColumns::Measure(standard, false, false, false, false);
 	Check(paging.offsets == std::array<int, 8>{0, 1, 11, 20, 29, 38, 46, 54}, "character columns exist before the first paint");

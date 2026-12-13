@@ -1,5 +1,21 @@
 # PDW v6.0.0 2026 Release handover
 
+## Delivered pages and pager totals — 13 December 2026
+
+The display can correct checked FLEX alpha deliveries without enabling the
+hold-before-routing option. Mixed numbered sets use the same queue regardless
+of which page arrived first. Route previously held pages only once. Do not
+resend a display correction, substitute an older payload for a missing piece,
+or infer a match from arrival time. See [join rules](docs/FLEX_FRAGMENTS.md).
+
+**View > Show incomplete message warnings** is initially checked. Toggling it
+changes the display, not delivery classification. An earlier incomplete row
+is still a session observation after its replacement. The separate
+[pager totals](docs/MESSAGE_ARCHIVE_AND_DASHBOARD.md#pager-totals) count finished
+messages. Keep the local count files out of portable packages and reports.
+Use `receiver-delivered-pager-merge` for a synthetic restart and mixed-page
+check. A live success percentage still requires an independent reference.
+
 ## An intervening frame in the earlier pair — 13 December 2026
 
 The `ca1ec9b` Win32 and x64 packages each displayed a complete synthetic

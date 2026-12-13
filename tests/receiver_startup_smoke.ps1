@@ -9,6 +9,7 @@ param(
     [string]$RoutingFixture,
     [switch]$Dashboard,
     [switch]$SplitMessages,
+    [switch]$Delivered,
     [switch]$AdjacentFrames,
     [switch]$SignatureFrames,
     [switch]$PairedEnding,
@@ -160,8 +161,9 @@ try {
                 [Environment]::SetEnvironmentVariable('PDW_TEST_RTL_PLAY_REQUEST',$play,'Process')
             }
             $flexMode = if ($FilteredRepeat) { '--write-filtered-repeat-iq' } elseif ($ReusedFrames) { '--write-reused-iq' } elseif ($PairedEnding) { '--write-paired-ending-iq' } elseif ($SignatureFrames) { '--write-signature-iq' } elseif ($AdjacentFrames) { '--write-continuity-iq' } elseif ($SplitMessages) { '--write-split-iq' } else { '--write-native-iq' }
+            if ($Delivered) { $flexMode = '--write-delivered-iq' }
             & $FlexFixture $flexMode $fixture
-            if ($SplitMessages) { $settings += "FlexFragmentReassembly=1`r`n" }
+            if ($SplitMessages -and !$Delivered) { $settings += "FlexFragmentReassembly=1`r`n" }
             if ($LASTEXITCODE -ne 0) { throw 'Failed to generate synthetic FLEX' }
             if ($RoutingFixture) {
                 if (!$SplitMessages) { throw 'Routing requires the split fixture.' }
@@ -236,6 +238,7 @@ try {
             if ($FlexFixture) {
                 $expected = @(' SYNTHETIC PAGER A: 12345',' SYNTHETIC PAGER B: 12345',' SYNTHETIC PAGER C: 12345',' SYNTHETIC PAGER D: 12345',' PDW SYNTHETIC TEST')
                 if ($SplitMessages) { $expected = @(' SYNTHETIC FLEX COMPLETE',' SYNTHETIC TEXT COMPLETE',' PDW SYNTHETIC TEST') }
+                if ($Delivered) { $expected = @(' SYNTHETIC FLEX ',' COMPLETE',' SYNTHETIC TEXT COMPLETE',' PDW SYNTHETIC TEST') }
                 $log = Join-Path $directory 'fixture-rows.log'
                 $callbackTimeout = if ($ReusedFrames -or $FilteredRepeat) { 45 } else { 25 }
                 $deadline = [DateTime]::UtcNow.AddSeconds($callbackTimeout)
@@ -254,6 +257,28 @@ try {
                 }
                 if ($SplitMessages) {
                     $health = & (Join-Path $sourceRoot 'scripts\observe-receiver-health.ps1') -ProcessId $process.Id -Seconds 4 | Select-Object -Last 1
+                    if ($Delivered) {
+                        if ($health.flexCompleted -or $health.flexPending -or $health.textPending -or $health.rows -ne 5 -or
+                            $health.incompleteRows -ne 2 -or $health.joinedRows -ne 2 -or $health.kMatched -ne 4) {
+                            throw "Expected two delivered parts, two joins and one control. Rows=$($health.rows) joins=$($health.joinedRows) partial=$($health.incompleteRows) matched=$($health.kMatched)"
+                        }
+                        & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -ReviewOnly -SplitMessages -Delivered
+                        Close-Fixture $process $closePath
+                        $firstId = $process.Id
+                        $process.Dispose()
+                        & $FlexFixture --write-mixed-iq $fixture
+                        if ($LASTEXITCODE) { throw 'Failed to generate mixed pages' }
+                        & $PocsagFixture --append-native-iq (Join-Path $sourceRoot 'tests\fixtures\pocsag') $fixture
+                        if ($LASTEXITCODE) { throw 'Failed to append synthetic control' }
+                        $mixed = @(' [1 of 2 parts] SYNTHETIC ',' TEXT',' [2 of 2 parts] COMPLETE',' WAITING',' PDW SYNTHETIC TEST')
+                        $process = Start-FixtureApplication -FilePath $program -WorkingDirectory $directory
+                        $secondId = Wait-FixtureRows $marker $log ($expected + $mixed) $firstId
+                        if ($secondId -ne $process.Id) { throw 'Unexpected synthetic receiver after restart' }
+                        & (Join-Path $PSScriptRoot 'dashboard_window_smoke.ps1') -Application $process -Port 0 -MixedPages
+                        Close-Fixture $process $closePath
+                        Write-Output 'Verified display-only joins, raw outputs, persisted pager counts and reversible warnings.'
+                        continue
+                    }
                     $extraPane = [int][bool]$FilteredRepeat
                     $transmitted = if ($ReusedFrames -or $FilteredRepeat) { 3 } else { 1 }
                     $reused = [int][bool]$ReusedFrames

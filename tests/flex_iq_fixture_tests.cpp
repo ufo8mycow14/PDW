@@ -121,6 +121,9 @@ void ShowIncompleteFlexMessage(int) {
     if (Current_MSG[MSG_BITRATE][3]!='0') throw std::runtime_error("FLEX position corrupted the radio bitrate");
     ShowMessage();
 }
+void ShowDeliveredFlex(pdw::flex::FragmentObservation& observation) {
+    ShowIncompleteFlexMessage(static_cast<int>(observation.fragmentNumber));
+}
 void SuppressCurrentMessage() {
     if (!fragmentFixture) throw std::runtime_error("Unexpected suppression in standalone fixture");
     std::memset(message_buffer,0,sizeof(message_buffer));
@@ -249,6 +252,7 @@ unsigned WithChecksum(unsigned word) {
     return (word&~15u)|((15-sum)&15u);
 }
 bool nativeSplitFixture=false;
+bool mixedPageFixture=false;
 bool signatureFixture=false;
 std::array<unsigned,88> MessageFrame(int phaseIndex,bool reused=false) {
     std::array<unsigned,88> frame; frame.fill(0x155555);
@@ -256,10 +260,18 @@ std::array<unsigned,88> MessageFrame(int phaseIndex,bool reused=false) {
     frame[1]=32768+123456+(reused?0:nativeSplitFixture?phaseIndex/2:phaseIndex);
     const char* splitParts[]={reused?"Part: [1/2] SYNTHETIC ":"SYNTHETIC FLEX ",reused?"TEXT":"COMPLETE",
         "(Part2of2) COMPLETE","Part: [1/2] SYNTHETIC TEXT"};
+    if (mixedPageFixture) {
+        if (phaseIndex==2) frame[1]=32768+123456;
+        splitParts[0]="[1 of 2 parts] SYNTHETIC ";
+        splitParts[1]="TEXT";
+        splitParts[2]="[2 of 2 parts] COMPLETE";
+        splitParts[3]="WAITING";
+    }
     const std::string text=nativeSplitFixture?std::string(splitParts[phaseIndex]):FixtureText(phaseIndex);
     const bool continuation=nativeSplitFixture && phaseIndex==1;
     frame[3]=continuation?0u:(3u<<11);
     if (nativeSplitFixture && phaseIndex<2) frame[3]|=(17u<<13)|(phaseIndex==0?1u<<10:0u);
+    if (mixedPageFixture && phaseIndex==3) frame[3]|=(18u<<13)|(1u<<10);
     size_t position=0;
     unsigned word=4;
     while (position<text.size()) {
@@ -1511,10 +1523,14 @@ std::vector<unsigned char> RepeatedMessageIq(bool filteredRepeat) {
     for (int index=0;index<128;++index) stream.push_back((index%2)?0:3);
     return Modulate(stream,false,false,1);
 }
-std::vector<unsigned char> AdjacentIq(bool pairedEnding) {
+std::vector<unsigned char> AdjacentIq(bool pairedEnding, bool clean=false) {
     std::vector<int> stream;
     for (int part=0;part<4;++part) {
         auto symbols=AdjacentFrame(part,2,24u+part,signatureFixture?0:part==0?3:part==1?4:0);
+        if (clean) {
+            stream.insert(stream.end(),symbols.begin(),symbols.end());
+            continue;
+        }
         if (signatureFixture) {
             if (part==0) DamageBlockLayout(symbols,256,pairedEnding?std::array<unsigned,3>{2,9,28}:std::array<unsigned,3>{0,1,5});
             if (part==1 && pairedEnding) {
@@ -2136,12 +2152,14 @@ int main(int argc,char** argv) {
         const bool reused=argc==3 && std::string(argv[1])=="--write-reused-iq";
         const bool filteredRepeat=argc==3 && std::string(argv[1])=="--write-filtered-repeat-iq";
         const bool pairedEnding=argc==3 && std::string(argv[1])=="--write-paired-ending-iq";
-        signatureFixture=reused || filteredRepeat || pairedEnding || (argc==3 && std::string(argv[1])=="--write-signature-iq");
+        mixedPageFixture=argc==3 && std::string(argv[1])=="--write-mixed-iq";
+        const bool delivered=mixedPageFixture || (argc==3 && std::string(argv[1])=="--write-delivered-iq");
+        signatureFixture=delivered || reused || filteredRepeat || pairedEnding || (argc==3 && std::string(argv[1])=="--write-signature-iq");
         const bool adjacent=signatureFixture || (argc==3 && std::string(argv[1])=="--write-continuity-iq");
         nativeSplitFixture=adjacent || (argc==3 && std::string(argv[1])=="--write-split-iq");
         if (nativeSplitFixture || (argc==3 && std::string(argv[1])=="--write-native-iq")) {
             messageFixture=true;
-            const auto iq=(reused || filteredRepeat)?RepeatedMessageIq(filteredRepeat):adjacent?AdjacentIq(pairedEnding):Iq(true,true,0);
+            const auto iq=(reused || filteredRepeat)?RepeatedMessageIq(filteredRepeat):adjacent?AdjacentIq(pairedEnding,delivered):Iq(true,true,0);
             std::ofstream output(argv[2],std::ios::binary);
             output.write(reinterpret_cast<const char*>(iq.data()),static_cast<std::streamsize>(iq.size()));
             output.close();

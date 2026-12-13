@@ -15,6 +15,7 @@
 
 #include "../Headers/output_routes.h"
 #include "history_window.h"
+#include "pager_totals.h"
 #include "publishing_core.h"
 
 struct sqlite3;
@@ -154,6 +155,7 @@ public:
 	void Close();
 	bool IsOpen() const;
 	bool ReadDataVersion(long long& dataVersion, std::string& error);
+	bool PagerCounts(pagers::Minute begin, pagers::Minute end, pagers::Counts& counts);
 
 	bool StoreEvent(const pdw::publishing::PublishEvent& event,
 		bool includeMessage, std::string& error);

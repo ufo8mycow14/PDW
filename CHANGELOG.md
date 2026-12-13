@@ -4,6 +4,9 @@
 
 **13 December 2026 — source candidate, not a signed release**
 
+- `feat(monitor)`: show the rolling 24-hour pager count, yesterday's total and its change from the previous local day. Keep minute counts across restarts and flag partial or estimated periods.
+- `feat(paging)`: replace verified delivered fragments with complete text, including mixed FLEX and numbered pages. Retain incomplete warnings by default and add **View > Show incomplete message warnings** for the panes and reader.
+- `test(paging)`: exercise reordered and repeated pieces, cut-off and mismatched sets, synthetic receiver restart, raw log preservation, warning reflow, calendar changes and a 20,000-step count model.
 - `fix(flex)`: retain the checks for a completed pair separated by one verified intervening frame. A later consecutive pair reusing its number can now supply a missing numbered part without borrowing another recipient's text.
 - `test(flex)`: check sequence rollover, restored or invalid layouts, missing and repeated frames, expiry, replayed endings and the stricter rule for the new pair.
 - `fix(flex)`: preserve a verified pair when a previous use of its number expires between halves. An exact same-frame repeat no longer cancels the pair or extends its deadline. Keep rejecting old endings.

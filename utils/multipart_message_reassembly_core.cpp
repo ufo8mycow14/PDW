@@ -158,6 +158,18 @@ namespace
 		return false;
 	}
 
+	bool SkipCountSuffix(const unsigned char* text, std::size_t length, std::size_t& offset)
+	{
+		std::size_t word = offset;
+		SkipSpaces(text, length, word);
+		if (word == offset || (!EqualsAscii(text, length, word, "parts") &&
+			!EqualsAscii(text, length, word, "pages"))) return false;
+		word += 5;
+		if (word < length && IsWord(text[word])) return false;
+		offset = word;
+		return true;
+	}
+
 	bool ParseMarker(const unsigned char* text, std::size_t length, Marker& marker)
 	{
 		if (text == NULL || length == 0) return false;
@@ -188,6 +200,7 @@ namespace
 			SkipMarkerGap(text, length, offset);
 			unsigned int total = 0;
 			if (!ReadNumber(text, length, offset, total)) continue;
+			SkipCountSuffix(text, length, offset);
 			if (opening)
 			{
 				SkipSpaces(text, length, offset);
@@ -327,6 +340,28 @@ namespace
 			}
 		}
 
+		if (trimBegin < trimEnd && std::isdigit(text[trimBegin]))
+		{
+			std::size_t offset = trimBegin;
+			unsigned int part = 0, total = 0;
+			if (ReadNumber(text, trimEnd, offset, part))
+			{
+				SkipSpaces(text, trimEnd, offset);
+				if (MatchOfConnector(text, trimEnd, offset, false))
+				{
+					SkipSpaces(text, trimEnd, offset);
+					if (ReadNumber(text, trimEnd, offset, total) && SkipCountSuffix(text, trimEnd, offset) &&
+						offset < trimEnd && (text[offset] == ':' || text[offset] == '-' || text[offset] == '|'))
+					{
+						marker.begin = trimBegin;
+						marker.end = offset + 1;
+						marker.part = part;
+						marker.total = total;
+						return true;
+					}
+				}
+			}
+		}
 		std::size_t trailing = trimEnd;
 		if (trimEnd > trimBegin && IsCloseBracket(text[trimEnd - 1]))
 			while (trailing > trimBegin && !IsOpenBracket(text[--trailing])) {}
@@ -342,6 +377,7 @@ namespace
 			SkipSpaces(text, trimEnd, offset);
 			unsigned int total = 0;
 			if (!ReadNumber(text, trimEnd, offset, total)) continue;
+			SkipCountSuffix(text, trimEnd, offset);
 			SkipSpaces(text, trimEnd, offset);
 			if (offset >= trimEnd || !MatchingBrackets(text[pos], text[offset])) continue;
 			const std::size_t closeEnd = offset + 1;
@@ -526,6 +562,7 @@ MultipartResult MultipartReassembler::Observe(const MultipartObservation& observ
 	incoming.displayTime = observation.displayTime;
 	incoming.displayDate = observation.displayDate;
 	incoming.displayBitrate = observation.displayBitrate;
+	incoming.deliveries = observation.deliveries;
 	if (observation.length != 0 && observation.text != NULL)
 	{
 		incoming.rawText.assign(reinterpret_cast<const char*>(observation.text),
@@ -628,6 +665,7 @@ std::vector<MultipartResult> MultipartReassembler::DrainExpired(std::uint64_t no
 
 std::vector<MultipartResult> MultipartReassembler::DrainAll()
 {
+	released_.clear();
 	std::vector<MultipartResult> flushed;
 	for (std::size_t index = 0; index < slots_.size(); ++index)
 	{
@@ -640,6 +678,7 @@ void MultipartReassembler::Reset()
 {
 	for (std::size_t index = 0; index < slots_.size(); ++index) Clear(index);
 	completions_.clear();
+	released_.clear();
 }
 
 std::size_t MultipartReassembler::ActiveCount() const
@@ -653,6 +692,9 @@ std::size_t MultipartReassembler::ActiveCount() const
 void MultipartReassembler::ExpireInto(std::uint64_t nowMs,
 	std::vector<MultipartResult>& flushed)
 {
+	released_.erase(std::remove_if(released_.begin(), released_.end(), [nowMs, this](const Released& page) {
+		return nowMs < page.releasedAt || nowMs - page.releasedAt >= completionTimeoutMs_;
+	}), released_.end());
 	for (std::size_t index = 0; index < slots_.size(); ++index)
 	{
 		if (!slots_[index].active) continue;
@@ -683,7 +725,7 @@ void MultipartReassembler::FlushSlotInto(std::size_t index,
 	for (std::size_t p = 0; p < slot.parts.size(); ++p)
 	{
 		const Part& part = slot.parts[p];
-		if (!part.present || part.rawText.empty()) continue;
+		if (!part.present || part.rawText.empty() || !part.deliveries.empty()) continue;
 		MultipartResult partial;
 		partial.status = MULTIPART_BUFFERED;
 		partial.assembled = false;
@@ -700,6 +742,18 @@ void MultipartReassembler::FlushSlotInto(std::size_t index,
 		partial.displayBitrate = part.displayBitrate;
 		partial.text = part.rawText;
 		partial.colors = part.rawColors;
+		if (cause == FlushCause::DisplayJoin || (cause == FlushCause::Timeout && flexWindowMs_ && maximumCompletedChains_))
+		{
+			partial.delivery = nextDelivery_;
+			nextDelivery_ += 2;
+		}
+		if (partial.delivery && cause == FlushCause::Timeout)
+		{
+			if (released_.size() >= maximumCompletedChains_) released_.erase(released_.begin());
+			const auto limit = slot.protocolKey == "FLEX" ? flexWindowMs_ : timeoutMs_;
+			released_.push_back({partial.delivery, slot.observedAtMs + limit, part.address, slot.protocolKey,
+				part.messageType, part.text, part.partNumber, part.totalParts});
+		}
 		flushed.push_back(partial);
 	}
 	Clear(index);
@@ -793,6 +847,7 @@ MultipartResult MultipartReassembler::Complete(std::size_t index)
 	for (std::size_t partIndex = 0; partIndex < slot.parts.size(); ++partIndex)
 	{
 		const Part& part = slot.parts[partIndex];
+		result.replaced.insert(result.replaced.end(), part.deliveries.begin(), part.deliveries.end());
 		if (!result.text.empty() && !part.text.empty())
 		{
 			if (result.text.size() < maximumBytes_)
@@ -815,8 +870,24 @@ MultipartResult MultipartReassembler::Complete(std::size_t index)
 			result.colors.push_back(result.colors.empty() ? 0 : result.colors.back());
 		if (copyLength != part.text.size()) result.truncated = true;
 	}
+	result.displayOnly = !result.replaced.empty();
+	if (!result.truncated && !result.displayOnly)
+	{
+		released_.erase(std::remove_if(released_.begin(), released_.end(), [&](const Released& page) {
+			if (page.address != slot.address || page.protocolKey != slot.protocolKey ||
+				page.messageType != slot.messageType || page.total != slot.totalParts ||
+				page.text != slot.parts[page.number - 1].text) return false;
+			result.replaced.push_back(page.delivery);
+			return true;
+		}), released_.end());
+	}
 	RememberCompletion(slot);
-	Clear(index);
+	if (result.displayOnly)
+	{
+		FlushSlotInto(index, result.evicted, FlushCause::DisplayJoin);
+		for (const auto& page : result.evicted) result.replaced.push_back(page.delivery);
+	}
+	else Clear(index);
 	result.status = MULTIPART_ASSEMBLED;
 	result.assembled = true;
 	return result;

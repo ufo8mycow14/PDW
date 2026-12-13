@@ -1,5 +1,38 @@
 # Capcode directory, message history, and local dashboard
 
+## Pager totals
+
+The native activity strip counts complete pager messages accepted into the
+current instance's panes. It excludes incomplete observations, playback,
+non-pager modes and rejected or blocked traffic. A second pane or repeated
+join does not add another count. An ordinary repeat admitted by the operator's
+duplicate settings is still a delivery. A display-only join counts on completion,
+not at the time of its first fragment. This is not a transmitter-side total.
+
+The rolling period includes the current minute and the 1,439 preceding UTC
+minutes. Yesterday and the previous day run between local midnights, including
+23- and 25-hour days. For example, 95 yesterday after 100 the day before reads
+**Down 5**. PDW withholds comparisons until it has both days. No observations
+before counting started is different from a recorded day with zero decodes.
+
+PDW checkpoints four days of minute counts beside its settings in
+`pdw-pager-counts.dat` (numbered suffix for a channel worker). The file holds
+no message content or recipient identifiers. A dirty checkpoint is normally
+saved within five seconds and on clean shutdown. A crash may lose recent
+counts. **Counts not saved** in Reception details means the counter is still
+working in memory but the latest checkpoint failed. A backwards minute jump
+starts a new baseline rather than reusing future buckets.
+
+Without a usable checkpoint, the main instance can seed recent counts from
+**already enabled** History. It reads grouped counts only, never enables
+History and marks archive-derived periods with `~`. History retention,
+filtering and display-only corrections can make that estimate differ from
+the live counter. `95 in 4h30m` identifies an observed portion of a period;
+`No data` is not a zero. To start afresh, close PDW before removing its
+count file. Enabled History can seed it again at the next start.
+
+## Directory and history
+
 PDW now has one local SQLite archive for operator-maintained capcode names and,
 when explicitly enabled, decoded-message history. Open **Filters > Capcode
 directory** to add, search, import, or export mappings. A seven-digit number

@@ -23,7 +23,8 @@ namespace
 		const char* type,
 		const std::string& text,
 		std::uint64_t now,
-		std::uint8_t color = 7)
+		std::uint8_t color = 7,
+		const std::vector<std::uint64_t>& deliveries = {})
 	{
 		std::vector<std::uint8_t> colors(text.size(), color);
 		pdw::multipart::MultipartObservation observation;
@@ -37,13 +38,60 @@ namespace
 		observation.text = reinterpret_cast<const unsigned char*>(text.data());
 		observation.colors = colors.empty() ? NULL : &colors[0];
 		observation.length = text.size();
+		observation.deliveries = deliveries;
 		return reassembler.Observe(observation);
 	}
 }
 
 int main()
 {
+	auto pages = pdw::multipart::MultipartReassembler::ForPaging(5119);
+	for (bool reversed : {false, true})
+	{
+		auto mixed = pdw::multipart::MultipartReassembler::ForPaging(5119);
+		const auto split = [&](unsigned when) {
+			return Observe(mixed, "901", "FLEX-A", "ALPHA", "[1 of 2 parts] first", when, 5, {2, 4});
+		};
+		const auto plain = [&](unsigned when) {
+			return Observe(mixed, "901", "FLEX-B", "ALPHA", "Part 2 of 2: last", when);
+		};
+		const auto first = reversed ? plain(1) : split(1);
+		const auto done = reversed ? split(2) : plain(2);
+		Expect(!first.assembled && done.assembled && done.displayOnly && done.text == "first last" &&
+			done.evicted.size() == 1 && done.evicted.front().text == "Part 2 of 2: last" &&
+			done.evicted.front().delivery && done.replaced == std::vector<std::uint64_t>{2, 4, done.evicted.front().delivery},
+			"mixed sets release the held page once and correct only the delivered rows in either order");
+		mixed.Reset();
+		split(10);
+		Expect(mixed.DrainExpired(240011).empty(), "a timed-out page already delivered must never be sent again");
+	}
+	Observe(pages, "902", "FLEX-B", "ALPHA", "[3 of 3 parts] third", 101);
+	Observe(pages, "902", "FLEX-C", "ALPHA", "first (1 of 3 parts)", 102);
+	const auto cleaned = Observe(pages, "902", "FLEX-A", "ALPHA", "Part 2 of 3 parts: second", 103);
+	Expect(cleaned.assembled && cleaned.text == "first second third" && cleaned.colors.size() == cleaned.text.size(),
+		"complete pages lose only the page markers, including the parts suffix");
+	for (const char* ordinary : {"Take 1 of 3 parts now", "[1 of 3 parts) test", "Remove 1 of 3 items", "1/3/26 date"})
+		Expect(Observe(pages, "903", "FLEX-A", "ALPHA", ordinary, 104).status ==
+			pdw::multipart::MULTIPART_NOT_RECOGNIZED, "do not treat quantities or dates as pages");
 	auto markers = pdw::multipart::MultipartReassembler::ForPaging(4095);
+	Observe(pages, "905", "FLEX-A", "ALPHA", "1 of 3 parts: FIRST", 1000);
+	Observe(pages, "905", "FLEX-C", "ALPHA", "[3/3] LAST", 1001);
+	const auto split = pages.DrainExpired(241002);
+	Expect(split.size() == 2 && split[0].delivery && split[0].delivery != split[1].delivery,
+		"timed out pages retain distinct screen identifiers");
+	Expect(!Observe(pages, "905", "FLEX-A", "ALPHA", "[2/3] SECOND", 241010).assembled,
+		"a missing page alone cannot borrow stale text");
+	Observe(pages, "905", "FLEX-B", "ALPHA", "[1/3] FIRST", 241011);
+	const auto recovered = Observe(pages, "905", "FLEX-D", "ALPHA", "Page 3/3 LAST", 241012);
+	Expect(recovered.assembled && recovered.text == "FIRST SECOND LAST" &&
+		recovered.replaced == std::vector<std::uint64_t>{split[0].delivery, split[1].delivery},
+		"fresh complete set replaces only its matching previously displayed pages");
+	Observe(pages, "906", "POCSAG", "ALPHA", "Part 1/2 A", 242000);
+	pages.DrainExpired(422000);
+	pages.Reset();
+	Observe(pages, "906", "POCSAG", "ALPHA", "Part 2/2 B", 422001);
+	Expect(Observe(pages, "906", "POCSAG", "ALPHA", "Part 1/2 A", 422002).replaced.empty(),
+		"no corrections cross a receiver reset");
 	for (const char* ordinary : {"Part [1 of 2) mismatch", "Page [1/2/2026] sent", "Meet at (1/2 km)",
 		"Keep [ 1 / 2 ] inside text", "Part (1/2] mismatch", "Part: [1/2]3 digits"})
 		Expect(Observe(markers, "110", "FLEX-A", "ALPHA", ordinary, 1).status ==

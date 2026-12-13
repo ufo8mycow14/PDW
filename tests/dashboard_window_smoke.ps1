@@ -9,6 +9,8 @@ param(
     [int]$PairRepairs = 0,
     [int]$ReusedPairs = 0,
     [switch]$FilteredRepeat,
+    [switch]$Delivered,
+    [switch]$MixedPages,
     [switch]$WithFilters,
     [switch]$SplitMessages
 )
@@ -35,6 +37,13 @@ public static class DashboardFixture {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
     [DllImport("user32.dll")] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr parent, int control);
+    [DllImport("user32.dll")] static extern IntPtr GetMenu(IntPtr window);
+    [DllImport("user32.dll")] static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
+    public static bool Warnings(IntPtr window) {
+        uint state = GetMenuState(GetMenu(window),313,0);
+        if (state == uint.MaxValue) throw new Exception("Missing View warning command");
+        return (state & 8) != 0;
+    }
     [DllImport("user32.dll")] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr previous, string type, string title);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window, int index);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Bounds rect);
@@ -478,6 +487,42 @@ $machine = [BitConverter]::ToUInt16($image, [BitConverter]::ToInt32($image, 60) 
 $platform = switch ($machine) { 0x8664 { 'x64' } 0x014c { 'Win32/x86' } default { throw 'Wrong PE architecture' } }
 $null = Wait-For 'version in main title' { [DashboardFixture]::Text($main, 0).Contains($version) }
 $bar = [DashboardFixture]::GetDlgItem($main,2218)
+if ($Delivered) {
+    if (![DashboardFixture]::Warnings($main)) { throw 'Warnings must be on by default' }
+    [DashboardFixture]::Command($main,313)
+    $null = Wait-For 'hide generated warnings' { ![DashboardFixture]::Warnings($main) }
+}
+if ($MixedPages) {
+    $null = Wait-For 'three previous pagers plus two new, excluding the orphan' {
+        [DashboardFixture]::Text($bar,0) -match 'Pagers in last 24 hours: 5 in [1-9][0-9]* min\.'
+    }
+    foreach ($visible in $false,$true,$false) {
+        if ($visible -ne [DashboardFixture]::Warnings($main)) { throw 'Warning preference lost' }
+        [DashboardFixture]::Command($main,307)
+        $find = Wait-For 'review mixed pages' { Find-Window 2220 }
+        [DashboardFixture]::Query($find,'WAITING')
+        $null = Wait-For 'hide only missing-end annotation' {
+            $detail = [DashboardFixture]::Text($find,2225)
+            [DashboardFixture]::Text($find,2226).StartsWith('1 of 3 messages') -and $detail.Contains('WAITING') -and
+                $detail.Contains('[Missing end]') -eq $visible
+        }
+        [DashboardFixture]::Query($find,'SYNTHETIC TEXT COMPLETE')
+        $null = Wait-For 'mixed transport and page markers removed after delivery' {
+            $detail = [DashboardFixture]::Text($find,2225)
+            $detail.Contains('SYNTHETIC TEXT COMPLETE') -and $detail -notmatch 'Missing|Continuation|Incomplete|of 2 parts'
+        }
+        [DashboardFixture]::Click($find,2)
+        $null = Wait-For 'closed synthetic review' { -not (Find-Window 2220) }
+        [DashboardFixture]::Command($main,313)
+        $null = Wait-For 'toggle existing warnings' { [DashboardFixture]::Warnings($main) -ne $visible }
+    }
+    return
+}
+if ($SplitMessages) {
+    $null = Wait-For 'three complete pagers counted once across both panes' {
+        [DashboardFixture]::Text($bar,0) -match 'Pagers in last 24 hours: 3 in [1-9][0-9]* min\. Yesterday: (No data|[0-3] in [1-9][0-9]* min)\. Yesterday vs day before: No data\.'
+    }
+}
 if ($env:PDW_TEST_UI_EVIDENCE -and $env:PDW_TEST_RTL_READY_FILE -and (Split-Path $program) -eq (Split-Path $env:PDW_TEST_RTL_READY_FILE)) {
     [DashboardFixture]::PreparePaint($main)
 }
@@ -553,7 +598,8 @@ Assert-AccessibleControl $reception 2232 'Edit' 'Session snapshot*'
 $expectedJoins = 2 + [int][bool]$FilteredRepeat
 $newPane = [int][bool]$FilteredRepeat
 if ($SplitMessages -and !$summary.Contains("Repeated joins: $newPane already shown, $newPane first complete copy in a pane")) { throw 'Repeated join counts are missing or incorrect.' }
-if ($summary -match 'SYNTHETIC|123456' -or ($SplitMessages -and !$summary.Contains("$expectedJoins joined   /   0 incomplete"))) { throw 'Reception details exposed data or miscounted joins' }
+$expectedPartial = if ($Delivered) { 2 } else { 0 }
+if ($summary -match 'SYNTHETIC|123456' -or ($SplitMessages -and !$summary.Contains("$expectedJoins joined   /   $expectedPartial incomplete"))) { throw 'Reception details exposed data or miscounted joins' }
 $expectedAlpha = 4 + 3 * $ReusedPairs + 4 * [int][bool]$FilteredRepeat
 if ($SplitMessages -and (!$summary.Contains("FLEX alpha checks: $expectedAlpha of $expectedAlpha passed (100.0%)") -or !$summary.Contains('not missed transmissions'))) {
     throw 'Reception details must distinguish verified fragments from all transmissions.'
@@ -605,7 +651,7 @@ $null = Wait-For 'new check excludes old rows' { [DashboardFixture]::Text($recep
 $null = Wait-For 'clear keeps session results and focus' {
     $cleared = [DashboardFixture]::Text($reception,2232)
     $cleared.StartsWith('Message feed') -and ![DashboardFixture]::Enabled($reception,2235) -and [DashboardFixture]::HasFocus($reception,2232) -and
-        (!$SplitMessages -or $cleared.Contains("$expectedJoins joined   /   0 incomplete"))
+        (!$SplitMessages -or $cleared.Contains("$expectedJoins joined   /   $expectedPartial incomplete"))
 }
 [DashboardFixture]::Click($reception,2)
 $null = Wait-For 'return to privacy action' { -not (Find-Window 2232) -and [DashboardFixture]::HasFocus($bar,308) }
@@ -785,7 +831,10 @@ foreach ($page in 0..8) {
         Test-SettingsTab ([DashboardFixture]::GetDlgItem($body,2106)) $body 2200 'first action'
         [DashboardFixture]::Press([DashboardFixture]::GetDlgItem($body,2200),13)
         $editor = Wait-For 'general options' { Find-Window 650 }
-        $null = Wait-For 'editor owned by Settings' { [DashboardFixture]::Modal($settings,$editor) }
+        $null = Wait-For 'general editor owned by Settings with Cancel ready' {
+            [DashboardFixture]::Modal($settings,$editor) -and [DashboardFixture]::Enabled($editor,2) -and
+                [DashboardFixture]::GetDlgItem($editor,684) -ne [IntPtr]::Zero
+        }
         if (([DashboardFixture]::Rect([DashboardFixture]::GetDlgItem($editor,684))).right -
             ([DashboardFixture]::Rect([DashboardFixture]::GetDlgItem($editor,684))).left -lt 28) { throw 'Duplicate timer too narrow' }
         Save-SyntheticWindow $editor 'settings-general'
@@ -928,7 +977,9 @@ $radio = Wait-For 'radio editor' { Find-Window 1370 }
 $null = Wait-For 'radio modal' { [DashboardFixture]::Modal($settings,$radio) }
 Save-SyntheticWindow $radio 'settings-radio'
 [DashboardFixture]::Command($radio,2)
-$null = Wait-For 'radio dismissed' { -not (Find-Window 1370) }
+$null = Wait-For 'radio dismissed and Settings Close ready' {
+    -not (Find-Window 1370) -and [DashboardFixture]::Modal($main,$settings) -and [DashboardFixture]::Enabled($settings,2)
+}
 [DashboardFixture]::Click($settings,2)
 $null = Wait-For 'radio settings closed' { -not (Find-Window 2100) }
 [DashboardFixture]::Command($main, 281)

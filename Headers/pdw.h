@@ -200,6 +200,7 @@ typedef struct
 	int  FlexTIME;					// Flag for FlexTIME as systemtime
 	int  FlexGroupMode;				// Flag for FlexGroupMode
 	int  flexFragmentReassemblyEnabled; // wait for and emit one complete FLEX alpha message
+	int  hideIncompleteWarnings;
 
 	int  SMTP;						// SMTP-email
 	int  appriseEnabled;			// Apprise push notifications for filtered messages

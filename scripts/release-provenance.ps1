@@ -14,6 +14,7 @@ function Test-PdwPrivateTransactionArtifactName([string]$Name) {
     return (
         $leaf -match '(?i)\.pre-adelaide-flex-.*$' -or
         $leaf -match '(?i)^P(?:AP|DS).*\.tmp$' -or
+        $leaf -match '(?i)^pdw-pager-counts.*\.dat' -or
         $leaf -match '(?i)\.operator-swap.*$'
     )
 }

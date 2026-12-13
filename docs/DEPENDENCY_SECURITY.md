@@ -6,6 +6,17 @@ This record must be refreshed from official upstream release and security
 pages before each PDW release. A newer version is not adopted until it passes
 the complete Win32 and x64 gates and preserves legacy support.
 
+## 13 December 2026 pager display and counts
+
+No new supplier, driver, network, runtime or public API. The same-day review
+below applies to this source candidate. Optional History seeding uses a
+deadline and a bound, limited time range. Only aggregate counts persist in
+the new versioned file. The checksum detects corruption, not tampering. The
+writer refuses an unrelated file format or reparse point and uses a same-folder
+temporary file. Release checks exclude these files. Short-lived matching
+buffers use received data locally; no new export is enabled. The final pane
+check cannot grant access to a fragment rejected by an earlier filter.
+
 ## 13 December 2026 interleaved history follow-up
 
 The decoder tracks the preceding verified frame position and sequence

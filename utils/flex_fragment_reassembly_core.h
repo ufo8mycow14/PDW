@@ -58,6 +58,7 @@ struct FragmentObservation
 	std::size_t length;
 	int alphaSum = -1;
 	PairEvidence evidence;
+	std::uint64_t delivery = 0;
 
 	FragmentObservation();
 };
@@ -75,6 +76,7 @@ struct FragmentResult
 	bool unmatchedContinuation;
 	bool changedStart = false;
 	bool rechecked = false;
+	std::uint64_t repeatOf = 0;
 	unsigned int fragmentNumber = 3;
 	std::string displayAddress;
 	std::string displayTime;
@@ -85,6 +87,7 @@ struct FragmentResult
 	std::string text;
 	std::vector<std::uint8_t> colors;
 	std::vector<FragmentResult> evicted;
+	std::vector<std::uint64_t> deliveries;
 
 	FragmentResult();
 };
@@ -129,6 +132,7 @@ private:
 			bool present;
 			int alphaSum = -1;
 			PairEvidence evidence;
+			std::uint64_t delivery = 0;
 			unsigned int fragmentNumber;
 			bool continuation;
 			std::uint64_t observedAtMs;
@@ -164,6 +168,7 @@ private:
 		Part accepted[3];
 		Part pending[3];
 		Part wrappedEnd;
+		std::vector<std::uint64_t> deliveries;
 
 		Slot();
 	};
@@ -202,6 +207,7 @@ private:
 	static FragmentResult MakePartFlushResult(const Slot::Part& part);
 	static bool Matches(const Slot::Part& part,
 		const FragmentObservation& observation);
+	static std::uint64_t SameDelivery(const Slot::Part& part, const FragmentObservation& observation);
 	static bool HasPendingParts(const Slot& slot);
 	static bool WasAccepted(const Slot& slot,
 		const FragmentObservation& observation);

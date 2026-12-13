@@ -956,6 +956,39 @@ bool MessageArchive::IsOpen() const
 	return database_ != NULL;
 }
 
+bool MessageArchive::PagerCounts(pagers::Minute begin, pagers::Minute end, pagers::Counts& counts)
+{
+	LockGuard guard(&lock_);
+	if (!database_ || begin > end || end - begin >= pagers::Capacity) return false;
+	ProgressDeadline deadline(QUERY_LIMIT_MS);
+	ProgressGuard progress(database_, &deadline);
+	static const char sql[] =
+		"SELECT CAST(strftime('%s',substr(received_utc,1,16)||':00Z') AS INTEGER)/60,COUNT(*) "
+		"FROM message_history WHERE received_utc >= strftime('%Y-%m-%dT%H:%M',?1*60,'unixepoch') "
+		"AND received_utc < strftime('%Y-%m-%dT%H:%M',(?2+1)*60,'unixepoch') "
+		"AND source='PDW' AND fragmented=0 AND rejected=0 AND blocked_duplicate=0 "
+		"AND (mode IN ('FLEX','POCSAG','ERMES') OR mode GLOB 'FLEX-*' OR mode GLOB 'POCSAG-*' OR mode GLOB 'ERMES-*') "
+		"AND trim(message_type) NOT IN ('INSTR','GROUP') GROUP BY 1 ORDER BY 1;";
+	sqlite3_stmt* statement = nullptr;
+	if (sqlite3_prepare_v2(database_, sql, -1, &statement, nullptr) != SQLITE_OK) return false;
+	pagers::Counts result;
+	int status = SQLITE_ERROR;
+	if (sqlite3_bind_int64(statement, 1, begin) == SQLITE_OK && sqlite3_bind_int64(statement, 2, end) == SQLITE_OK)
+	{
+		while ((status = sqlite3_step(statement)) == SQLITE_ROW)
+		{
+			const auto minute = sqlite3_column_int64(statement, 0);
+			const auto count = sqlite3_column_int64(statement, 1);
+			if (minute < begin || minute > end || count < 1 || count > UINT_MAX) break;
+			result.emplace_back(static_cast<pagers::Minute>(minute), static_cast<std::uint32_t>(count));
+		}
+	}
+	sqlite3_finalize(statement);
+	if (status != SQLITE_DONE) return false;
+	counts.swap(result);
+	return true;
+}
+
 bool MessageArchive::StoreEvent(const pdw::publishing::PublishEvent& event,
 	bool includeMessage, std::string& error)
 {

@@ -274,6 +274,46 @@ int main()
 	CheckDelayedCycle();
 	CheckCycleLimits();
 	CheckRecheckDeadline();
+	{
+		FragmentReassembler displayed;
+		auto first = CyclePart(0, 0);
+		first.delivery = 2;
+		displayed.Observe(first);
+		first.delivery = 4;
+		Expect(displayed.Observe(first).repeatOf == 2, "an exact repeated start shares its pending row identity");
+		++first.evidence.signature;
+		Expect(!displayed.Observe(first).repeatOf, "a changed signature cannot retire a delivered copy");
+		auto last = CyclePart(4, 4);
+		last.delivery = 6;
+		displayed.Reset();
+		displayed.Observe(last);
+		last.delivery = 8;
+		Expect(displayed.Observe(last).repeatOf == 6, "reordered duplicate endings keep their identity");
+		++last.evidence.check;
+		Expect(!displayed.Observe(last).repeatOf, "a different checked ending must stay visible");
+	}
+	for (unsigned count = 2; count <= 32; ++count)
+	{
+		for (bool damaged : {false, true})
+		{
+			pdw::flex::FragmentReassembler displayed;
+			pdw::flex::FragmentResult result;
+			std::vector<std::uint64_t> deliveries;
+			for (unsigned index = 0; index < count; ++index)
+			{
+				auto page = CyclePart(index % 5, index);
+				page.fragmentNumber = index ? (index - 1) % 3 : 3;
+				page.continuation = index + 1 < count;
+				page.alphaSum = index == 0 ? 128 - static_cast<int>(count) - (damaged ? 1 : 0) : 1;
+				page.evidence.signature = index ? -1 : 12;
+				page.delivery = 2 * (index + 1);
+				deliveries.push_back(page.delivery);
+				result = displayed.Observe(page);
+			}
+			Expect(result.assembled && (damaged ? result.deliveries.empty() : result.deliveries == deliveries),
+				"replace displayed fragments only when the complete sequence passes the whole-message check");
+		}
+	}
 
 	Expect(!pdw::flex::ShouldHoldOriginalFragment(FRAGMENT_STANDALONE),
 		"standalone FLEX messages retain the direct display path");
