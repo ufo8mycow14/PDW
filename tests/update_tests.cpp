@@ -25,7 +25,7 @@ template<class Operation> void Reject(Result reason, Operation operation)
 	throw std::runtime_error("unsafe input was accepted");
 }
 
-std::string Fixture(const std::wstring& path, const std::string& workflow)
+std::string Fixture(const std::wstring& path, const std::string& workflow, const std::string& extra = {}, bool ownerScan = true)
 {
 	if (path.find(L"/git/ref/") == 0)
 		return R"({"ref":"refs/heads/master","object":{"type":"commit","sha":")" + head + R"("}})";
@@ -35,8 +35,9 @@ std::string Fixture(const std::wstring& path, const std::string& workflow)
 	{
 		const auto common = R"(,"actor":{"id":301272714},"triggering_actor":{"id":301272714},"head_sha":")" + head +
 			R"(","repository":{"id":1329372675},"head_repository":{"id":1329372675},"head_branch":"master","status":"completed","conclusion":"success"})";
-		return R"({"workflow_runs":[{"workflow_id":330800294,"id":48949519621,"path":".github/workflows/build.yml","event":"push")" + common +
-			R"(,{"workflow_id":330847327,"id":48949518591,"path":"dynamic/github-code-scanning/codeql","event":"dynamic")" + common + "]}";
+		const auto scan = R"(,{"workflow_id":330847327,"id":48949518591,"path":"dynamic/github-code-scanning/codeql","event":"dynamic")" + common;
+		return R"({"workflow_runs":[)" + extra + R"({"workflow_id":330800294,"id":48949519621,"path":".github/workflows/build.yml","event":"push")" +
+			common + (ownerScan ? scan : "") + "]}";
 	}
 	if (path == L"/actions/runs/48949519621/artifacts?per_page=100")
 		return R"({"total_count":1,"artifacts":[{"id":16606582150,"name":")" PDW_PACKAGE_BASENAME R"(-Setup-Unsigned-CI","size_in_bytes":1234,"expired":false,"digest":"sha256:)" +
@@ -199,6 +200,27 @@ void TestPolicy(const std::string& workflow)
 	const auto target = FindCandidate(base, fetch);
 	Expect(target.commit == head && target.executable == PDW_EXECUTABLE_NAME && target.artifact == 16606582150ULL,
 		"same version, later owner push should update");
+	const auto scheduled = R"({"workflow_id":330847327,"id":48949518592,"path":"dynamic/github-code-scanning/codeql","event":"dynamic","name":"Scheduled",)"
+		R"("actor":{"id":62310815},"triggering_actor":{"id":62310815},"head_sha":")" + head +
+		R"(","repository":{"id":1329372675},"head_repository":{"id":1329372675},"head_branch":"master","status":"completed","conclusion":"success"},)";
+	const auto withScan = [&](const std::string& extra, bool ownerScan = true) {
+		return FindCandidate(base, [&](const std::wstring& path) { return Fixture(path, workflow, extra, ownerScan); });
+	};
+	Expect(withScan(scheduled).artifact == target.artifact, "an additional scheduled scan cannot replace or invalidate the owner's successful runs");
+	Reject(Result::Pending, [&] { withScan(scheduled, false); });
+	const auto alteredScan = [&](const std::string& from, const std::string& to, Result expected = Result::Untrusted) {
+		auto changed = scheduled;
+		changed.replace(changed.find(from), from.size(), to);
+		Reject(expected, [&] { withScan(changed); });
+	};
+	alteredScan("success", "failure", Result::Pending);
+	alteredScan("completed", "in_progress", Result::Pending);
+	alteredScan("62310815", "999");
+	alteredScan("triggering_actor\":{\"id\":62310815", "triggering_actor\":{\"id\":301272714");
+	alteredScan("Scheduled", "Other");
+	alteredScan("1329372675", "123");
+	alteredScan("master", "other");
+	alteredScan(head, base);
 	const auto change = [&](const std::string& from, const std::string& to, Result reason = Result::Untrusted) {
 		Reject(reason, [&] { FindCandidate(base, [&](const std::wstring& path) {
 			auto data = fetch(path);

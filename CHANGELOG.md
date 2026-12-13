@@ -4,6 +4,7 @@
 
 **13 December 2026 — source candidate, not a signed release**
 
+- `fix(updates)`: recognise an additional successful scheduled CodeQL run without substituting it for the required owner scan. Continue blocking incomplete, failed and unrecognised checks.
 - `fix(monitor)`: keep the four-day count buffers off the Windows thread stack. A checkpoint allocation failure leaves counting active in memory.
 - `feat(monitor)`: show the rolling 24-hour pager count, yesterday's total and its change from the previous local day. Keep minute counts across restarts and flag partial or estimated periods.
 - `feat(paging)`: replace verified delivered fragments with complete text, including mixed FLEX and numbered pages. Retain incomplete warnings by default and add **View > Show incomplete message warnings** for the panes and reader.

@@ -6,6 +6,16 @@ This record must be refreshed from official upstream release and security
 pages before each PDW release. A newer version is not adopted until it passes
 the complete Win32 and x64 gates and preserves legacy support.
 
+## 13 December 2026 supplemental CodeQL check
+
+The GitHub API reported a `Scheduled` CodeQL run in addition to a successful
+owner push and its CodeQL run on the same revision. The supplemental check
+requires the pinned scan workflow, path, event, repository, branch and commit,
+and GitHub Advanced Security bot ID `62310815` as both actor and trigger.
+It must succeed but cannot authorise an update. Owner identities, uniqueness,
+build workflow hash, package digest and install checks are unchanged. No new
+dependency, network origin or delivery channel is involved.
+
 ## 13 December 2026 pager display and counts
 
 No new supplier, driver, network, runtime or public API. The same-day review

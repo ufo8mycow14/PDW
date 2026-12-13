@@ -6,6 +6,15 @@ The scope is the maintained source index, not build outputs, unrelated local
 analysis scripts, recordings, installed profiles or historical release trees.
 The first review below predates the native monitor and receiver changes.
 
+### Scheduled scan on an already checked revision
+
+The preceding update worker rejected the additional GitHub scheduled scan
+with result 4 before downloading anything. Reproduced with the public build
+verification command and a synthetic `github-updates` test. The fixture now
+requires an owner scan, a distinct owner build and successful completion of
+the extra check. Negative cases include a different actor or trigger, failed
+or pending scan, mismatched repository, branch or commit and renamed run.
+
 ### Completed pager counts and delivered-page correction
 
 The original marker test failed on `1 of 3 parts`. The regression now mixes

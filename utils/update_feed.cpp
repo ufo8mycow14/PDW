@@ -18,6 +18,7 @@ constexpr uint64_t repository = 1329372675;
 constexpr uint64_t owner = 301272714;
 constexpr uint64_t buildWorkflow = 330800294;
 constexpr uint64_t scanWorkflow = 330847327;
+constexpr uint64_t scheduledScanBot = 62310815;
 
 void Require(bool valid, Result error = Result::Untrusted)
 {
@@ -83,11 +84,16 @@ uint64_t BuildFor(const Fetch& fetch, const std::wstring& head)
 		if (workflow != buildWorkflow && workflow != scanWorkflow) continue;
 		const bool isBuild = workflow == buildWorkflow;
 		if (run.GetNamedString(L"event") != (isBuild ? L"push" : L"dynamic")) continue;
+		const auto actor = Number(run.GetNamedObject(L"actor"));
+		const auto trigger = Number(run.GetNamedObject(L"triggering_actor"));
+		const bool supplemental = !isBuild && actor == scheduledScanBot && trigger == scheduledScanBot &&
+			run.GetNamedString(L"name") == L"Scheduled";
 		Require(run.GetNamedString(L"path") == (isBuild ? L".github/workflows/build.yml" : L"dynamic/github-code-scanning/codeql") &&
 			run.GetNamedString(L"head_branch") == L"master" && run.GetNamedString(L"head_sha") == head &&
 			Number(run.GetNamedObject(L"repository")) == repository && Number(run.GetNamedObject(L"head_repository")) == repository &&
-			Number(run.GetNamedObject(L"actor")) == owner && Number(run.GetNamedObject(L"triggering_actor")) == owner);
+			(supplemental || (actor == owner && trigger == owner)));
 		Require(run.GetNamedString(L"status") == L"completed" && run.GetNamedString(L"conclusion") == L"success", Result::Pending);
+		if (supplemental) continue;
 		auto& id = isBuild ? build : scan;
 		Require(!id);
 		id = Number(run);

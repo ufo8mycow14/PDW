@@ -79,7 +79,10 @@ This option trusts **unsigned** owner pushes to the configured repository,
 not arbitrary forks, pull requests, version strings or links. Keep PDW in a
 standard Windows session: Setup inherits the running account's privileges.
 The worker checks the current clean commit, forward ancestry, version, exact
-successful build and CodeQL runs and pinned workflow. It checks the public
+successful owner build and owner CodeQL run and pinned workflow. A separate
+scheduled CodeQL scan by GitHub Advanced Security must also finish successfully
+if present. It can never replace the owner scan or supply an installer. The
+worker checks the public
 artifact's digest and length supplied by GitHub independently of its download
 via nightly.link. A missing artifact, changed workflow, mismatch or redirect
 outside the allowed download path prevents installation. No account token,
