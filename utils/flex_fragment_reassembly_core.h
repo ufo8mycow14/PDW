@@ -34,6 +34,7 @@ struct PairEvidence
 	int frame = -1;
 	int check = -1;
 	int signature = -1;
+	unsigned long discontinuities = 0;
 };
 
 struct FragmentObservation
@@ -160,6 +161,7 @@ private:
 		Part start;
 		Part accepted[3];
 		Part pending[3];
+		Part wrappedEnd;
 
 		Slot();
 	};
@@ -203,6 +205,9 @@ private:
 	void BeginSlot(Slot& slot, const FragmentObservation& observation, const Slot::Part& start);
 	bool CheckCompletion(const FragmentObservation& observation, FragmentResult& result);
 	static bool VerifiedPair(const Slot::Part& start, const Slot::Part& end);
+	static bool SuspectWrappedEnd(const Slot& slot, const FragmentObservation& observation);
+	bool ConsistentCycle(const Slot& slot) const;
+	FragmentResult ObserveCycle(std::size_t slotIndex, const FragmentObservation& observation);
 	bool RememberCompletion(const Slot& slot);
 	FragmentResult AcceptAndDrain(std::size_t slotIndex,
 		const FragmentObservation& observation);

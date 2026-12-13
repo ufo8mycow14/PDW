@@ -23,7 +23,10 @@ flowchart TD
     Input[Decoded observation] --> Header{Eligible FLEX chain?}
     Header -->|No| Text{Explicit text marker?}
     Header -->|Yes| Buffer[Bounded FLEX buffer]
-    Buffer -->|Complete| Text
+    Buffer -->|Undisputed completion| Text
+    Buffer -->|Disputed final zero| Cycle[Wait up to 12 seconds for a late cycle]
+    Cycle -->|All five pieces verified| Text
+    Cycle -->|Timeout, reset or conflict| Incomplete
     Buffer -->|Gap on flush| Incomplete[Incomplete text]
     Text -->|Yes| Parts[Numbered parts by recipient and protocol]
     Text -->|No| Normal[Ordinary or joined text]
@@ -46,6 +49,35 @@ message. After a chain completes, its capcode/message-number/message-type
 identity is quarantined for the retention window. A trailing fragment, a
 change in rendering colors or a changed payload alone cannot reopen it. The
 identity becomes freely reusable after the window expires.
+
+## When zero repeats after a gap
+
+A start followed by a final `0` can be a complete pair. It can also be the
+outside pieces of `start, 0, 1, 2, final 0`. The old decoder could join just
+the outside pieces and suppress later retransmissions as duplicates. A
+fragment checksum alone cannot tell these situations apart.
+
+PDW checks this specific case for verified short-address FLEX-1600 alpha
+messages. Both pieces need matching fragment checks and an intact layout.
+The start must carry a nonzero whole-message checksum. A pair that passes
+that check still completes immediately. The extra hold requires **both** a
+frame-number discontinuity and a failed short-pair sum. The first final zero
+must be four to six frame positions after the start, within 12 seconds, with
+no earlier accepted continuation. This limits the search to one possible
+turn of the three repeating positions. Other pairs retain their usual path.
+
+The ending stays separate for at most 12 seconds from its first arrival.
+Repeated copies do not extend that deadline. PDW needs one checked continuation
+in each position, for the same recipient, type and message number. The five
+frame positions must be distinct. Late pieces must arrive within the next
+four positions without another discontinuity. Only a complete, untruncated
+message passing the whole-message check can be joined. A disputed prefix
+cannot help repair another word or supply a missing header. A timeout,
+conflict or reset releases the held pieces as incomplete. No text is invented.
+
+The sums can collide. This rule does not diagnose why a frame was absent,
+recover a never-repeated transmission or cover every possible reorder. See
+the [synthetic comparison](REPOSITORY_AUDIT.md#late-fragment-cycle).
 
 ## When the same number is used again
 

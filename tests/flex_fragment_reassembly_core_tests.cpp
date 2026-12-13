@@ -1,5 +1,7 @@
 #include "flex_fragment_reassembly_core.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -45,11 +47,172 @@ namespace
 		observation.length = text.size();
 		return reassembler.Observe(observation);
 	}
+
+	pdw::flex::FragmentObservation CyclePart(unsigned position, unsigned offset, int firstFrame = 1917)
+	{
+		static const unsigned char letters[] = "ABCDE";
+		static const std::uint8_t colors[] = {2, 4, 6, 8, 10};
+		pdw::flex::FragmentObservation observation;
+		observation.address = 53010;
+		observation.messageNumber = 23;
+		observation.messageType = 5;
+		observation.fragmentNumber = position ? (position - 1) % 3 : 3;
+		observation.continuation = position != 4;
+		observation.observedAtMs = 10000 + 1875 * offset;
+		observation.text = letters + position;
+		observation.length = 1;
+		observation.colors = colors + position;
+		observation.displayTime = std::to_string(observation.observedAtMs);
+		observation.evidence.frame = (firstFrame + offset) % 1920;
+		observation.evidence.discontinuities = offset ? 12 : 11;
+		observation.evidence.check = 50 + position;
+		observation.evidence.signature = position ? -1 : 48;
+		observation.alphaSum = (letters[position] + (position ? 0 : 48)) & 127;
+		return observation;
+	}
+
+	void CheckCycleLimits()
+	{
+		using namespace pdw::flex;
+		for (int control = 0; control < 8; ++control)
+		{
+			FragmentReassembler receiver;
+			auto start = CyclePart(0, 0);
+			auto end = CyclePart(4, 4);
+			switch (control)
+			{
+			case 0: start.evidence.signature = 121; start.alphaSum = 58; break;
+			case 1: end.evidence.discontinuities = start.evidence.discontinuities; break;
+			case 2: end = CyclePart(4, 3); break;
+			case 3: end = CyclePart(4, 7); break;
+			case 4: start.evidence.signature = 0; break;
+			case 5: end.evidence.frame = -1; break;
+			case 6: start.alphaSum = -1; break;
+			case 7: end.evidence.check = -1; break;
+			}
+			receiver.Observe(start);
+			const auto pair = receiver.Observe(end);
+			Expect(pair.assembled && pair.text == "AE", "ordinary pairs retain the legacy delivery path");
+		}
+		for (int control = 0; control < 9; ++control)
+		{
+			FragmentReassembler receiver;
+			receiver.Observe(CyclePart(0, 0));
+			receiver.Observe(CyclePart(4, 4));
+			receiver.Observe(CyclePart(1, 5));
+			receiver.Observe(CyclePart(2, 6));
+			auto last = CyclePart(3, 7);
+			switch (control)
+			{
+			case 0: ++last.alphaSum; break;
+			case 1: last.alphaSum = -1; break;
+			case 2: last.evidence.check = -1; break;
+			case 3: last.evidence.frame = -1; break;
+			case 4: last.evidence.frame = CyclePart(2, 6).evidence.frame; break;
+			case 5: last = CyclePart(3, 9); break;
+			case 6: ++last.evidence.discontinuities; break;
+			case 7: last.observedAtMs = 12000; break;
+			case 8: last.evidence.frame = 1919; break;
+			}
+			const auto rejected = receiver.Observe(last);
+			Expect(!rejected.assembled && rejected.heldInBuffer && rejected.status == FRAGMENT_CONFLICT &&
+				rejected.evicted.size() == 5 && !receiver.ActiveCount(), "invalid wrapped evidence cannot certify a join");
+			std::string released;
+			for (const auto& piece : rejected.evicted)
+			{
+				Expect(piece.isPartialFlush && !piece.assembled, "each unverified piece stays incomplete");
+				released += piece.text;
+			}
+			Expect(released == "ABCDE", "a disputed assembly retains all five original fragments once");
+		}
+		FragmentReassembler missing;
+		missing.Observe(CyclePart(0, 0));
+		missing.Observe(CyclePart(4, 4));
+		missing.Observe(CyclePart(2, 5));
+		Expect(missing.Observe(CyclePart(2, 6)).status == FRAGMENT_DUPLICATE && missing.DrainExpired(29500).empty(),
+			"a repeat does not fill a different position");
+		const auto stale = missing.DrainExpired(29501);
+		Expect(stale.size() == 3 && stale[0].release == ReleaseCause::Gap && stale[0].text == "A" &&
+			stale[1].text == "C" && stale[2].text == "E" && !missing.ActiveCount(),
+			"the deadline stays anchored to the ending and a missing middle is never invented");
+		FragmentReassembler reset;
+		reset.Observe(CyclePart(0, 0));
+		reset.Observe(CyclePart(4, 4));
+		auto different = CyclePart(1, 5);
+		++different.address;
+		reset.Observe(different);
+		const auto cleared = reset.DrainAll();
+		Expect(cleared.size() == 3 && cleared[1].text == "E" && cleared[1].release == ReleaseCause::Reset &&
+			cleared[2].text == "B" && !reset.ActiveCount(), "different recipients stay separate across a reset");
+		FragmentReassembler bounded(1, FragmentWindowMs, 4);
+		bounded.Observe(CyclePart(0, 0));
+		bounded.Observe(CyclePart(4, 4));
+		bounded.Observe(CyclePart(1, 5));
+		bounded.Observe(CyclePart(2, 6));
+		const auto oversized = bounded.Observe(CyclePart(3, 7));
+		Expect(!oversized.assembled && oversized.evicted.size() == 5, "oversize cycles cannot certify truncated text");
+		FragmentReassembler conflict;
+		conflict.Observe(CyclePart(0, 0));
+		conflict.Observe(CyclePart(4, 4));
+		conflict.Observe(CyclePart(1, 5));
+		auto competing = CyclePart(1, 6);
+		++competing.evidence.check;
+		const auto disputed = conflict.Observe(competing);
+		Expect(disputed.status == FRAGMENT_CONFLICT && !disputed.heldInBuffer && disputed.evicted.size() == 3 &&
+			!conflict.ActiveCount(), "a competing check cannot replace a buffered fragment with identical visible text");
+	}
+
+	void CheckDelayedCycle()
+	{
+		using namespace pdw::flex;
+		std::array<unsigned, 3> order = {1, 2, 3};
+		do
+		{
+			FragmentReassembler receiver;
+			receiver.Observe(CyclePart(0, 0));
+			const auto early = receiver.Observe(CyclePart(4, 4));
+			Expect(early.heldInBuffer && !early.assembled && early.evicted.empty(),
+				"an ending across a lost cycle cannot complete a shorter message with the wrong sum");
+			unsigned number = 0, position = 0;
+			Expect(receiver.VerifiedPrefix(53010, 23, 5, 0, 18000) < 0 &&
+				!receiver.FindSingleActiveChainForAddress(53010, 5, 18000, number, position),
+				"a disputed cycle cannot supply missing header or body evidence");
+			Expect(receiver.Observe(CyclePart(4, 4)).status == FRAGMENT_DUPLICATE,
+				"the same early ending is not a second piece");
+			for (unsigned index = 0; index < 3; ++index)
+			{
+				const auto result = receiver.Observe(CyclePart(order[index], index + 5));
+				Expect(result.evicted.empty() && result.assembled == (index == 2),
+					"all three verified continuation positions are needed in every arrival order");
+				if (result.assembled)
+					Expect(result.text == "ABCDE" && result.displayTime == "10000" &&
+						result.colors == std::vector<std::uint8_t>({2, 4, 6, 8, 10}),
+						"wrapped recovery preserves exact order, colour and the original start");
+			}
+			Expect(receiver.Observe(CyclePart(4, 8)).status == FRAGMENT_DUPLICATE && !receiver.ActiveCount(),
+				"the transmitted final copy stays suppressed after recovery");
+		} while (std::next_permutation(order.begin(), order.end()));
+
+		for (bool reverse : {false, true})
+		{
+			FragmentReassembler receiver;
+			receiver.Observe(CyclePart(0, 0));
+			receiver.Observe(CyclePart(reverse ? 3 : 2, 2));
+			receiver.Observe(CyclePart(reverse ? 2 : 3, 3));
+			const auto held = receiver.Observe(CyclePart(4, 4));
+			Expect(held.heldInBuffer && held.evicted.empty() && !held.assembled,
+				"a final zero does not eject pending one and two");
+			const auto joined = receiver.Observe(CyclePart(1, 5));
+			Expect(joined.assembled && joined.text == "ABCDE", "the missing zero can arrive last");
+		}
+	}
 }
 
 int main()
 {
 	using namespace pdw::flex;
+	CheckDelayedCycle();
+	CheckCycleLimits();
 
 	Expect(!pdw::flex::ShouldHoldOriginalFragment(FRAGMENT_STANDALONE),
 		"standalone FLEX messages retain the direct display path");

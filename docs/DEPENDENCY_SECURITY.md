@@ -6,6 +6,15 @@ This record must be refreshed from official upstream release and security
 pages before each PDW release. A newer version is not adopted until it passes
 the complete Win32 and x64 gates and preserves legacy support.
 
+## 13 December 2026 late-cycle follow-up
+
+One extra ending per existing FLEX slot, no new queue, service, dependency,
+driver or setting. The recovery uses the existing verified frame and fragment
+checks and a numeric discontinuity counter. Checksums are not authentication.
+An incomplete chain cannot provide repair evidence. No additional traffic or
+identifiers leave the decoder. The operator-managed integration and supplier
+checks below still apply; no ODBC driver is bundled or installed.
+
 ## 13 December 2026 address-boundary follow-up
 
 Rechecked the official releases and advisory listings linked below. Retain

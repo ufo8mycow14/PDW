@@ -46,6 +46,30 @@ parity, wrong timing, excess damage, disabled mode, invalid block or reset.
 before using dynamic control handles. Neither change adds an endpoint or
 requires a new service. The release package still requires a clean checkout.
 
+### Late fragment cycle
+
+An isolated mock-receiver replay gave the Win32 and x64 packages at `38f91aa`
+39 checksum-matched fragments, six frame-number discontinuities and no queue
+drops. Only four of eight messages were exact. Two starts were flushed with
+their endings while the other pieces appeared separately. Two more shortened
+pairs were counted as complete, suppressing later copies. Counting accepted
+rows or passing fragment checks would have missed this error.
+
+The four controls used a normal five-part message, an intact two-part message
+across a gap, an intact five-part message across a gap and a reordered middle.
+The four disputed cases used part indices `0,2,3,4,1`, `0,3,2,4,1`,
+`0,4,1,2,3` and `0,4,0,1,2,3,4`, where index zero is the start. Each final
+piece first appeared four frame positions after its start. Both developer
+targets then returned all eight exact messages in order, with no extras,
+incomplete rows, checksum failures or drops. This is an intentionally selected
+regression, not a field success rate.
+
+`flex-fragment-reassembly` failed before the change on the false short join.
+It covers all six permutations of the missing cycle, two pre-buffered orders,
+frame rollover, identity isolation, byte and colour order, duplicate suppression,
+timeout, reset, size limits and conflicting evidence. The [hold rules](FLEX_FRAGMENTS.md#when-zero-repeats-after-a-gap)
+are independent of inter-message replay suppression.
+
 ### Outbox restart under load
 
 GitHub's x64 test for `0fa4a88` failed at the assertion that a completed

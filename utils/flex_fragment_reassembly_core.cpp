@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace pdw
 {
@@ -12,6 +13,18 @@ namespace
 {
 	const std::size_t kNoSlot = (std::numeric_limits<std::size_t>::max)();
 	constexpr std::uint64_t RecheckWindowMs = 4000;
+	constexpr std::uint64_t CycleWindowMs = 12000;
+
+	bool VerifiedPart(const PairEvidence& evidence, int sum)
+	{
+		return evidence.frame >= 0 && evidence.frame < 1920 && evidence.check >= 0 &&
+			evidence.check < 1024 && sum >= 0 && sum < 128;
+	}
+
+	int FrameDistance(const PairEvidence& start, const PairEvidence& end)
+	{
+		return (end.frame + 1920 - start.frame) % 1920;
+	}
 }
 
 FragmentObservation::FragmentObservation()
@@ -133,7 +146,9 @@ FragmentResult FragmentReassembler::Observe(const FragmentObservation& observati
 		Slot& slot = slots_[slotIndex];
 		if (slot.active && slot.hasStart)
 		{
-			if (Matches(slot.start, observation))
+			if (Matches(slot.start, observation) && (!slot.wrappedEnd.present ||
+				(slot.start.evidence.signature == observation.evidence.signature &&
+				 slot.start.evidence.check == observation.evidence.check)))
 			{
 				result.status = FRAGMENT_DUPLICATE;
 				result.heldInBuffer = true;
@@ -183,6 +198,7 @@ FragmentResult FragmentReassembler::Observe(const FragmentObservation& observati
 	// If no exact messageNumber match exists and this is an initial continuation
 	// (F=0), check whether a recent damaged-header candidate start is waiting for
 	// this exact (address, messageType) and adopt its messageNumber.
+	const bool exactIdentity = slotIndex != kNoSlot;
 	if (slotIndex == kNoSlot && observation.fragmentNumber == 0)
 	{
 		const std::size_t tentativeIdx = FindTentativeStartForAddress(
@@ -220,6 +236,12 @@ FragmentResult FragmentReassembler::Observe(const FragmentObservation& observati
 	}
 
 	Slot& slot = slots_[slotIndex];
+	if (slot.wrappedEnd.present || (exactIdentity && SuspectWrappedEnd(slot, observation)))
+	{
+		FragmentResult cycle = ObserveCycle(slotIndex, observation);
+		cycle.evicted.insert(cycle.evicted.begin(), evicted.begin(), evicted.end());
+		return cycle;
+	}
 	if (Matches(slot.pending[observation.fragmentNumber], observation))
 	{
 		result.status = FRAGMENT_DUPLICATE;
@@ -324,6 +346,7 @@ bool FragmentReassembler::FindSingleActiveChainForAddress(std::uint32_t address,
 		const Slot& slot = slots_[index];
 		if (!slot.active || slot.tentativeDamagedStart || !slot.hasStart) continue;
 		if (slot.address != address || slot.messageType != messageType) continue;
+		if (slot.wrappedEnd.present) return false;
 		const std::uint64_t limit = slot.customTimeoutMs ? slot.customTimeoutMs : timeoutMs_;
 		if (nowMs >= slot.observedAtMs && nowMs - slot.observedAtMs > limit) continue;
 		if (foundIndex != kNoSlot) return false; // ambiguous interleaved chains
@@ -437,6 +460,11 @@ void FragmentReassembler::FlushSlotInto(std::size_t index,
 			flushed.push_back(MakePartFlushResult(slot.pending[f]));
 			flushed.back().release = cause;
 		}
+	}
+	if (slot.wrappedEnd.present)
+	{
+		flushed.push_back(MakePartFlushResult(slot.wrappedEnd));
+		flushed.back().release = cause;
 	}
 	Clear(index);
 }
@@ -570,7 +598,7 @@ bool FragmentReassembler::Matches(const Slot::Part& part,
 bool FragmentReassembler::HasPendingParts(const Slot& slot)
 {
 	return slot.pending[0].present || slot.pending[1].present ||
-		slot.pending[2].present;
+		slot.pending[2].present || slot.wrappedEnd.present;
 }
 
 bool FragmentReassembler::WasAccepted(const Slot& slot,
@@ -609,6 +637,100 @@ bool FragmentReassembler::VerifiedPair(const Slot::Part& start, const Slot::Part
 		end.observedAtMs >= start.observedAtMs && end.observedAtMs - start.observedAtMs <= RecheckWindowMs &&
 		start.evidence.check >= 0 && end.evidence.check >= 0 && start.evidence.signature > 0 &&
 		start.alphaSum >= 0 && end.alphaSum >= 0 && start.alphaSum + end.alphaSum == 127;
+}
+
+bool FragmentReassembler::SuspectWrappedEnd(const Slot& slot, const FragmentObservation& observation)
+{
+	const auto& start = slot.start;
+	if (observation.continuation || observation.fragmentNumber || !slot.hasStart ||
+		slot.truncated || slot.accepted[0].present || start.text.empty() || !observation.length ||
+		!VerifiedPart(start.evidence, start.alphaSum) || !VerifiedPart(observation.evidence, observation.alphaSum) ||
+		start.evidence.signature <= 0 || start.evidence.signature > 127 ||
+		start.evidence.discontinuities == observation.evidence.discontinuities ||
+		start.alphaSum + observation.alphaSum == 127 || observation.observedAtMs < start.observedAtMs ||
+		observation.observedAtMs - start.observedAtMs > CycleWindowMs) return false;
+	const int distance = FrameDistance(start.evidence, observation.evidence);
+	return distance >= 4 && distance < 7;
+}
+
+bool FragmentReassembler::ConsistentCycle(const Slot& slot) const
+{
+	const auto& start = slot.start;
+	const auto& end = slot.wrappedEnd;
+	const int last = FrameDistance(start.evidence, end.evidence);
+	if (last < 4 || last >= 7) return false;
+	unsigned frames = 1u | (1u << last);
+	std::size_t remaining = maximumBytes_ - slot.text.size();
+	if (end.text.size() > remaining) return false;
+	remaining -= end.text.size();
+	int sum = start.alphaSum + end.alphaSum;
+	bool complete = true;
+	for (const auto& part : slot.pending)
+	{
+		if (!part.present)
+		{
+			complete = false;
+			continue;
+		}
+		if (!part.continuation || part.text.empty() || part.text.size() > remaining ||
+			!VerifiedPart(part.evidence, part.alphaSum) || part.observedAtMs < start.observedAtMs) return false;
+		const int distance = FrameDistance(start.evidence, part.evidence);
+		if (distance > last + 4 || (frames & (1u << distance)) ||
+			(distance < last && part.observedAtMs > end.observedAtMs) ||
+			(distance > last && (part.observedAtMs < end.observedAtMs ||
+				part.evidence.discontinuities != end.evidence.discontinuities))) return false;
+		frames |= 1u << distance;
+		remaining -= part.text.size();
+		sum += part.alphaSum;
+	}
+	return !complete || (sum & 127) == 127;
+}
+
+FragmentResult FragmentReassembler::ObserveCycle(std::size_t slotIndex, const FragmentObservation& observation)
+{
+	Slot& slot = slots_[slotIndex];
+	FragmentResult result;
+	auto& destination = observation.continuation ? slot.pending[observation.fragmentNumber] : slot.wrappedEnd;
+	if (destination.present)
+	{
+		if (Matches(destination, observation) && destination.evidence.check == observation.evidence.check)
+		{
+			result.heldInBuffer = true;
+			result.status = FRAGMENT_DUPLICATE;
+			return result;
+		}
+		FlushSlotInto(slotIndex, result.evicted);
+		result.status = FRAGMENT_CONFLICT;
+		return result;
+	}
+	destination = MakePart(observation);
+	result.heldInBuffer = true;
+	if (!observation.continuation)
+	{
+		slot.observedAtMs = observation.observedAtMs;
+		slot.customTimeoutMs = (std::min)(timeoutMs_, CycleWindowMs);
+	}
+	if (observation.observedAtMs < slot.observedAtMs || !ConsistentCycle(slot))
+	{
+		FlushSlotInto(slotIndex, result.evicted);
+		result.status = FRAGMENT_CONFLICT;
+		return result;
+	}
+	if (!slot.pending[0].present || !slot.pending[1].present || !slot.pending[2].present)
+	{
+		result.status = FRAGMENT_BUFFERED_OUT_OF_ORDER;
+		return result;
+	}
+	for (auto& part : slot.pending)
+	{
+		Append(slot, part);
+		slot.accepted[part.fragmentNumber] = std::move(part);
+		part = Slot::Part();
+	}
+	Append(slot, slot.wrappedEnd);
+	slot.wrappedEnd = Slot::Part();
+	slot.observedAtMs = observation.observedAtMs;
+	return Complete(slotIndex);
 }
 
 bool FragmentReassembler::CheckCompletion(const FragmentObservation& observation, FragmentResult& result)

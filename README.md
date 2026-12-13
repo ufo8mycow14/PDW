@@ -78,6 +78,10 @@ To join FLEX headers, open **Settings > Display > View and columns** and enable
 `Part 1 of 2` or `Part: [1/2]` is handled independently. A missing part cannot be recreated from
 the other recipient's copy. [Timing, limits and troubleshooting](docs/FLEX_FRAGMENTS.md).
 
+After a frame gap, a five-part message can look like a two-part one. For a
+[disputed ending](docs/FLEX_FRAGMENTS.md#when-zero-repeats-after-a-gap), PDW waits
+up to 12 seconds for the missing pieces. A verified pair still appears immediately.
+
 **View > Reception details** separates recovered adjacent frames from recovered
 bursts. The next line shows how many adjacent recoveries also needed frame
 information correction. **Block headers** counts damaged headers and the subset recovered

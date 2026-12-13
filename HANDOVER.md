@@ -1,5 +1,15 @@
 # PDW v6.0.0 2026 Release handover
 
+## Late fragment cycle — 13 December 2026
+
+`38f91aa` passed the GitHub build and CodeQL workflows and installed through
+the daily updater. Three four-minute checks on that installation recorded
+no incomplete rows or dropped capture blocks. That does **not** rule out a
+shortened join. A subsequent [synthetic replay](docs/REPOSITORY_AUDIT.md#late-fragment-cycle)
+reproduced one even with all fragment checks passing. Compare complete text
+and order, not only counters. The fix requires no change to tuning, filters
+or operator profiles. Keep the physical reference comparison separate.
+
 ## Outbox regression — 13 December 2026
 
 The first GitHub run for `0fa4a88` failed `gateway-outbox` on x64. Do not

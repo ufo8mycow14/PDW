@@ -4,6 +4,8 @@
 
 **13 December 2026 — source candidate, not a signed release**
 
+- `fix(flex)`: prevent a repeated zero ending from closing a shortened message after a frame gap. Rejoin a late three-part cycle only when all five pieces and the whole-message check agree.
+- `test(flex)`: cover every late-cycle arrival order, counter rollover, partial release, timeout, conflicting copies and ordinary two-part traffic.
 - `test(outbox)`: synchronise the stalled writer and wait for its actual exit before restart. Verify committed sequences, 16 queued events and 85 overflows rather than relying on delays. Production timeouts are unchanged.
 - `fix(flex)`: recover standalone text when a rival address layout requires a failed control checksum. Require an undamaged remainder, valid vector and matching K and S. Never infer a missing fragment.
 - `test(flex)`: add a second 79,360-case layout matrix, including controls where the competing address remains plausible.

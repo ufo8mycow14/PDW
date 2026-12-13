@@ -678,6 +678,7 @@ void FLEX::showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recove
 							!correctedTwice[vb] && pdw::flex::ValidControlWord(frame[vb]))
 						{
 							observation.evidence.frame = flexContinuity.VerifiedOrdinal();
+							observation.evidence.discontinuities = pdw::flex::Reception().discontinuities.load();
 							if (iFragmentNumber == 3) observation.evidence.signature = static_cast<int>(frame[w1] & 127);
 						}
 					}
