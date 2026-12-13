@@ -4,7 +4,9 @@
 #include <cstring>
 #include <ctime>
 #include <limits>
+#include <memory>
 #include <mutex>
+#include <new>
 
 namespace pdw { namespace pagers {
 namespace {
@@ -76,6 +78,7 @@ namespace {
 	}
 
 	std::mutex guard;
+	std::mutex refreshGuard;
 	Ledger ledger;
 	std::string path;
 	bool dirty = false, saved = true;
@@ -144,10 +147,12 @@ Totals Ledger::Read(const TIME_ZONE_INFORMATION& zone) const
 
 bool Ledger::Load(const std::string& location, Minute now)
 {
+	const std::unique_ptr<File> buffer(new (std::nothrow) File);
+	if (!buffer) return false;
+	auto& file = *buffer;
 	HANDLE input = CreateFileA(location.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
 		FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 	if (input == INVALID_HANDLE_VALUE) return false;
-	File file;
 	DWORD bytes = 0;
 	LARGE_INTEGER length{};
 	const bool read = GetFileSizeEx(input, &length) && length.QuadPart == sizeof(file) &&
@@ -162,7 +167,9 @@ bool Ledger::Load(const std::string& location, Minute now)
 
 bool Ledger::Save(const std::string& location) const
 {
-	File file;
+	const std::unique_ptr<File> buffer(new (std::nothrow) File);
+	if (!buffer) return false;
+	auto& file = *buffer;
 	const DWORD attributes = GetFileAttributesA(location.c_str());
 	const bool replacing = attributes != INVALID_FILE_ATTRIBUTES;
 	if (!replacing && GetLastError() != ERROR_FILE_NOT_FOUND) return false;
@@ -233,7 +240,8 @@ void Record()
 Totals Refresh(bool closing)
 {
 	if (path.empty()) return {};
-	Ledger snapshot;
+	std::lock_guard<std::mutex> refreshLock(refreshGuard);
+	static Ledger snapshot;
 	bool persist = false;
 	{
 		std::lock_guard<std::mutex> lock(guard);

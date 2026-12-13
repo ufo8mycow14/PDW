@@ -4,6 +4,8 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <memory>
+#include <stdexcept>
 
 namespace {
 	using namespace pdw::pagers;
@@ -17,7 +19,8 @@ namespace {
 	void CheckClock()
 	{
 		TIME_ZONE_INFORMATION utc{};
-		Ledger ledger;
+		const auto storage = std::make_unique<Ledger>();
+		auto& ledger = *storage;
 		constexpr Minute today = 20000 * Day;
 		ledger.Start(today, {});
 		ledger.Record(today);
@@ -68,7 +71,8 @@ namespace {
 			Check(SystemTimeToFileTime(&date, &stamp) != 0, "fixture date");
 			const Minute now = static_cast<Minute>((((static_cast<ULONGLONG>(stamp.dwHighDateTime) << 32) |
 				stamp.dwLowDateTime) - 116444736000000000ULL) / 600000000ULL);
-			Ledger ledger;
+			const auto storage = std::make_unique<Ledger>();
+			auto& ledger = *storage;
 			ledger.Start(now - Capacity, {});
 			for (Minute minute = now - Capacity; minute <= now; ++minute) ledger.Record(minute);
 			const auto totals = ledger.Read(zone);
@@ -80,7 +84,8 @@ namespace {
 	void CheckModel()
 	{
 		TIME_ZONE_INFORMATION zone{};
-		Ledger ledger;
+		const auto storage = std::make_unique<Ledger>();
+		auto& ledger = *storage;
 		Minute now = 20000 * Day;
 		ledger.Start(now - 3 * Day, {});
 		std::vector<Minute> events;
@@ -107,14 +112,14 @@ namespace {
 		Check(GetTempPathA(MAX_PATH, directory) && GetTempFileNameA(directory, "pgt", 0, path), "test file");
 		Check(!ledger.Save(path) && DeleteFileA(path), "do not replace a file owned by another application");
 		Check(ledger.Save(path) && ledger.Save(path), "atomic create and update");
-		Ledger next;
-		Check(next.Load(path, now) && ledger.counts == next.counts && ledger.first == next.first, "restart retains counts");
-		Check(!next.Load(path, now - 1), "reject future checkpoint");
+		const auto next = std::make_unique<Ledger>();
+		Check(next->Load(path, now) && ledger.counts == next->counts && ledger.first == next->first, "restart retains counts");
+		Check(!next->Load(path, now - 1), "reject future checkpoint");
 		FILE* output = nullptr;
-		Check(!fopen_s(&output, path, "r+b") && output, "open synthetic checkpoint");
-		Check(std::fseek(output, 100, SEEK_SET) == 0 && std::fputc(254, output) != EOF && std::fclose(output) == 0,
-			"alter synthetic count");
-		Check(!next.Load(path, now) && DeleteFileA(path), "corrupt checkpoint is not a baseline");
+		if (fopen_s(&output, path, "r+b") || !output) throw std::runtime_error("open synthetic checkpoint");
+		const bool changed = std::fseek(output, 100, SEEK_SET) == 0 && std::fputc(254, output) != EOF;
+		Check(std::fclose(output) == 0 && changed, "alter synthetic count");
+		Check(!next->Load(path, now) && DeleteFileA(path), "corrupt checkpoint is not a baseline");
 	}
 }
 
