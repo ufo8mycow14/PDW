@@ -517,8 +517,8 @@ void MOBITEX::barfrog()
 
 				if (GetNeighbourChannels())	// true if the channellist has been received correctly
 				{
-					strcpy(mb_msg_buf, szNeighbourList);
-					nCharacters=strlen(mb_msg_buf);
+					_snprintf_s(mb_msg_buf, sizeof(mb_msg_buf), _TRUNCATE, "%s", szNeighbourList);
+					nCharacters=static_cast<int>(strlen(mb_msg_buf));
 				}
 			}
 			else if (block[3] == 15)
@@ -555,7 +555,7 @@ void MOBITEX::barfrog()
 				{
 					if (GetSlaveChannels())	// Will return true if the channellist
 					{						// has been received correctly
-						strcpy(mb_msg_buf, szNeighbourList);	// Put the neighbourlist
+						_snprintf_s(mb_msg_buf, sizeof(mb_msg_buf), _TRUNCATE, "%s", szNeighbourList);	// Put the neighbourlist
 					}											// in the messagebuffer
 				}
 				nCharacters=strlen(mb_msg_buf);
@@ -609,6 +609,14 @@ void MOBITEX::barfrog()
 
 			break;
 		}
+	}
+	else if (bPrimaryBlock)
+	{
+		LINK_CONTROL_INFO.Destination = 0;
+		LINK_CONTROL_INFO.FrameID = 0;
+		LINK_CONTROL_INFO.SeqNumber = 0;
+		LINK_CONTROL_INFO.BlockLength = 0;
+		LINK_CONTROL_INFO.BytesLastBlock = 0;
 	}
 	return;
 }
@@ -793,9 +801,9 @@ void MOBITEX::frame_sync(int bit)
 
 					if (bitsync == 0xCCCC)
 					{
-						sprintf(szWindowText[3], "%d (base) - NetworkID: %04X - BaseID: %s%s", mb.bitrate, (cfs ? frsync : live_frsync), LINK_CONTROL_INFO.BaseID, szBaseIdName[0] ? szTmpIdName : "");
+						{ PdwWindowTitleGuard titleGuard; _snprintf_s(szWindowText[3], sizeof(szWindowText[3]), _TRUNCATE, "%d (base) - NetworkID: %04X - BaseID: %s%s", mb.bitrate, (cfs ? frsync : live_frsync), LINK_CONTROL_INFO.BaseID, szBaseIdName[0] ? szTmpIdName : ""); }
 					}
-					if (bitsync == 0x3333) sprintf(szWindowText[3], "%d (mobile)", mb.bitrate);
+					if (bitsync == 0x3333) { PdwWindowTitleGuard titleGuard; _snprintf_s(szWindowText[3], sizeof(szWindowText[3]), _TRUNCATE, "%d (mobile)", mb.bitrate); }
 
 					display_showmo(MODE_MOBITEX);
 				}
@@ -815,6 +823,11 @@ void MOBITEX::frame_sync(int bit)
 
 				MPAK_HEADER.Destination=0;
 				MPAK_HEADER.Sender=0;
+				LINK_CONTROL_INFO.Destination=0;
+				LINK_CONTROL_INFO.FrameID=0;
+				LINK_CONTROL_INFO.SeqNumber=0;
+				LINK_CONTROL_INFO.BlockLength=0;
+				LINK_CONTROL_INFO.BytesLastBlock=0;
 				bBadHeader=false;
 				bBadDestination=false;
 				bBadSender=false;
@@ -998,9 +1011,9 @@ void MOBITEX::GetFrameHeader(void)
 
 		if (bitsync == 0xCCCC)
 		{
-			sprintf(szWindowText[3], "%d (base) - NetworkID: %04X - BaseID: %s%s", mb.bitrate, (cfs ? frsync : live_frsync), LINK_CONTROL_INFO.BaseID, szBaseIdName[0] ? szTmpIdName : "");
+			{ PdwWindowTitleGuard titleGuard; _snprintf_s(szWindowText[3], sizeof(szWindowText[3]), _TRUNCATE, "%d (base) - NetworkID: %04X - BaseID: %s%s", mb.bitrate, (cfs ? frsync : live_frsync), LINK_CONTROL_INFO.BaseID, szBaseIdName[0] ? szTmpIdName : ""); }
 		}
-		if (bitsync == 0x3333) sprintf(szWindowText[3], "%d (mobile)", mb.bitrate);
+		if (bitsync == 0x3333) { PdwWindowTitleGuard titleGuard; _snprintf_s(szWindowText[3], sizeof(szWindowText[3]), _TRUNCATE, "%d (mobile)", mb.bitrate); }
 
 		display_showmo(MODE_MOBITEX);
 	}
@@ -1118,7 +1131,7 @@ bool MOBITEX::GetMpakHeader()
 	
 	MPAK_HEADER.MpakType		= (block[13] & 0x1F);		// Get MPAK-Type
 	MPAK_HEADER.MpakClass		= (block[13] & 0xC0) >> 6;	// Get MPAK-Class
-	MPAK_HEADER.AddressList		= (block[12] & 0x04) >> 3;	// Get Address List
+	MPAK_HEADER.AddressList		= (block[12] & 0x04) >> 2;	// Get Address List
 	MPAK_HEADER.HPID			=  block[17];				// Get Higher Protocol ID
 
 	if (blk_err[6] || blk_err[7] || blk_err[8])
@@ -1257,6 +1270,8 @@ bool MOBITEX::GetNeighbourChannels()
 		}
 	}
 
+	if (SWEEP.channels == 0) return(false);
+
 	if (count == (SWEEP.channels*2))
 	{
 		if (szBaseIdName[0]) sprintf(szNeighbourList, "[LIST OF NEIGHBOUR CHANNELS BaseID:%s - %s]»", LINK_CONTROL_INFO.BaseID, szBaseIdName);
@@ -1304,7 +1319,7 @@ bool MOBITEX::GetNeighbourChannels()
 			{
 				for (j=(int)strlen(szNeighbourList)-1; j>(int)strlen(szNeighbourList)-15; j--)
 				{
-					mb_msg_col[j] = COLOR_BITERRORS;
+					if (j >= 0 && j < MB_MSG_SIZE) mb_msg_col[j] = COLOR_BITERRORS;
 				}
 			}
 			if (neighbours[count] & 0x8000)
@@ -1315,7 +1330,7 @@ bool MOBITEX::GetNeighbourChannels()
 					pos = (int)(slash - szNeighbourList);
 					for (j=pos-2; j>pos-15; j--)
 					{
-						mb_msg_col[j] = COLOR_BITERRORS;
+						if (j >= 0 && j < MB_MSG_SIZE) mb_msg_col[j] = COLOR_BITERRORS;
 					}
 				}
 			}
@@ -1352,6 +1367,8 @@ bool MOBITEX::GetSlaveChannels()
 		}
 		fbi = (block[i] & 0xE0) >> 5;	// Get Frequency Band Information
 	}
+
+	if (block[7] <= 0) return(false);
 
 	if (count == (block[7] * 2))
 	{
@@ -1393,7 +1410,7 @@ bool MOBITEX::GetSlaveChannels()
 			{
 				for (j=(int)strlen(szNeighbourList)-1; j>(int)strlen(szNeighbourList)-15; j--)
 				{
-					mb_msg_col[j] = COLOR_BITERRORS;
+					if (j >= 0 && j < MB_MSG_SIZE) mb_msg_col[j] = COLOR_BITERRORS;
 				}
 			}
 			if (neighbours[count] & 0x8000)
@@ -1404,7 +1421,7 @@ bool MOBITEX::GetSlaveChannels()
 					pos = (int)(slash - szNeighbourList);
 					for (j=pos-2; j>pos-15; j--)
 					{
-						mb_msg_col[j] = COLOR_BITERRORS;
+						if (j >= 0 && j < MB_MSG_SIZE) mb_msg_col[j] = COLOR_BITERRORS;
 					}
 				}
 			}
@@ -1461,9 +1478,9 @@ void MOBITEX::frame1200(int bit)
 
 			if (bitsync == 0xCCCC)
 			{
-				sprintf(szWindowText[3], "%d (base) - NetworkID: %04X - BaseID: %s%s", mb.bitrate, live_frsync, LINK_CONTROL_INFO.BaseID, szBaseIdName[0] ? szTmpIdName : "");
+				{ PdwWindowTitleGuard titleGuard; _snprintf_s(szWindowText[3], sizeof(szWindowText[3]), _TRUNCATE, "%d (base) - NetworkID: %04X - BaseID: %s%s", mb.bitrate, live_frsync, LINK_CONTROL_INFO.BaseID, szBaseIdName[0] ? szTmpIdName : ""); }
 			}
-			if (bitsync == 0x3333) sprintf(szWindowText[3], "%d (mobile)", mb.bitrate);
+			if (bitsync == 0x3333) { PdwWindowTitleGuard titleGuard; _snprintf_s(szWindowText[3], sizeof(szWindowText[3]), _TRUNCATE, "%d (mobile)", mb.bitrate); }
 
 			display_showmo(MODE_MOBITEX);
 		}
@@ -1552,9 +1569,9 @@ void MOBITEX::frame1200(int bit)
 
 				if (bitsync == 0xCCCC)
 				{
-					sprintf(szWindowText[3], "%d (base) - NetworkID: %04X - BaseID: %s%s", mb.bitrate, (cfs ? frsync : live_frsync), LINK_CONTROL_INFO.BaseID, szBaseIdName[0] ? szTmpIdName : "");
+					{ PdwWindowTitleGuard titleGuard; _snprintf_s(szWindowText[3], sizeof(szWindowText[3]), _TRUNCATE, "%d (base) - NetworkID: %04X - BaseID: %s%s", mb.bitrate, (cfs ? frsync : live_frsync), LINK_CONTROL_INFO.BaseID, szBaseIdName[0] ? szTmpIdName : ""); }
 				}
-				if (bitsync == 0x3333) sprintf(szWindowText[3], "%d (mobile)", mb.bitrate);
+				if (bitsync == 0x3333) { PdwWindowTitleGuard titleGuard; _snprintf_s(szWindowText[3], sizeof(szWindowText[3]), _TRUNCATE, "%d (mobile)", mb.bitrate); }
 
 				display_showmo(MODE_MOBITEX);
 			}

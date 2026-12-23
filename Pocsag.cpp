@@ -219,9 +219,10 @@ void POCSAG::process_word(int fn2)
 		}
 		wordc++;
 
-		int restbits = (20*wordc) % REST_ALPHA_BITS_LEN;
-		int startbit = 21-restbits;
-		strncpy(szRestAlphaBits, &ob[startbit], restbits);
+		int restbits = (20 * wordc) % 7;
+		if (restbits < 0 || restbits > REST_ALPHA_BITS_LEN) restbits = 0;
+		int startbit = 21 - restbits;
+		strncpy(szRestAlphaBits, &ob[startbit], static_cast<size_t>(restbits));
 		szRestAlphaBits[restbits] = '\0';
 	}
 	else		// MSB bit = 0 means address
@@ -453,27 +454,27 @@ int POCSAG::GetMessageType()
 	{
 		if (((alp[i] > 122) && (alp[i] < 127)) || (alp[i] == 96))
 		{
-			nBadalp+=(100/nalp);	// {|}~ `
+			nBadalp += 100;		// {|}~ `
 		}
 		else if (((alp[i] > 90) && (alp[i] < 96)) || (alp[i] == 10))
 		{
-			nBadalp+=(50/nalp);		// [\]^_ || <linefeed>
+			nBadalp += 50;		// [\]^_ || <linefeed>
 		}
 		else if ((alp[i] > 57) && (alp[i] < 65))
 		{
-			nBadalp+=(50/nalp);		//:;<=>?@
+			nBadalp += 50;		//:;<=>?@
 		}
 		else if ((alp[i] > 34) && (alp[i] < 45))
 		{
-			nBadalp+=(50/nalp);		// #$%&'()*+,
+			nBadalp += 50;		// #$%&'()*+,
 	 	}
 		else if ((alp[i] > 32) && (alp[i] < 35))
 		{
-			nBadalp+=(10/nalp);		// !"
+			nBadalp += 10;		// !"
 	 	}
 		else if ((alp[i] < 32) || (alp[i] == 127))
 		{
-			nBadalp+=(1000/nalp);	// Non printable characters
+			nBadalp += 1000;	// Non printable characters
 		}
 	}
 	if ((nalp > 0) && (nBadalp >= 0))

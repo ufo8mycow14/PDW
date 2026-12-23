@@ -21,18 +21,30 @@ namespace
 	volatile LONG g_eventCounter = 0;
 }
 
+namespace
+{
+	std::string SanitizeAsciiFallback(const char* source)
+	{
+		std::string fallback;
+		if (!source) return fallback;
+		for (const unsigned char* cursor = reinterpret_cast<const unsigned char*>(source); *cursor; ++cursor)
+			fallback.push_back(*cursor < 0x80 ? static_cast<char>(*cursor) : '?');
+		return fallback;
+	}
+}
+
 std::string PdwTextToUtf8(const char* source)
 {
 	if (!source || !source[0]) return std::string();
 	const int wideLength = MultiByteToWideChar(1252, 0, source, -1, NULL, 0);
-	if (wideLength <= 1) return std::string(source);
+	if (wideLength <= 1) return SanitizeAsciiFallback(source);
 	std::vector<wchar_t> wide(static_cast<std::size_t>(wideLength));
-	if (!MultiByteToWideChar(1252, 0, source, -1, &wide[0], wideLength)) return std::string(source);
+	if (!MultiByteToWideChar(1252, 0, source, -1, &wide[0], wideLength)) return SanitizeAsciiFallback(source);
 	const int utf8Length = WideCharToMultiByte(CP_UTF8, 0, &wide[0], -1, NULL, 0, NULL, NULL);
 	if (utf8Length <= 1) return std::string();
 	std::vector<char> result(static_cast<std::size_t>(utf8Length));
 	if (!WideCharToMultiByte(CP_UTF8, 0, &wide[0], -1, &result[0], utf8Length, NULL, NULL))
-		return std::string(source);
+		return SanitizeAsciiFallback(source);
 	return std::string(&result[0]);
 }
 

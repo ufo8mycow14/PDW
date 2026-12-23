@@ -1,4 +1,5 @@
 #include "update_install.h"
+#include <cstring>
 #include <fstream>
 #include <vector>
 
@@ -13,17 +14,74 @@ bool PlainFile(const fs::path& path)
 	return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY));
 }
 
+std::string LowerAscii(std::string value)
+{
+	for (char& ch : value)
+		if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch + ('a' - 'A'));
+	return value;
+}
+
+bool EndsWith(const std::string& value, const char* suffix)
+{
+	const std::size_t length = std::strlen(suffix);
+	return value.size() >= length && value.compare(value.size() - length, length, suffix) == 0;
+}
+
+bool MutableRuntimeDirectory(const std::string& lowerRelative)
+{
+	static const char* const dirs[] = {
+		"logfiles/", "publishqueue/", "published/", "deadletter/", "backups/"
+	};
+	for (const char* dir : dirs)
+	{
+		const std::size_t len = std::strlen(dir);
+		if (lowerRelative.compare(0, len, dir) == 0 ||
+			(lowerRelative.size() + 1 == len && lowerRelative.compare(0, len - 1, dir, len - 1) == 0))
+			return true;
+	}
+	return false;
+}
+
+bool MutableRuntimeFile(const std::string& name)
+{
+	const std::string lower = LowerAscii(name);
+	if (MutableRuntimeDirectory(lower)) return true;
+	const std::size_t slash = lower.find_last_of('/');
+	const std::string base = slash == std::string::npos ? lower : lower.substr(slash + 1);
+	if (base.find("pdw-history.sqlite3") == 0 ||
+		base.find("pdw-gateway-outbox.sqlite3") == 0 ||
+		base.find("pdw-messages.sqlite3") == 0 ||
+		base.find("pdw-pager-counts") == 0)
+		return true;
+	static const char* const suffixes[] = {
+		".sqlite", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal",
+		".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal",
+		".db", ".db-wal", ".db-shm", ".db-journal",
+		".db3", ".db3-wal", ".db3-shm", ".db3-journal",
+		".log", ".bak", ".pdwbackup", ".pdwjob", ".pdwjob.tmp"
+	};
+	for (const char* suffix : suffixes)
+		if (EndsWith(base, suffix)) return true;
+	return false;
+}
+
+std::string GenericUtf8(const fs::path& relative)
+{
+	const auto encoded = relative.generic_u8string();
+	return std::string(encoded.begin(), encoded.end());
+}
+
 bool StaticFile(const std::string& name)
 {
-	return name != "PDW.INI" && name != "filters.ini" && name != "base-ids.txt" && name != "language.df" &&
-		name.find("Receivers/") != 0 && name.find("Wavfiles/") != 0;
+	const std::string lower = LowerAscii(name);
+	return lower != "pdw.ini" && lower != "filters.ini" && lower != "base-ids.txt" && lower != "language.df" &&
+		lower.find("receivers/") != 0 && lower.find("wavfiles/") != 0 && !MutableRuntimeFile(lower);
 }
 
 bool Managed(const fs::path& name, const Manifest& files, const fs::path& executable)
 {
 	if (name == executable || name == L"installation-architecture.txt") return true;
-	const auto encoded = name.generic_u8string();
-	const std::string relative(encoded.begin(), encoded.end());
+	const std::string relative = GenericUtf8(name);
 	if (relative.size() == 12 && relative.find("unins") == 0 && relative.find_first_not_of("0123456789", 5) == 8 &&
 		(relative.substr(8) == ".exe" || relative.substr(8) == ".dat" || relative.substr(8) == ".msg")) return true;
 	return files.count(relative) && StaticFile(relative);
@@ -101,12 +159,24 @@ Result InstallWithBackup(const fs::path& current, const fs::path& backup, const 
 		uintmax_t remaining = fs::space(backup).available;
 		constexpr uintmax_t reserve = 256 * 1024 * 1024;
 		Check(fs::space(folder).available > reserve);
-		for (const auto& entry : fs::recursive_directory_iterator(folder))
+		for (fs::recursive_directory_iterator it(folder), end; it != end; ++it)
 		{
+			const auto& entry = *it;
 			const auto path = entry.path();
-			Check(!(GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT));
-			if (entry.is_directory()) continue;
 			const auto relative = path.lexically_relative(folder);
+			const std::string relativeName = GenericUtf8(relative);
+			if (entry.is_directory())
+			{
+				if (MutableRuntimeDirectory(LowerAscii(relativeName)))
+				{
+					it.disable_recursion_pending();
+					continue;
+				}
+				Check(!(GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT));
+				continue;
+			}
+			if (MutableRuntimeFile(relativeName)) continue;
+			Check(!(GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT));
 			Check(PlainFile(path) && fs::hard_link_count(path) == 1 && remaining > reserve && entry.file_size() < remaining - reserve);
 			remaining -= entry.file_size();
 			const auto digest = HashFile(path);

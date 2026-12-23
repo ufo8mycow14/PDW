@@ -123,7 +123,7 @@ struct HistoryRow
 bool IsValidCapcode(const std::string& address);
 bool IsValidProtocolName(const std::string& protocol);
 std::string CsvEscape(const std::string& value);
-// Spreadsheet-facing message logs; directory CSV retains raw round-trip escaping.
+// Spreadsheet-facing escaping neutralises formulas and leading control characters.
 std::string SpreadsheetCsvEscape(const std::string& value);
 bool ParseCsvLine(const std::string& line, std::vector<std::string>& fields);
 enum CsvRecordReadResult
@@ -134,7 +134,7 @@ enum CsvRecordReadResult
 };
 CsvRecordReadResult ReadCsvRecord(std::istream& input, std::string& record);
 bool WriteCapcodeDirectoryCsv(const std::vector<CapcodeEntry>& entries,
-	std::ostream& output, std::string& error);
+	std::ostream& output, std::string& error, bool spreadsheetSafe = true);
 bool ReadCapcodeDirectoryCsv(std::istream& input,
 	std::vector<CapcodeEntry>& entries, int& rejected, std::string& error);
 void MergeCapcodeDirectoryImport(const std::vector<CapcodeEntry>& existing,
@@ -169,8 +169,21 @@ public:
 	bool ReplaceCapcodesAtomically(const std::vector<CapcodeEntry>& entries,
 		const std::function<bool(std::string&)>& beforeCommit, std::string& error,
 		bool* rollbackSucceeded = nullptr);
+	struct CapcodeRuntimeStateUpdate
+	{
+		long long id;
+		unsigned int hitCounter;
+		std::string lastHitDate;
+		std::string lastHitTime;
+		CapcodeRuntimeStateUpdate() : id(0), hitCounter(0) {}
+		CapcodeRuntimeStateUpdate(long long rowId, unsigned int hits,
+			const std::string& date, const std::string& time)
+			: id(rowId), hitCounter(hits), lastHitDate(date), lastHitTime(time) {}
+	};
 	bool UpdateCapcodeRuntimeState(long long id, unsigned int hitCounter,
 		const std::string& lastHitDate, const std::string& lastHitTime,
+		std::string& error);
+	bool UpdateCapcodeRuntimeStates(const std::vector<CapcodeRuntimeStateUpdate>& updates,
 		std::string& error);
 	bool DeleteCapcode(long long id, std::string& error);
 	bool DeleteCapcode(const std::string& protocol, const std::string& address,

@@ -509,10 +509,10 @@ void ACARS::out_address(void)
 
 		if (i > 3)	// REG-CODE PREFIX upto 4 characters
 		{
-			ta[4] = '\0';    //  after '.'
+			s[4] = '\0';    //  after '.'
 			i = 4;
 		}
-		else ta[i] = '\0';
+		else s[i] = '\0';
 
 		while (i)   // Run loop upto 4 times to find match
 		{
@@ -925,18 +925,21 @@ struct dbase_info *ACARS::read_db_file(int max_label_size,char *fname)
 		cnt = 0;
 		s = p_info->desc;
 
-		do
+		if (c != EOF)
 		{
-			if (c == '\n') break;
-
-			if (c != '\t' && c != '\r')
+			do
 			{
-				*s++ = (char)c;
-				cnt++;
-				if(cnt == 58) break;
+				if (c == '\n') break;
+
+				if (c != '\t' && c != '\r')
+				{
+					*s++ = (char)c;
+					cnt++;
+					if(cnt == 58) break;
+				}
 			}
+			while((c = getc(fp)) != EOF);
 		}
-		while((c = getc(fp)) != EOF);
 
 		*s = '\0';
 		db_label_cnt++; // Number of valid labels.

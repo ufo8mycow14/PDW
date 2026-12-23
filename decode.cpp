@@ -319,7 +319,8 @@ BOOL Open_Recording(OPENFILENAME *pofn, LPTSTR lpstrFile, bool bOpennotsave)
 void pdw_decode_acars(void)
 {
 	if (!cpstn || !bufsize) return;
-	const unsigned long targetPos = *cpstn % bufsize;
+	const unsigned long targetPos = static_cast<unsigned long>(
+		InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(cpstn), 0, 0)) % bufsize;
 	if (pd_i >= bufsize) pd_i = 0;
 	if (pd_i != targetPos)
 	{
@@ -377,7 +378,8 @@ void pdw_decode_acars(void)
 void pdw_decode_mobitex(void)
 {
 	if (!cpstn || !bufsize) return;
-	const unsigned long targetPos = *cpstn % bufsize;
+	const unsigned long targetPos = static_cast<unsigned long>(
+		InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(cpstn), 0, 0)) % bufsize;
 	if (pd_i >= bufsize) pd_i = 0;
 	if (mb.timer)				// Check if dropped out of mobitex mode.
 	{
@@ -433,7 +435,8 @@ void pdw_decode_mobitex(void)
 void pdw_decode_ermes(void)
 { 
 	if (!cpstn || !bufsize) return;
-	const unsigned long targetPos = *cpstn % bufsize;
+	const unsigned long targetPos = static_cast<unsigned long>(
+		InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(cpstn), 0, 0)) % bufsize;
 	if (pd_i >= bufsize) pd_i = 0;
 	if (em.timer)				// Check if dropped out of ermes mode.
 	{
@@ -490,7 +493,8 @@ void pdw_decode_ermes(void)
 void pdw_decode(void)
 {
 	if (!cpstn || !bufsize) return;
-	const unsigned long targetPos = *cpstn % bufsize;
+	const unsigned long targetPos = static_cast<unsigned long>(
+		InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(cpstn), 0, 0)) % bufsize;
 	if (pd_i >= bufsize) pd_i = 0;
 	if (bRecording && pRecording)	// Hwi Added for recording function
 	{
@@ -730,9 +734,9 @@ void check_save_data(void)
 				{
 					char datedName[16];
 					CreateDateFilename(datedName, ".st", bDaily ? &prev_statTime : NULL);
-					sprintf_s(filename, "%s\\%s", szLogPathName, datedName);
+					_snprintf_s(filename, sizeof(filename), _TRUNCATE, "%s\\%s", szLogPathName, datedName);
 				}
-				else sprintf_s(filename, "%s\\%s.st", szLogPathName, Profile.stat_file);
+				else _snprintf_s(filename, sizeof(filename), _TRUNCATE, "%s\\%s.st", szLogPathName, Profile.stat_file);
 
 				if ((pStatFile = fopen(filename, "a")) != NULL)
 				{

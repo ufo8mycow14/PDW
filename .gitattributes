@@ -5,3 +5,7 @@ packaging/Legacy/language.df whitespace=-trailing-space
 
 # The editable manual is an Office Open XML binary artifact.
 *.docx binary
+
+# Pinned security patches are SHA-256 verified by scripts/build-dependencies.ps1;
+# preserve LF line endings across checkouts with core.autocrlf=true.
+*.patch text eol=lf

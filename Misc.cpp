@@ -567,7 +567,10 @@ void ConvertGroupcall(int groupbit, char *vtype, int capcode, int fragmentNumber
 				{
 					if (Profile.show_rejectblocked)
 					{
+					{
+						PdwWindowTitleGuard titleGuard;
 						strcpy_s(szWindowText[5], pdw::legacy::DuplicateStatus(true));
+					}
 					}
 
 					if ((Profile.BlockDuplicate & BLOCK_LOGFILE) && !pdw::multichannel::WorkerActive())
@@ -716,7 +719,10 @@ void Remove_MissedGroupcall(int groupbit)
 	}
 	memset(aGroupCodes[groupbit], 0, sizeof(int) * MAXIMUM_GROUPSIZE);
 
-	strcpy(szWindowText[5], "MISSED GROUPCALL!");
+	{
+		PdwWindowTitleGuard titleGuard;
+		strcpy_s(szWindowText[5], "MISSED GROUPCALL!");
+	}
 
 	GroupFrame[groupbit] = -1;
 
@@ -726,12 +732,29 @@ void Remove_MissedGroupcall(int groupbit)
 }
 
 
+static void ResolveMatchedFilterLabel(bool filterMatched, int matchedFilter,
+	char (&destination)[FILTER_LABEL_LEN + 50])
+{
+	destination[0] = '\0';
+	if (!filterMatched || matchedFilter < 0 ||
+		static_cast<std::size_t>(matchedFilter) >= Profile.filters.size())
+		return;
+	const char* label = Profile.filters[matchedFilter].label;
+	if (!label[0]) return;
+	if (strchr(label, '%'))
+		MakeFilterLabel(const_cast<char*>(label), Current_MSG[MSG_CAPCODE], destination);
+	else
+		strcpy_s(destination, label);
+}
+
 static DecodedMessageNotificationContext BuildGatewayNotification(
 	bool filterMatched, bool monitorOnly, bool filtered, bool rejected,
 	bool blockedDuplicate, bool groupCall, bool groupFinal, bool fragmented,
 	bool assembled, int matchedFilter, const char* filterLabel,
 	const char* messageOverride)
 {
+	const bool validFilter = matchedFilter >= 0 &&
+		static_cast<std::size_t>(matchedFilter) < Profile.filters.size();
 	DecodedMessageNotificationContext notification;
 	notification.filterMatched = filterMatched;
 	notification.monitorOnly = monitorOnly;
@@ -742,12 +765,12 @@ static DecodedMessageNotificationContext BuildGatewayNotification(
 	notification.groupFinal = groupFinal;
 	notification.fragmented = fragmented;
 	notification.assembled = assembled;
-	notification.selectedForEmail = matchedFilter >= 0 ? Profile.filters[matchedFilter].smtp : 0;
-	notification.outputRoutingConfigured = matchedFilter >= 0 ?
+	notification.selectedForEmail = validFilter ? Profile.filters[matchedFilter].smtp : 0;
+	notification.outputRoutingConfigured = validFilter ?
 		Profile.filters[matchedFilter].output_routing_configured != 0 : false;
-	notification.outputRoutes = matchedFilter >= 0 ?
+	notification.outputRoutes = validFilter ?
 		Profile.filters[matchedFilter].output_routes : 0;
-	notification.filterIndex = matchedFilter;
+	notification.filterIndex = validFilter ? matchedFilter : -1;
 	const int groupBit = iConvertingGroupcall ? iConvertingGroupcall - 1 :
 		(groupFinal ? atoi(Current_MSG[MSG_CAPCODE]) - 2029568 : -1);
 	notification.groupBit = (groupBit >= 0 && groupBit < 16) ? groupBit : -1;
@@ -1019,26 +1042,23 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1, std:
 			if (Profile.filters[iMatch].reject)
 			{
 				char rejectedLabel[FILTER_LABEL_LEN+50] = {};
-				if (Profile.filters[iMatch].label[0])
-				{
-					if (strchr(Profile.filters[iMatch].label, '%'))
-						MakeFilterLabel(Profile.filters[iMatch].label,
-							Current_MSG[MSG_CAPCODE], rejectedLabel);
-					else strcpy(rejectedLabel, Profile.filters[iMatch].label);
-				}
+				ResolveMatchedFilterLabel(true, iMatch, rejectedLabel);
 				DecodedMessageNotificationContext rejectedEvent = BuildGatewayNotification(
 					bMATCH, bMONITOR_ONLY, bFILTERED, true, false,
 					iConvertingGroupcall != 0 || bGroupcode, bGroupcode,
 					bFragment, assembled,
 					iMatch, rejectedLabel, NULL);
 				GatewayOutboxPublishDecodedMessage(rejectedEvent);
-				if (Profile.show_rejectblocked)
 				{
-					// Confirm the discard without repeating the rejected capcode or
-					// decoded content in the title/status area.
-					strcpy(szWindowText[5], "Rejected message discarded");
+					PdwWindowTitleGuard titleGuard;
+					if (Profile.show_rejectblocked)
+					{
+						// Confirm the discard without repeating the rejected capcode or
+						// decoded content in the title/status area.
+						strcpy_s(szWindowText[5], "Rejected message discarded");
+					}
+					else szWindowText[5][0] = '\0';
 				}
-				else szWindowText[5][0] = '\0';
 
 				if (bGroupcode)
 				{
@@ -1075,13 +1095,7 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1, std:
 			if (bBlock)
 			{
 				char blockedLabel[FILTER_LABEL_LEN+50] = {};
-				if (bMATCH && Profile.filters[iMatch].label[0])
-				{
-					if (strchr(Profile.filters[iMatch].label, '%'))
-						MakeFilterLabel(Profile.filters[iMatch].label,
-							Current_MSG[MSG_CAPCODE], blockedLabel);
-					else strcpy(blockedLabel, Profile.filters[iMatch].label);
-				}
+				ResolveMatchedFilterLabel(bMATCH, iMatch, blockedLabel);
 				DecodedMessageNotificationContext blockedEvent = BuildGatewayNotification(
 					bMATCH, bMONITOR_ONLY, bFILTERED, false, true,
 					iConvertingGroupcall != 0 || bGroupcode, bGroupcode,
@@ -1090,6 +1104,7 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1, std:
 				GatewayOutboxPublishDecodedMessage(blockedEvent);
 				if (Profile.show_rejectblocked)			// Show in title bar?
 				{
+					PdwWindowTitleGuard titleGuard;
 					strcpy_s(szWindowText[5], pdw::legacy::DuplicateStatus(false));
 				}
 
@@ -1132,10 +1147,12 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1, std:
 			Current_MSG[MSG_TYPE], GetTickCount64(), {bMONITOR, bFILTERED});
 		if (visibility.repeat)
 		{
+			char suppressedLabel[FILTER_LABEL_LEN+50] = {};
+			ResolveMatchedFilterLabel(bMATCH, iMatch, suppressedLabel);
 			DecodedMessageNotificationContext suppressedCopy = BuildGatewayNotification(
 				bMATCH, bMONITOR_ONLY, bFILTERED, false, true,
 				iConvertingGroupcall != 0 || bGroupcode, bGroupcode,
-				bFragment, true, bMATCH ? iMatch : -1, "", NULL);
+				bFragment, true, bMATCH ? iMatch : -1, suppressedLabel, NULL);
 			GatewayOutboxPublishDecodedMessage(suppressedCopy);
 			if (!visibility.show.Any())
 			{
@@ -1626,13 +1643,7 @@ static void RouteCurrentMessage(PdwRowState state, int fragmentNumber = -1, std:
 	const bool eventGroupCall = iConvertingGroupcall != 0 || bGroupcode;
 
 	char szRoutedLabel[FILTER_LABEL_LEN+50] = {};
-	if (bMATCH && Profile.filters[iMatch].label[0])
-	{
-		if (strchr(Profile.filters[iMatch].label, '%'))
-			MakeFilterLabel(Profile.filters[iMatch].label,
-				Current_MSG[MSG_CAPCODE], szRoutedLabel);
-		else strcpy(szRoutedLabel, Profile.filters[iMatch].label);
-	}
+	ResolveMatchedFilterLabel(bMATCH, iMatch, szRoutedLabel);
 	DecodedMessageNotificationContext notification = BuildGatewayNotification(
 		bMATCH, bMONITOR_ONLY, bFILTERED, false, false,
 		eventGroupCall, bGroupcode, eventFragmented,
@@ -2390,6 +2401,7 @@ void ActivateCommandFile()
         CurrentMessageFields(), label, iCurrentCycle, iCurrentFrame,
         Profile.monitor_mobitex != 0, MAX_STR_LEN, command))
     {
+        PdwWindowTitleGuard titleGuard;
         strcpy_s(szWindowText[5], "Command action skipped: expanded command exceeds limit");
         return;
     }
@@ -2397,14 +2409,22 @@ void ActivateCommandFile()
     STARTUPINFO startup = {};
     startup.cb = sizeof(startup);
     // CreateProcess requires a mutable, NUL-terminated command line.
+    // Pass lpApplicationName explicitly when unquoted to prevent path-search ambiguity (CWE-428).
+    const char* explicitAppName = (Profile.filter_cmd[0] != '\0' && Profile.filter_cmd[0] != '"')
+        ? Profile.filter_cmd
+        : NULL;
     std::vector<char> buffer(command.begin(), command.end());
     buffer.push_back('\0');
-    if (CreateProcess(NULL, buffer.data(), NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process))
+    if (CreateProcessA(explicitAppName, buffer.data(), NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process))
     {
         CloseHandle(process.hProcess);
         CloseHandle(process.hThread);
     }
-    else strcpy_s(szWindowText[5], "Command action failed to start");
+    else
+    {
+        PdwWindowTitleGuard titleGuard;
+        strcpy_s(szWindowText[5], "Command action failed to start");
+    }
 }
 
 void CollectLogfileLine(char *columns, bool filtered)
@@ -2462,57 +2482,61 @@ void display_showmo(int mode)
 {
 	bMode_IDLE = mode ? false : true;
 
-	if (bMode_IDLE)
 	{
-		strcpy(szWindowText[2], "");
-		strcpy(szWindowText[3], "");
-		strcpy(szWindowText[4], "");
-	}
-	else if (mode == MODE_ERMES)
-	{
-		strcpy(szWindowText[2], "ERMES 6250");
-	}
-	else if (mode == MODE_MOBITEX)
-	{
-		strcpy(szWindowText[2], "MOBITEX");
-	}
-	else if (mode == MODE_ACARS)
-	{
-		strcpy(szWindowText[2], "ACARS 2400");
-	}
-	else if ((mode & MODE_POCSAG) == MODE_POCSAG)
-	{
-		strcpy(szWindowText[2], "POCSAG-");
-
-		if      ((mode & MODE_P512)  == MODE_P512)  strcat(szWindowText[2], "512");
-		else if ((mode & MODE_P1200) == MODE_P1200) strcat(szWindowText[2], "1200");
-		else if ((mode & MODE_P2400) == MODE_P2400) strcat(szWindowText[2], "2400");
-	}
-	else if ((mode & MODE_FLEX_A) == MODE_FLEX_A)		// must be FLEX or ReFLEX...
-	{
-		if ((mode & MODE_REFLEX) == MODE_REFLEX)		// PH: ReFLEX ?
+		PdwWindowTitleGuard titleGuard;
+		if (bMode_IDLE)
 		{
-			strcpy(szWindowText[2], "REFLEX ");
+			strcpy_s(szWindowText[2], "");
+			strcpy_s(szWindowText[3], "");
+			strcpy_s(szWindowText[4], "");
 		}
-		else											// PH: FLEX
+		else if (mode == MODE_ERMES)
 		{
-			strcpy(szWindowText[2], "FLEX ");
+			strcpy_s(szWindowText[2], "ERMES 6250");
 		}
-		if ((mode & MODE_FLEX_D) == MODE_FLEX_D)
-		strcat(szWindowText[2], "4 level 6400 (Phases ABCD)");	// PH: added "4 level 6400"
-
-		else if ((mode & MODE_FLEX_B) == MODE_FLEX_B)
-		strcat(szWindowText[2], "4 level 3200 (Phases AB)");	// PH: added "4 level 3200"
-
-		else if ((mode & MODE_FLEX_C) == MODE_FLEX_C)
-		strcat(szWindowText[2], "2 level 3200 (Phases AC)");	// PH: added "2 level 3200"
-
-		else if ((mode & MODE_FLEX_A) == MODE_FLEX_A)
-		strcat(szWindowText[2], "2 level 1600 (Phase A)");		// PH: added "2 level 1600"
-
-		if (Profile.show_cfs)	// PH: Collect cycle/frame status
+		else if (mode == MODE_MOBITEX)
 		{
-			sprintf(szWindowText[3], "Cycle:%02i Frame:%03i", iCurrentCycle, iCurrentFrame);
+			strcpy_s(szWindowText[2], "MOBITEX");
+		}
+		else if (mode == MODE_ACARS)
+		{
+			strcpy_s(szWindowText[2], "ACARS 2400");
+		}
+		else if ((mode & MODE_POCSAG) == MODE_POCSAG)
+		{
+			strcpy_s(szWindowText[2], "POCSAG-");
+
+			if      ((mode & MODE_P512)  == MODE_P512)  strcat_s(szWindowText[2], "512");
+			else if ((mode & MODE_P1200) == MODE_P1200) strcat_s(szWindowText[2], "1200");
+			else if ((mode & MODE_P2400) == MODE_P2400) strcat_s(szWindowText[2], "2400");
+		}
+		else if ((mode & MODE_FLEX_A) == MODE_FLEX_A)		// must be FLEX or ReFLEX...
+		{
+			if ((mode & MODE_REFLEX) == MODE_REFLEX)		// PH: ReFLEX ?
+			{
+				strcpy_s(szWindowText[2], "REFLEX ");
+			}
+			else											// PH: FLEX
+			{
+				strcpy_s(szWindowText[2], "FLEX ");
+			}
+			if ((mode & MODE_FLEX_D) == MODE_FLEX_D)
+			strcat_s(szWindowText[2], "4 level 6400 (Phases ABCD)");	// PH: added "4 level 6400"
+
+			else if ((mode & MODE_FLEX_B) == MODE_FLEX_B)
+			strcat_s(szWindowText[2], "4 level 3200 (Phases AB)");	// PH: added "4 level 3200"
+
+			else if ((mode & MODE_FLEX_C) == MODE_FLEX_C)
+			strcat_s(szWindowText[2], "2 level 3200 (Phases AC)");	// PH: added "2 level 3200"
+
+			else if ((mode & MODE_FLEX_A) == MODE_FLEX_A)
+			strcat_s(szWindowText[2], "2 level 1600 (Phase A)");		// PH: added "2 level 1600"
+
+			if (Profile.show_cfs)	// PH: Collect cycle/frame status
+			{
+				_snprintf_s(szWindowText[3], sizeof(szWindowText[3]), _TRUNCATE,
+					"Cycle:%02i Frame:%03i", iCurrentCycle, iCurrentFrame);
+			}
 		}
 	}
 	SetNewWindowText("");

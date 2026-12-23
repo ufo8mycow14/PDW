@@ -14,7 +14,8 @@ VisibilityGuard::VisibilityGuard(std::size_t maximumEntries,
 }
 
 Visibility VisibilityGuard::Route(Copy copy, const std::string& text,
-	const std::string& messageType, std::uint64_t observedAtMs, Panes requested)
+	const std::string& messageType, std::uint64_t observedAtMs, Panes requested,
+	const std::string& address)
 {
 	Expire(observedAtMs);
 	Entry* latest = nullptr;
@@ -22,7 +23,7 @@ Visibility VisibilityGuard::Route(Copy copy, const std::string& text,
 	{
 		for (auto& entry : entries_)
 		{
-			if (entry.text != text || entry.messageType != messageType) continue;
+			if (entry.address != address || entry.text != text || entry.messageType != messageType) continue;
 			latest = &entry;
 			if (entry.visible.monitor) requested.monitor = false;
 			if (entry.visible.filtered) requested.filtered = false;
@@ -39,7 +40,7 @@ Visibility VisibilityGuard::Route(Copy copy, const std::string& text,
 	{
 		if (entries_.size() >= maximumEntries_) entries_.erase(entries_.begin());
 		const Panes complete = copy == Copy::Incomplete ? Panes{} : requested;
-		entries_.push_back({text, messageType, observedAtMs, complete});
+		entries_.push_back({address, text, messageType, observedAtMs, complete});
 	}
 	return {requested, false};
 }

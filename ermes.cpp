@@ -236,6 +236,7 @@ void ERMES::showme(long int l, int c)
 	if (c == -1)
 	{
 		nb = 43;	// initial holdoff 36 bits plus one 7 bit word
+		sl = 0;
 	}
 	else
 	{
@@ -417,6 +418,7 @@ void ERMES::docw(long int col, int blkc)
 		done = 0;
 		lwd  = 0;
 		ncbc = 0;
+		showme(0, -1);
 	}
 	ecol = checkecc(col);
 
@@ -449,7 +451,7 @@ void ERMES::docw(long int col, int blkc)
 
 				if (Profile.show_cfs)
 				{
-					sprintf(szWindowText[3], "Cycle:%02i Frame:%i Batch:%c", cycle, frame, char('A'+batch));
+					PdwWindowTitleGuard titleGuard; _snprintf_s(szWindowText[3], sizeof(szWindowText[3]), _TRUNCATE, "Cycle:%02i Frame:%i Batch:%c", cycle, frame, char('A'+batch));
 				}
 				display_showmo(MODE_ERMES);
 

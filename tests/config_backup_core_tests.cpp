@@ -76,6 +76,10 @@ int main()
 		Expect(GetFileAttributesA(temporaryPath.c_str()) == INVALID_FILE_ATTRIBUTES,
 			"legacy restore temporary file removed on success and failure");
 	}
+	{
+		RestoreTemporaryFile missing("Z:\\PDW-NO-SUCH-DIR-12345");
+		Expect(missing.path[0] == '\0', "failed GetTempFileNameA clears temporary path");
+	}
 	const std::string password = "correct horse battery staple";
 	const pdw::backup::BackupContents original = RepresentativeConfiguration();
 	std::vector<unsigned char> encrypted;

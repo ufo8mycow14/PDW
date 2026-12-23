@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -45,6 +46,7 @@ struct TestProfile {
     int audioThreshold[5]={}, audioResync[5]={}, audioCentering[5]={};
 } Profile;
 struct PdwSignalDecoderStateGuard {};
+struct PdwWindowTitleGuard {};
 struct PocsagSink { int lastInput=-2; void frame(int bit) { lastInput=bit; } } pocsag;
 struct MobitexStub { int bitrate=1600; } mb;
 int au_threshold[10]={0,1,2,5,9,14,17,24,30,44};
@@ -59,7 +61,7 @@ long atb_ctr=0, BaudRate=1600, last_baud_rate=0;
 long double WatchStep=0, clkt_hi=FINE_CLKT_HI, clkt_lo=FINE_CLKT_LO;
 double WatchCtr=0, exc=0;
 bool bMode_IDLE=false;
-int g_modernCaptureKind=3;
+std::atomic<int> g_modernCaptureKind{3};
 pdw::signal::AdaptiveSlicer g_enhancedAudioSlicer;
 pdw::signal::PagingBasebandFilter g_pagingBasebandFilter;
 pdw::signal::PagingBasebandFilter g_feedBasebandFilter;

@@ -441,6 +441,21 @@ namespace
 	{
 		InitOnceExecuteOnce(&g_windowTitleLockOnce, InitializeWindowTitleLock, NULL, NULL);
 	}
+}
+
+void LockWindowTitle(void)
+{
+	EnsureWindowTitleLock();
+	EnterCriticalSection(&g_windowTitleLock);
+}
+
+void UnlockWindowTitle(void)
+{
+	LeaveCriticalSection(&g_windowTitleLock);
+}
+
+namespace
+{
 
 	void QueueDeferredWindowTitle(const char* title)
 	{
@@ -1160,7 +1175,7 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 				if (hDebugDlg) SendMessage(hDebugDlg, WM_WININICHANGE, 0, 0L);
 				{
 					static unsigned int externalDirectorySyncTicks = 0;
-					if (!bEditFilter && ++externalDirectorySyncTicks >= 5)
+					if (!bEditFilter && !IsCapcodeDirectoryDialogActive() && ++externalDirectorySyncTicks >= 5)
 					{
 						externalDirectorySyncTicks = 0;
 						bool pendingHits = false;
@@ -1186,7 +1201,8 @@ LRESULT FAR PASCAL PDWWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 
 				case MINUTE_TIMER:	// Handle minute timer
 
-				if (bMode_IDLE || bEmpty_Frame || Profile.monitor_acars || Profile.monitor_mobitex)
+				if (!IsCapcodeDirectoryDialogActive() &&
+					(bMode_IDLE || bEmpty_Frame || Profile.monitor_acars || Profile.monitor_mobitex))
 				{
 					bool shouldPersistFilters = false;
 					{
@@ -7336,7 +7352,7 @@ BOOL FAR PASCAL FilterDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam
 			rect  = lpdis->rcItem ;
 			rect.left=1;
 
-			if (lpdis->itemAction == ODA_DRAWENTIRE)
+			if (lpdis->itemAction == ODA_DRAWENTIRE && lpdis->itemID < Profile.filters.size())
 			{
 				SetTextColor(lpdis->hDC, GetColorRGB(COLOR_FILTERLABEL+Profile.filters[lpdis->itemID].label_color));
 
@@ -7500,7 +7516,8 @@ BOOL FAR PASCAL FilterDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam
 				sprintf(szTEMP, "PDW Filters (%zu) - %u filters selected", Profile.filters.size(), ListView_GetSelectedCount(hListView));
 				SetWindowText(hDlg, (LPSTR) szTEMP);
 			}
-			else if ((index = ListView_GetNextItem(hListView, -1, LVNI_SELECTED)) != CB_ERR)
+			else if ((index = ListView_GetNextItem(hListView, -1, LVNI_SELECTED)) != CB_ERR &&
+				index >= 0 && static_cast<size_t>(index) < Profile.filters.size())
 			{
 				sprintf(szTEMP, "PDW Filters (%zu) - ", Profile.filters.size());
 
@@ -7763,7 +7780,8 @@ BOOL FAR PASCAL FilterDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam
 
 			SetFocus(GetDlgItem(hFilterDlg, IDC_FILTERS));
 
-			if ((index = ListView_GetNextItem(hListView, -1, LVNI_SELECTED)) != CB_ERR)
+			if ((index = ListView_GetNextItem(hListView, -1, LVNI_SELECTED)) != CB_ERR &&
+				index >= 0 && static_cast<size_t>(index) < Profile.filters.size())
 			{
 				bEditFilter = true;
 
@@ -7785,7 +7803,8 @@ BOOL FAR PASCAL FilterDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam
 
 			SetWindowText(hDlg, (LPSTR) "PDW Filters - Please wait while removing filters...");
 
-			if ((index = ListView_GetNextItem(hListView, -1, LVNI_SELECTED)) != CB_ERR)
+			if ((index = ListView_GetNextItem(hListView, -1, LVNI_SELECTED)) != CB_ERR &&
+				index >= 0 && static_cast<size_t>(index) < Profile.filters.size())
 			{
 				Copy_Filter_Fields(&filter, Profile.filters[index]);
 
@@ -7804,7 +7823,11 @@ BOOL FAR PASCAL FilterDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam
 
 					while (index != CB_ERR)
 					{
-						{ PdwSignalDecoderStateGuard guard; Profile.filters.erase(Profile.filters.begin()+index); }
+						if (index >= 0 && static_cast<size_t>(index) < Profile.filters.size())
+						{
+							PdwSignalDecoderStateGuard guard;
+							Profile.filters.erase(Profile.filters.begin()+index);
+						}
 						ListView_DeleteItem(hListView, index) ;
 						index = ListView_GetNextItem(hListView, index-1, LVNI_SELECTED) ;
 						pumpMessages();	// Process messages
@@ -8753,7 +8776,8 @@ BOOL FAR PASCAL FilterEditDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 		}
 		else
 		{
-			EnableWindow(GetDlgItem(hDlg, IDC_FILTER_NEXT), (index == Profile.filters.size()-1) ? false : true);
+			EnableWindow(GetDlgItem(hDlg, IDC_FILTER_NEXT),
+				(Profile.filters.empty() || index < 0 || static_cast<size_t>(index) >= Profile.filters.size() - 1) ? false : true);
 			EnableWindow(GetDlgItem(hDlg, IDC_FILTER_PREVIOUS), (index == 0) ? false : true);
 		}
 
@@ -9303,8 +9327,12 @@ BOOL FAR PASCAL FilterEditDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 				if (!bEditFilter)	// If we are adding a new filter
 				{
 					ListView_SetItemState(hListView, index++, 0, LVIS_SELECTED | LVIS_FOCUSED); // Deselect current
+					if (index < 0) index = 0;
+					if (static_cast<size_t>(index) > Profile.filters.size())
+						index = static_cast<int>(Profile.filters.size());
 					Profile.filters.insert(Profile.filters.begin() + index, filter);
 				}
+				if (index < 0 || static_cast<size_t>(index) >= Profile.filters.size()) break;
 
 				if (strncmp(temp_cap, "Don't cha", 9))	// If not "Don't cha(nge)"
 				{
@@ -9443,6 +9471,8 @@ BOOL FAR PASCAL FilterEditDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 
 			index = ListView_GetNextItem(hListView, -1, LVNI_SELECTED);
 			index += (LOWORD(wParam) == IDC_FILTER_NEXT) ? 1 : -1;
+			if (index < 0 || static_cast<size_t>(index) >= Profile.filters.size())
+				return (TRUE);
 
 			bFilterJump=true;
 			Copy_Filter_Fields(&filter, Profile.filters[index]);
@@ -9868,8 +9898,16 @@ char *GetTestMail(int nLine)
 	recTm = localtime(&lTime) ;
 	int		len = 0 ;
 	wsprintf(szBuf[1], "012345678") ;
-	wsprintf(szBuf[2], "%02d:%02d", recTm->tm_hour, recTm->tm_min) ;
-	wsprintf(szBuf[3], "%02d-%02d-%04d", recTm->tm_mday, recTm->tm_mon+1, recTm->tm_year + 1900) ;
+	if (recTm)
+	{
+		wsprintf(szBuf[2], "%02d:%02d", recTm->tm_hour, recTm->tm_min) ;
+		wsprintf(szBuf[3], "%02d-%02d-%04d", recTm->tm_mday, recTm->tm_mon+1, recTm->tm_year + 1900) ;
+	}
+	else
+	{
+		strcpy_s(szBuf[2], "00:00") ;
+		strcpy_s(szBuf[3], "01-01-1970") ;
+	}
 	wsprintf(szBuf[4], "FLEX") ;
 	wsprintf(szBuf[5], "ALPHA") ;
 	wsprintf(szBuf[6], "1600") ;
@@ -12201,6 +12239,8 @@ void OnLButtonUp(UINT nFlags, int x, int y)
 
 		{
 		PdwSignalDecoderStateGuard filterMutation;
+		if (iPos < 0 || static_cast<size_t>(iPos) >= Profile.filters.size() ||
+			lvhti.iItem < 0 || static_cast<size_t>(lvhti.iItem) > Profile.filters.size()) break;
 		Copy_Filter_Fields(&filter, Profile.filters[iPos]);
 		Profile.filters.insert(Profile.filters.begin() + lvhti.iItem, filter);
 
@@ -12208,7 +12248,8 @@ void OnLButtonUp(UINT nFlags, int x, int y)
 		if (iRet <= iPos) iPos++;
 		// Delete from original position
 		ListView_DeleteItem(hListView, iPos);
-		Profile.filters.erase(Profile.filters.begin() + iPos);
+		if (iPos >= 0 && static_cast<size_t>(iPos) < Profile.filters.size())
+			Profile.filters.erase(Profile.filters.begin() + iPos);
 		}
 		iPos = ListView_GetNextItem(hListView, -1, LVNI_SELECTED);
 		nCopyStart = nCopyEnd = -1 ;
@@ -12356,6 +12397,8 @@ void SortFilter(HWND hDlg, bool bAddress)
 
 			{
 				PdwSignalDecoderStateGuard filterMutation;
+				if (index < 0 || static_cast<size_t>(index) >= Profile.filters.size() ||
+					i < 0 || static_cast<size_t>(i) > Profile.filters.size()) continue;
 				Copy_Filter_Fields(&filter, Profile.filters[index]);
 				BuildFilterString(szTEMP, Profile.filters[index]);
 				Profile.filters.erase (Profile.filters.begin() + index);
@@ -12447,6 +12490,8 @@ void PasteFilter(void)
 		{
 			{
 				PdwSignalDecoderStateGuard filterMutation;
+				if (item < 0 || static_cast<size_t>(item) >= Profile.filters.size() ||
+					nIndex < 0 || static_cast<size_t>(nIndex) > Profile.filters.size()) break;
 				Copy_Filter_Fields(&filter, Profile.filters[item]);
 				BuildFilterString(szTEMP, filter);
 				Profile.filters.insert(Profile.filters.begin() + nIndex, filter);
@@ -12496,6 +12541,7 @@ void ResetHitcounters(bool bAll)
 		while((index = ListView_GetNextItem(hListView, index, LVNI_SELECTED)) != CB_ERR)
 		{
 			PdwSignalDecoderStateGuard counterMutation;
+			if (index < 0 || static_cast<size_t>(index) >= Profile.filters.size()) continue;
 			Profile.filters[index].hitcounter = 0 ;
 			Profile.filters[index].lasthit_date[0] = '\0' ;
 			Profile.filters[index].lasthit_time[0] = '\0' ;
@@ -12612,14 +12658,13 @@ void SystemTrayIcon(bool bRemoveIcon)
 
 	if (bRemoveIcon)	// PH: Remove PDW-icon from systemtray
 	{
-		if (bIcon) Shell_NotifyIcon(NIM_DELETE, &nid);
-		bIcon=false;
+		if (bIcon && Shell_NotifyIcon(NIM_DELETE, &nid)) bIcon=false;
+		else if (!bIcon) bIcon=false;
 		return;
 	}
 	else if (!bIcon)
 	{
-		Shell_NotifyIcon(NIM_ADD, &nid);
-		bIcon=true;
+		if (Shell_NotifyIcon(NIM_ADD, &nid)) bIcon=true;
 	}
 }
 

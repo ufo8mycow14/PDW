@@ -972,6 +972,11 @@ static int smtpLogin(SOCKET sfd)
 
 
 	if(mail.options & MAIL_OPTION_AUTH) {
+		if (m_ssl == NULL)
+		{
+			AddResponse("WARNING: SMTP authentication is running without TLS encryption; credentials are sent unencrypted.\n");
+			OUTPUTDEBUGMSG((("smtpLogin(): WARNING AUTH LOGIN attempted without TLS\n")));
+		}
 		_snprintf(buf,sizeof(buf)-1,"AUTH LOGIN\r\n");
 		sockPuts(sfd,buf);
 		if(smtpResponse(sfd, 334)) return(TRUE) ;
@@ -1001,7 +1006,7 @@ static int smtpLogin(SOCKET sfd)
 // SMTP: MAIL FROM 
 static bool smtpSafeMailbox(const char *mailbox)
 {
-	return mailbox && mailbox[0] && !strchr(mailbox, '\r') && !strchr(mailbox, '\n');
+	return mailbox && pdw::SmtpIsSafeMailbox(mailbox);
 }
 
 static int smtpMailFrom(SOCKET sfd)

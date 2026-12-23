@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <thread>
 #include <vector>
 
 namespace
@@ -122,6 +123,22 @@ int main()
 
 		tracker.Reset();
 		Expect(tracker.quality() == 0.0, "decode quality tracker resets cleanly to 0");
+
+		DecodeQualityTracker concurrent(500.0);
+		std::vector<std::thread> workers;
+		for (int t = 0; t < 4; ++t)
+		{
+			workers.emplace_back([&concurrent, t]() {
+				for (int i = 0; i < 500; ++i)
+				{
+					concurrent.Observe((i + t) % 4, (i % 2) == 0);
+					const double q = concurrent.quality();
+					Expect(q >= 0.0 && q <= 100.0, "concurrent RX-Q remains bounded");
+					if (i == 250 && t == 0) concurrent.Reset();
+				}
+			});
+		}
+		for (auto& w : workers) w.join();
 	}
 
 	std::cout << "Signal diagnostics tests passed\n";

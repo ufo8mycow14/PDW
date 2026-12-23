@@ -47,7 +47,8 @@ public:
 		output.clear();
 		if (!rate_) return;
 		const std::uint64_t expected = (totalInput_ * ReferenceRate + rate_ - 1) / rate_;
-		const std::size_t remaining = static_cast<std::size_t>(expected - totalOutput_);
+		const std::size_t remaining = expected > totalOutput_ ?
+			static_cast<std::size_t>(expected - totalOutput_) : 0u;
 		if (rate_ != ReferenceRate && remaining)
 		{
 			// The existing FIR has at most 511 taps. Supply only its finite tail,

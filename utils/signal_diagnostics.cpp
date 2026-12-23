@@ -292,13 +292,21 @@ DecodeQualityTracker::DecodeQualityTracker(double maxWindowChecks)
 	  weightedChecks_(0.0),
 	  quality_(0.0)
 {
+	InitializeCriticalSection(&lock_);
+}
+
+DecodeQualityTracker::~DecodeQualityTracker()
+{
+	DeleteCriticalSection(&lock_);
 }
 
 void DecodeQualityTracker::Reset()
 {
+	EnterCriticalSection(&lock_);
 	weightedErrors_ = 0.0;
 	weightedChecks_ = 0.0;
 	quality_ = 0.0;
+	LeaveCriticalSection(&lock_);
 }
 
 double DecodeQualityTracker::Observe(int errors, bool pagingBch)
@@ -326,6 +334,7 @@ double DecodeQualityTracker::Observe(int errors, bool pagingBch)
 		checkWeight = static_cast<double>(clampedErrors);
 	}
 
+	EnterCriticalSection(&lock_);
 	weightedErrors_ += errorWeight;
 	weightedChecks_ += checkWeight;
 	if (weightedChecks_ > maxWindowChecks_)
@@ -342,12 +351,16 @@ double DecodeQualityTracker::Observe(int errors, bool pagingBch)
 	if (nextQuality < 0.0) nextQuality = 0.0;
 	if (nextQuality > 100.0) nextQuality = 100.0;
 	quality_ = nextQuality;
-	return quality_;
+	LeaveCriticalSection(&lock_);
+	return nextQuality;
 }
 
 double DecodeQualityTracker::quality() const
 {
-	return quality_;
+	EnterCriticalSection(&lock_);
+	const double value = quality_;
+	LeaveCriticalSection(&lock_);
+	return value;
 }
 
 } // namespace signal

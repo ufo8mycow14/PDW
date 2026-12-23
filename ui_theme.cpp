@@ -94,7 +94,7 @@ namespace
 		// them dynamically keeps older systems safe while allowing native menu
 		// bars and popup menus to match the selected Windows application theme.
 		HMODULE themeModule = GetModuleHandleW(L"uxtheme.dll");
-		if (!themeModule) themeModule = LoadLibraryW(L"uxtheme.dll");
+		if (!themeModule) themeModule = LoadLibraryExW(L"uxtheme.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
 		if (!themeModule) return;
 		SetPreferredAppModeProc setMode = reinterpret_cast<SetPreferredAppModeProc>(
 			GetProcAddress(themeModule, MAKEINTRESOURCEA(135)));

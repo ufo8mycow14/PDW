@@ -56,6 +56,30 @@ int main()
 		std::cerr << "Telnet client received an unexpected JSON stream payload.\n";
 		return 1;
 	}
+	// Verify a non-reading client cannot stall ClientCount()/Status() or Broadcast() past the bounded deadline.
+	{
+		SOCKET slowClient = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+		if (slowClient != INVALID_SOCKET &&
+			connect(slowClient, reinterpret_cast<sockaddr*>(&endpoint), sizeof(endpoint)) == 0)
+		{
+			const int smallBuf = 4096;
+			setsockopt(slowClient, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&smallBuf), sizeof(smallBuf));
+			for (int attempt = 0; attempt < 20 && server.ClientCount() == 0; ++attempt) Sleep(25);
+			const std::string big(65536, 'x');
+			const ULONGLONG start = GetTickCount64();
+			for (int round = 0; round < 32 && server.ClientCount() > 0; ++round)
+				server.Broadcast(big);
+			const ULONGLONG elapsed = GetTickCount64() - start;
+			closesocket(slowClient);
+			if (elapsed > 15000ULL)
+			{
+				server.Stop();
+				std::cerr << "Telnet broadcast stalled behind a non-reading client (" << elapsed << " ms).\n";
+				return 1;
+			}
+		}
+		else if (slowClient != INVALID_SOCKET) closesocket(slowClient);
+	}
 	for (int cycle = 0; cycle < 24; ++cycle)
 	{
 		SOCKET churn = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);

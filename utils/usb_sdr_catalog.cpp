@@ -124,11 +124,17 @@ namespace
 		items.reserve(84);
 
 		// --- Direct RTL-SDR USB Receivers (Worldwide Branded & Upstream librtlsdr VID:PIDs) ---
+		// Order V4L before V4 so the more specific "blog v4l" product hint matches first.
+		items.push_back(MakeEntry("rtlsdr-blog-v4l", 0x0BDA, 0x2838, 0,
+			"RTL-SDR Blog", "RTL-SDR Blog V4L", "RTL2832U + R828S + HF Upconverter",
+			HF_VHF_UHF, 500000ULL, 1766000000ULL,
+			USB_SDR_MODE_DIRECT_RTLSDR, USB_SDR_DRIVER_WINUSB, "blog v4l",
+			"Lite R828S variant with built-in HF upconverter + triplexed HF/VHF/UHF filtering; requires RTL-SDR Blog V1.4.0+ rtlsdr.dll (V1.4.0 bundled in 32-bit PDW; V1.4.1 supported for custom installs) and WinUSB on Interface 0."));
 		items.push_back(MakeEntry("rtlsdr-blog-v4", 0x0BDA, 0x2838, 0,
-			"RTL-SDR Blog", "RTL-SDR Blog V4 / V4L", "RTL2832U + R828D + HF Upconverter",
+			"RTL-SDR Blog", "RTL-SDR Blog V4", "RTL2832U + R828D + HF Upconverter",
 			HF_VHF_UHF, 500000ULL, 1766000000ULL,
 			USB_SDR_MODE_DIRECT_RTLSDR, USB_SDR_DRIVER_WINUSB, "blog v4",
-			"Built-in HF upconverter + triplexed HF/VHF/UHF filtering; requires RTL-SDR Blog V1.3.4+ rtlsdr.dll (bundled in 32-bit PDW) and WinUSB on Interface 0."));
+			"Built-in HF upconverter + triplexed HF/VHF/UHF filtering; requires RTL-SDR Blog V1.4.0+ rtlsdr.dll (V1.4.0 bundled in 32-bit PDW; V1.4.1 supported for custom installs) and WinUSB on Interface 0."));
 		items.push_back(MakeEntry("rtlsdr-blog-v3", 0x0BDA, 0x2838, 0,
 			"RTL-SDR Blog", "RTL-SDR Blog V3", "RTL2832U + R860/R820T2 (Direct-Sampling HF)",
 			HF_VHF_UHF, 500000ULL, 1766000000ULL,

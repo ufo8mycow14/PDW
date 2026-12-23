@@ -169,6 +169,50 @@ void TestBackup()
 	fs::remove(root);
 }
 
+void TestMutableRuntimeExclusion()
+{
+	namespace fs = std::filesystem;
+	const auto root = fs::temp_directory_path() / ("pdw-update-mutable-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
+	const auto app = root / L"program";
+	const auto current = app / L"test.exe";
+	const auto marker = app / L"PDW_BUILD_COMMIT.txt";
+	const auto write = [](const fs::path& path, const std::string& content) {
+		fs::create_directories(path.parent_path());
+		std::ofstream output(path, std::ios::binary);
+		Expect(static_cast<bool>(output << content), "write mutable fixture");
+	};
+	write(current, "old");
+	write(marker, "commit=" + base + "\nstate=clean\n");
+	const std::vector<fs::path> mutableFiles = {
+		app / L"pdw-history.sqlite3",
+		app / L"pdw-history.sqlite3-wal",
+		app / L"pdw-history.sqlite3-shm",
+		app / L"pdw-history.sqlite3-journal",
+		app / L"pdw-gateway-outbox.sqlite3",
+		app / L"pdw-messages.sqlite3",
+		app / L"custom.db",
+		app / L"pdw-pager-counts.bin",
+		app / L"Logfiles" / L"today.log",
+		app / L"PublishQueue" / L"job.pdwjob",
+		app / L"Published" / L"messages.json",
+		app / L"DeadLetter" / L"bad.pdwjob",
+		app / L"backups" / L"old.bak"
+	};
+	for (const auto& path : mutableFiles) write(path, "before");
+	const Manifest files{{"test.exe", Hash("new")}};
+	Expect(InstallWithBackup(current, root / L"restart", files, [&] {
+		write(current, "new");
+		for (const auto& path : mutableFiles) write(path, "after");
+		return true;
+	}, [] { return false; }) == Result::RestartFailed, "mutable files must not trigger verification rollback");
+	for (const auto& path : mutableFiles)
+	{
+		Expect(HashFile(path) == Hash("after"), "mutable operator file changes are preserved");
+		Expect(!fs::exists(root / L"restart" / path.lexically_relative(app)), "mutable operator file is excluded from backup");
+	}
+	fs::remove_all(root);
+}
+
 void TestWorkerResource(const wchar_t* program, const wchar_t* worker)
 {
 	const std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)> image(
@@ -242,8 +286,56 @@ void TestPolicy(const std::string& workflow)
 	change("sha256:", "sha512:");
 	change("compression-level: 0", "compression-level: 1");
 	Reject(Result::InvalidDownload, [&] { VerifyArchive(target, "tampered", "x64"); });
+	// Pagination across multiple /actions/runs pages must succeed and stay bounded.
+	{
+		unsigned pagesFetched = 0;
+		const auto pagedTarget = FindCandidate(base, [&](const std::wstring& path) {
+			if (path.find(L"/actions/runs?") == 0)
+			{
+				++pagesFetched;
+				const auto common = R"(,"actor":{"id":301272714},"triggering_actor":{"id":301272714},"head_sha":")" + head +
+					R"(","repository":{"id":1329372675},"head_repository":{"id":1329372675},"head_branch":"master","status":"completed","conclusion":"success"})";
+				if (path.find(L"&page=1") != std::wstring::npos)
+					return R"({"total_count":2,"workflow_runs":[{"workflow_id":330800294,"id":48949519621,"path":".github/workflows/build.yml","event":"push")" + common + "]}";
+				if (path.find(L"&page=2") != std::wstring::npos)
+					return R"({"total_count":2,"workflow_runs":[{"workflow_id":330847327,"id":48949518591,"path":"dynamic/github-code-scanning/codeql","event":"dynamic")" + common + "]}";
+				return std::string(R"({"total_count":2,"workflow_runs":[]})");
+			}
+			return Fixture(path, workflow);
+		});
+		Expect(pagedTarget.artifact == target.artifact && pagesFetched == 2, "paginated actions runs finds scan on page 2");
+		// Verify pagination stops strictly at the 5-page bound even when total_count stays high.
+		unsigned cappedPages = 0;
+		Reject(Result::Pending, [&] {
+			FindCandidate(base, [&](const std::wstring& path) {
+				if (path.find(L"/actions/runs?") == 0)
+				{
+					++cappedPages;
+					return std::string(R"({"total_count":9999,"workflow_runs":[]})");
+				}
+				return Fixture(path, workflow);
+			});
+		});
+		Expect(cappedPages == 1, "empty page stops pagination immediately");
+		cappedPages = 0;
+		Reject(Result::Pending, [&] {
+			FindCandidate(base, [&](const std::wstring& path) {
+				if (path.find(L"/actions/runs?") == 0)
+				{
+					++cappedPages;
+					const auto ignored = R"({"workflow_id":1,"id":)" + std::to_string(cappedPages) +
+						R"(,"path":"other.yml","event":"push","actor":{"id":1},"triggering_actor":{"id":1},"head_sha":")" + head +
+						R"(","repository":{"id":1329372675},"head_repository":{"id":1329372675},"head_branch":"master","status":"completed","conclusion":"success"})";
+					return R"({"total_count":9999,"workflow_runs":[)" + ignored + "]}";
+				}
+				return Fixture(path, workflow);
+			});
+		});
+		Expect(cappedPages == 5, "pagination is strictly bounded to 5 pages");
+	}
 	TestArchive(target);
 	TestBackup();
+	TestMutableRuntimeExclusion();
 }
 }
 

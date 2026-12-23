@@ -9,6 +9,8 @@
 #include <cmath>
 #include <algorithm>
 #include <cstring>
+#include <cstdio>
+#include <memory>
 
 namespace pdw
 {
@@ -206,6 +208,11 @@ bool RtlTcpSource::Start(const RtlTcpConfig& config, AudioSampleSink* sink)
 {
 	if (!sink || !ValidFrequency(config.frequencyHz) || config.host.empty() || config.port == 0 || config.sampleRate < 48000)
 		return false;
+	if (!config.automaticGain && (config.gainTenthsDb < 0 || config.gainTenthsDb > 600))
+	{
+		SetState(RTL_TCP_FAILED, "Manual RTL-TCP gain must be between 0 and 600 (0.0 to 60.0 dB).");
+		return false;
+	}
 	if (!Stop()) return false;
 	std::string processingError;
 	if (!ValidateRadioProcessingSettings(config.processing, config.audioSampleRate, processingError))
@@ -377,6 +384,89 @@ DWORD RtlTcpSource::NetworkThread()
 	return 0;
 }
 
+namespace
+{
+struct DnsQuery
+{
+	std::string host;
+	std::string port;
+	addrinfo hints;
+	HANDLE doneEvent;
+	int status;
+	addrinfo* addresses;
+
+	DnsQuery() : hints(), doneEvent(NULL), status(EAI_FAIL), addresses(NULL) {}
+	~DnsQuery()
+	{
+		if (addresses) freeaddrinfo(addresses);
+		if (doneEvent) CloseHandle(doneEvent);
+	}
+};
+
+DWORD WINAPI DnsLookupThread(LPVOID context)
+{
+	std::unique_ptr<std::shared_ptr<DnsQuery>> holder(
+		static_cast<std::shared_ptr<DnsQuery>*>(context));
+	std::shared_ptr<DnsQuery> query = *holder;
+	WSADATA winsock = {};
+	if (WSAStartup(MAKEWORD(2, 2), &winsock) == 0)
+	{
+		addrinfo* resolved = NULL;
+		query->status = getaddrinfo(query->host.c_str(), query->port.c_str(),
+			&query->hints, &resolved);
+		query->addresses = resolved;
+		WSACleanup();
+	}
+	if (query->doneEvent) SetEvent(query->doneEvent);
+	return 0;
+}
+
+bool ResolveHostCancellable(const std::string& host, const char* portText,
+	const addrinfo& hints, HANDLE stopEvent, ULONGLONG deadlineTick,
+	addrinfo** outAddresses)
+{
+	*outAddresses = NULL;
+	addrinfo numericHints = hints;
+	numericHints.ai_flags |= AI_NUMERICHOST;
+	if (getaddrinfo(host.c_str(), portText, &numericHints, outAddresses) == 0)
+		return true;
+
+	std::shared_ptr<DnsQuery> query(new (std::nothrow) DnsQuery());
+	if (!query) return false;
+	query->host = host;
+	query->port = portText;
+	query->hints = hints;
+	query->doneEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+	if (!query->doneEvent) return false;
+
+	auto* param = new (std::nothrow) std::shared_ptr<DnsQuery>(query);
+	if (!param) return false;
+	HANDLE lookupThread = CreateThread(NULL, 0, DnsLookupThread, param, 0, NULL);
+	if (!lookupThread)
+	{
+		delete param;
+		return false;
+	}
+	CloseHandle(lookupThread);
+
+	const ULONGLONG now = GetTickCount64();
+	const DWORD waitMs = now < deadlineTick ?
+		static_cast<DWORD>((std::min)(deadlineTick - now, static_cast<ULONGLONG>(3000))) : 0;
+	HANDLE waitHandles[2] = { stopEvent, query->doneEvent };
+	const DWORD waitResult = WaitForMultipleObjects(stopEvent ? 2 : 1,
+		stopEvent ? waitHandles : &query->doneEvent, FALSE, waitMs);
+	if ((stopEvent && waitResult != WAIT_OBJECT_0 + 1) ||
+		(!stopEvent && waitResult != WAIT_OBJECT_0))
+	{
+		return false;
+	}
+	if (query->status != 0 || !query->addresses) return false;
+	*outAddresses = query->addresses;
+	query->addresses = NULL;
+	return true;
+}
+}
+
 bool RtlTcpSource::ConnectAndReceive()
 {
 	char portText[16];
@@ -385,10 +475,13 @@ bool RtlTcpSource::ConnectAndReceive()
 	hints.ai_family = AF_UNSPEC;
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_protocol = IPPROTO_TCP;
+	const ULONGLONG connectDeadline = GetTickCount64() + 4000;
 	addrinfo* addresses = NULL;
-	if (getaddrinfo(config_.host.c_str(), portText, &hints, &addresses) != 0)
+	if (!ResolveHostCancellable(config_.host, portText, hints, stopEvent_, connectDeadline, &addresses))
 	{
-		SetState(RTL_TCP_FAILED, "RTL-TCP host name could not be resolved.");
+		SetState(RTL_TCP_FAILED, StopRequested(stopEvent_) ?
+			"RTL-TCP connection cancelled." :
+			"RTL-TCP host name could not be resolved.");
 		SetEvent(readyEvent_);
 		return false;
 	}
@@ -396,15 +489,70 @@ bool RtlTcpSource::ConnectAndReceive()
 	SOCKET socketValue = INVALID_SOCKET;
 	for (addrinfo* address = addresses; address && socketValue == INVALID_SOCKET; address = address->ai_next)
 	{
+		if (StopRequested(stopEvent_) || GetTickCount64() >= connectDeadline) break;
 		SOCKET candidate = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
 		if (candidate == INVALID_SOCKET) continue;
-		DWORD timeout = 2000;
-		setsockopt(candidate, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
-		setsockopt(candidate, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
-		if (connect(candidate, address->ai_addr, static_cast<int>(address->ai_addrlen)) == 0)
-			socketValue = candidate;
-		else
+		u_long nonBlocking = 1;
+		if (ioctlsocket(candidate, FIONBIO, &nonBlocking) == SOCKET_ERROR)
+		{
 			closesocket(candidate);
+			continue;
+		}
+		WSAEVENT connectEvent = WSACreateEvent();
+		if (connectEvent == WSA_INVALID_EVENT)
+		{
+			closesocket(candidate);
+			continue;
+		}
+		if (WSAEventSelect(candidate, connectEvent, FD_CONNECT) == SOCKET_ERROR)
+		{
+			WSACloseEvent(connectEvent);
+			closesocket(candidate);
+			continue;
+		}
+		bool connected = false;
+		const int connectResult = connect(candidate, address->ai_addr,
+			static_cast<int>(address->ai_addrlen));
+		if (connectResult == 0)
+		{
+			connected = true;
+		}
+		else if (WSAGetLastError() == WSAEWOULDBLOCK)
+		{
+			const ULONGLONG now = GetTickCount64();
+			const DWORD waitMs = now < connectDeadline ?
+				static_cast<DWORD>((std::min)(connectDeadline - now, static_cast<ULONGLONG>(2500))) : 0;
+			WSAEVENT events[2] = { stopEvent_, connectEvent };
+			const DWORD eventCount = stopEvent_ ? 2 : 1;
+			const DWORD waitResult = WSAWaitForMultipleEvents(eventCount,
+				stopEvent_ ? events : &connectEvent, FALSE, waitMs, FALSE);
+			if ((stopEvent_ && waitResult == WSA_WAIT_EVENT_0 + 1) ||
+				(!stopEvent_ && waitResult == WSA_WAIT_EVENT_0))
+			{
+				WSANETWORKEVENTS netEvents = {};
+				if (WSAEnumNetworkEvents(candidate, connectEvent, &netEvents) == 0 &&
+					(netEvents.lNetworkEvents & FD_CONNECT) != 0 &&
+					netEvents.iErrorCode[FD_CONNECT_BIT] == 0)
+				{
+					connected = true;
+				}
+			}
+		}
+		WSAEventSelect(candidate, NULL, 0);
+		WSACloseEvent(connectEvent);
+		if (connected)
+		{
+			nonBlocking = 0;
+			ioctlsocket(candidate, FIONBIO, &nonBlocking);
+			DWORD timeout = 2000;
+			setsockopt(candidate, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+			setsockopt(candidate, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+			socketValue = candidate;
+		}
+		else
+		{
+			closesocket(candidate);
+		}
 	}
 	freeaddrinfo(addresses);
 	if (socketValue == INVALID_SOCKET)
@@ -426,12 +574,15 @@ bool RtlTcpSource::ConnectAndReceive()
 		return false;
 	}
 
-	const bool configured =
+	const bool manualGainValid = config_.automaticGain ||
+		(config_.gainTenthsDb >= 0 && config_.gainTenthsDb <= 600);
+	const bool configured = manualGainValid &&
 		SendCommand(socketValue, 0x01, config_.frequencyHz) &&
 		SendCommand(socketValue, 0x02, config_.sampleRate) &&
 		SendCommand(socketValue, 0x03, config_.automaticGain ? 0u : 1u) &&
 		(config_.automaticGain || SendCommand(socketValue, 0x04,
 			static_cast<std::uint32_t>(config_.gainTenthsDb))) &&
+		SendCommand(socketValue, 0x08, config_.automaticGain ? 1u : 0u) &&
 		SendCommand(socketValue, 0x05, static_cast<std::uint32_t>(config_.frequencyCorrectionPpm));
 	if (!configured)
 	{
@@ -496,10 +647,24 @@ namespace
 			return configured;
 		}
 		const char* names[] = { "rtlsdr.dll", "librtlsdr.dll" };
+		char modulePath[MAX_PATH] = {};
+		const DWORD moduleLength = GetModuleFileNameA(NULL, modulePath, MAX_PATH);
+		std::string appDirectory;
+		if (moduleLength > 0 && moduleLength < MAX_PATH)
+		{
+			const std::string fullModule(modulePath, moduleLength);
+			const std::string::size_type slash = fullModule.find_last_of("\\/");
+			if (slash != std::string::npos) appDirectory = fullModule.substr(0, slash);
+		}
 		for (std::size_t index = 0; index < sizeof(names) / sizeof(names[0]); ++index)
 		{
 			HMODULE library = LoadLibraryExA(names[index], NULL,
 				LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+			if (!library && GetLastError() == ERROR_INVALID_PARAMETER && !appDirectory.empty())
+			{
+				const std::string fullPath = appDirectory + "\\" + names[index];
+				library = LoadLibraryExA(fullPath.c_str(), NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+			}
 			if (library) return library;
 		}
 		return NULL;
@@ -524,6 +689,11 @@ RtlSdrSource::~RtlSdrSource()
 bool RtlSdrSource::Start(const RtlTcpConfig& config, unsigned int deviceIndex, AudioSampleSink* sink)
 {
 	if (!sink || !ValidFrequency(config.frequencyHz) || config.sampleRate < 48000) return false;
+	if (!config.automaticGain && (config.gainTenthsDb < 0 || config.gainTenthsDb > 600))
+	{
+		SetState(RTL_TCP_FAILED, "Manual RTL-SDR gain must be between 0 and 600 (0.0 to 60.0 dB).");
+		return false;
+	}
 	if (!Stop()) return false;
 	std::string processingError;
 	if (!ValidateRadioProcessingSettings(config.processing, config.audioSampleRate, processingError))
@@ -786,7 +956,7 @@ DWORD RtlSdrSource::DeviceThread()
 	if (result == 0)
 	{
 		const int correctionResult = setCorrection(device, config_.frequencyCorrectionPpm);
-		result = correctionResult == -2 ? 0 : correctionResult;
+		result = (config_.frequencyCorrectionPpm == 0 && correctionResult == -2) ? 0 : correctionResult;
 	}
 	if (result == 0) result = setGainMode(device, config_.automaticGain ? 0 : 1);
 	if (result == 0 && !config_.automaticGain) result = setGain(device, config_.gainTenthsDb);
@@ -821,7 +991,7 @@ DWORD RtlSdrSource::DeviceThread()
 	SetState(RTL_TCP_RUNNING, NULL);
 	SetEvent(readyEvent_);
 	const std::uint32_t asyncTransferBytes = ChooseRtlAsyncTransferBytes(config_.sampleRate);
-	readAsync(device, ReadCallback, this, 32u, asyncTransferBytes);
+	const int readResult = readAsync(device, ReadCallback, this, 32u, asyncTransferBytes);
 
 	EnterCriticalSection(&lock_);
 	device_ = NULL;
@@ -830,7 +1000,22 @@ DWORD RtlSdrSource::DeviceThread()
 	closeDevice(device);
 	FreeLibrary(library_);
 	library_ = NULL;
-	if (!StopRequested(stopEvent_)) SetState(RTL_TCP_FAILED, "RTL-SDR capture ended unexpectedly.");
+	if (readResult != 0)
+	{
+		char trace[128];
+		snprintf(trace, sizeof(trace), "PDW RTL-SDR: rtlsdr_read_async returned %d\r\n", readResult);
+		OutputDebugStringA(trace);
+	}
+	if (!StopRequested(stopEvent_))
+	{
+		char message[160];
+		if (readResult != 0)
+			snprintf(message, sizeof(message),
+				"RTL-SDR capture ended unexpectedly (error %d).", readResult);
+		else
+			snprintf(message, sizeof(message), "RTL-SDR capture ended unexpectedly.");
+		SetState(RTL_TCP_FAILED, message);
+	}
 	return 0;
 }
 

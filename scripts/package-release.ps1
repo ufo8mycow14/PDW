@@ -295,11 +295,12 @@ try {
     $forbidden = Get-ChildItem -LiteralPath $staging -Recurse -Force -File | Where-Object {
         $_.Name -ieq 'filters.ini' -or
         (Test-PdwPrivateTransactionArtifactName $_.Name) -or
+        (Test-PdwForbiddenPackageArtifact $_ $staging) -or
         $_.Name -match '(?i)\.(log|sqlite|sqlite3|db|iq|sigmf-data)$' -or
         $_.FullName -match '(?i)[\\/](Published|PublishQueue|DeadLetter|Generated)[\\/]'
     }
     if ($forbidden) {
-        throw "Generated/private runtime files were found in the package: $($forbidden.FullName -join ', ')"
+        throw "Generated/private filter, database, or runtime files were found in the package: $($forbidden.FullName -join ', ')"
     }
 
     $nonEmptySecret = Get-ChildItem -LiteralPath $staging -Recurse -Force -File |

@@ -267,7 +267,10 @@ namespace
 			return false;
 		}
 		if (credential->CredentialBlob && credential->CredentialBlobSize)
+		{
 			value.assign(reinterpret_cast<const char*>(credential->CredentialBlob), credential->CredentialBlobSize);
+			SecureZeroMemory(credential->CredentialBlob, credential->CredentialBlobSize);
+		}
 		CredFree(credential);
 		return true;
 	}

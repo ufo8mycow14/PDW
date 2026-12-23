@@ -301,7 +301,10 @@ namespace
 		if (!CredReadA(CredentialTarget(name).c_str(), CRED_TYPE_GENERIC, 0, &credential))
 			return GetLastError() == ERROR_NOT_FOUND;
 		if (credential->CredentialBlob && credential->CredentialBlobSize)
+		{
 			value.assign(reinterpret_cast<const char*>(credential->CredentialBlob), credential->CredentialBlobSize);
+			SecureZeroMemory(credential->CredentialBlob, credential->CredentialBlobSize);
+		}
 		CredFree(credential);
 		return true;
 	}
@@ -321,12 +324,67 @@ namespace
 		return CredWriteA(&credential, 0) != FALSE;
 	}
 
+	bool ValidateWebhookUrl(const std::string& url, std::string& error)
+	{
+		error.clear();
+		if (url.empty() || url.size() > PUBLISH_URL_LEN)
+		{
+			error = "Webhook URL is empty or too long.";
+			return false;
+		}
+		for (unsigned char ch : url)
+		{
+			if (ch <= 0x20u || ch == 0x7Fu)
+			{
+				error = "Webhook URL cannot contain whitespace or control characters.";
+				return false;
+			}
+		}
+		CURLU* parsed = curl_url();
+		if (!parsed)
+		{
+			error = "Unable to initialize webhook URL validation.";
+			return false;
+		}
+		const CURLUcode parseResult = curl_url_set(parsed, CURLUPART_URL, url.c_str(), 0);
+		char* scheme = NULL;
+		char* host = NULL;
+		char* user = NULL;
+		char* password = NULL;
+		char* fragment = NULL;
+		if (parseResult == CURLUE_OK) curl_url_get(parsed, CURLUPART_SCHEME, &scheme, 0);
+		if (parseResult == CURLUE_OK) curl_url_get(parsed, CURLUPART_HOST, &host, 0);
+		curl_url_get(parsed, CURLUPART_USER, &user, 0);
+		curl_url_get(parsed, CURLUPART_PASSWORD, &password, 0);
+		curl_url_get(parsed, CURLUPART_FRAGMENT, &fragment, 0);
+		if (parseResult != CURLUE_OK || !scheme || _stricmp(scheme, "https") != 0)
+			error = "Webhook delivery refused because the URL is not a valid HTTPS URL.";
+		else if (!host || !host[0])
+			error = "Webhook URL must include a host name.";
+		else if (user || password)
+			error = "Webhook URL must not include embedded credentials.";
+		else if (fragment)
+			error = "Webhook URL must not contain a # fragment.";
+		if (scheme) curl_free(scheme);
+		if (host) curl_free(host);
+		if (user) curl_free(user);
+		if (password) curl_free(password);
+		if (fragment) curl_free(fragment);
+		curl_url_cleanup(parsed);
+		return error.empty();
+	}
+
 	std::string HmacSha256(const std::string& secret, const std::string& payload)
 	{
 		unsigned char digest[EVP_MAX_MD_SIZE];
 		unsigned int digestLength = 0;
-		HMAC(EVP_sha256(), secret.data(), static_cast<int>(secret.size()),
+		unsigned char* result = HMAC(EVP_sha256(), secret.data(), static_cast<int>(secret.size()),
 			reinterpret_cast<const unsigned char*>(payload.data()), payload.size(), digest, &digestLength);
+		if (!result || !digestLength)
+		{
+			SecureZeroMemory(digest, sizeof(digest));
+			return std::string();
+		}
 		static const char hex[] = "0123456789abcdef";
 		std::string output(digestLength * 2, '0');
 		for (unsigned int index = 0; index < digestLength; ++index)
@@ -348,14 +406,16 @@ namespace
 	{
 		const std::string targetUrl = (task.test && !task.testUrl.empty()) ?
 			task.testUrl : config.webhookUrl;
-		if (targetUrl.compare(0, 8, "https://") != 0)
-		{
-			error = "Webhook delivery refused because the URL is not HTTPS.";
-			return false;
-		}
 		if (!g_curlInitialized)
 		{
 			error = "Webhook delivery is unavailable because HTTPS support did not initialize.";
+			return false;
+		}
+		if (!ValidateWebhookUrl(targetUrl, error))
+			return false;
+		if (pdw::publishing::HasUnsafeHeaderCharacters(task.event.id))
+		{
+			error = "Webhook delivery refused because the event identifier contains unsafe header characters.";
 			return false;
 		}
 		std::string bearer = task.test ? task.testBearer : std::string();
@@ -375,12 +435,32 @@ namespace
 			if (bearer.empty()) ReadSecret("Bearer", bearer);
 			if (hmac.empty()) ReadSecret("HMAC", hmac);
 		}
+		if (pdw::publishing::HasUnsafeHeaderCharacters(bearer))
+		{
+			error = "Webhook bearer token contains invalid control characters.";
+			WipeString(bearer);
+			WipeString(hmac);
+			return false;
+		}
+		std::string signatureDigest;
+		if (!hmac.empty())
+		{
+			signatureDigest = HmacSha256(hmac, task.payload);
+			if (signatureDigest.empty())
+			{
+				error = "Unable to compute webhook HMAC signature.";
+				WipeString(bearer);
+				WipeString(hmac);
+				return false;
+			}
+		}
 		CURL* curl = curl_easy_init();
 		if (!curl)
 		{
 			error = "Unable to create HTTPS publishing request.";
 			WipeString(bearer);
 			WipeString(hmac);
+			WipeString(signatureDigest);
 			return false;
 		}
 		struct curl_slist* headers = NULL;
@@ -395,9 +475,9 @@ namespace
 			headers = curl_slist_append(headers, authorization.c_str());
 		}
 		std::string signature;
-		if (!hmac.empty())
+		if (!signatureDigest.empty())
 		{
-			signature = "X-PDW-Signature: sha256=" + HmacSha256(hmac, task.payload);
+			signature = "X-PDW-Signature: sha256=" + signatureDigest;
 			headers = curl_slist_append(headers, signature.c_str());
 		}
 		curl_easy_setopt(curl, CURLOPT_URL, targetUrl.c_str());
@@ -409,6 +489,7 @@ namespace
 		curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 15000L);
 		curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
 		curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+		curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
 		curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
 		const std::string userAgent = std::string("PDW/") + (pdw_version ? pdw_version : "unknown") + " publishing";
 		curl_easy_setopt(curl, CURLOPT_USERAGENT, userAgent.c_str());
@@ -422,6 +503,7 @@ namespace
 		curl_easy_cleanup(curl);
 		WipeString(bearer);
 		WipeString(hmac);
+		WipeString(signatureDigest);
 		WipeString(authorization);
 		WipeString(signature);
 		if (result == CURLE_OK && status >= 200 && status < 300) return true;
@@ -1168,11 +1250,12 @@ void PublishingSettingsChanged(void)
 	OutputHealthSetEnabled(OUTPUT_HEALTH_PUBLISHING,
 		config.enabled && config.acknowledged && !config.paused &&
 		(config.staticEnabled || config.webhookEnabled));
+	std::string urlError;
 	if (!config.enabled) SetStatus("Publishing is disabled.");
 	else if (!config.acknowledged) SetStatus("Publishing cannot start until the jurisdiction and permission acknowledgement is accepted.");
 	else if (!config.staticEnabled && !config.webhookEnabled) SetStatus("Choose static files, an HTTPS webhook, or both.");
-	else if (config.webhookEnabled && config.webhookUrl.compare(0, 8, "https://") != 0) SetStatus("Publishing webhook must use HTTPS.");
 	else if (config.webhookEnabled && !g_curlInitialized) SetStatus("Publishing HTTPS support is unavailable; static publishing remains available.");
+	else if (config.webhookEnabled && !ValidateWebhookUrl(config.webhookUrl, urlError)) SetStatus(urlError);
 	else if (config.paused) SetStatus("Publishing is enabled but paused; queued events are retained.");
 	else SetStatus("Publishing is enabled and ready.");
 	if (g_workEvent) SetEvent(g_workEvent);
@@ -1267,8 +1350,10 @@ BOOL FAR PASCAL PublishingDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM)
 				case IDC_PUBLISH_TEST:
 				{
 					char url[PUBLISH_URL_LEN + 1]; GetDlgItemText(hDlg, IDC_PUBLISH_URL, url, sizeof(url));
-					if (strncmp(url, "https://", 8) != 0) { MessageBox(hDlg, "Webhook tests require an HTTPS URL.", "PDW Publishing", MB_ICONERROR); return TRUE; }
+					std::string urlError;
+					if (!ValidateWebhookUrl(url, urlError)) { MessageBox(hDlg, urlError.c_str(), "PDW Publishing", MB_ICONERROR); return TRUE; }
 					char bearer[2049], hmac[2049]; GetDlgItemText(hDlg, IDC_PUBLISH_BEARER, bearer, sizeof(bearer)); GetDlgItemText(hDlg, IDC_PUBLISH_HMAC, hmac, sizeof(hmac));
+					if (pdw::publishing::HasUnsafeHeaderCharacters(bearer)) { SecureZeroMemory(bearer, sizeof(bearer)); SecureZeroMemory(hmac, sizeof(hmac)); MessageBox(hDlg, "Bearer token cannot contain line breaks or control characters.", "PDW Publishing", MB_ICONERROR); return TRUE; }
 					PublishTask task; task.test = true; task.targets = pdw::publishing::PUBLISH_JOB_TARGET_WEBHOOK; task.testUrl = url; task.testBearer = bearer; task.testHmac = hmac; task.event = pdw::events::BuildTestEvent("Publishing"); task.event.message = "PDW webhook configuration test"; task.payload = pdw::publishing::BuildJsonObject(task.event); const bool queued = QueueTask(task);
 					SecureZeroMemory(bearer, sizeof(bearer)); SecureZeroMemory(hmac, sizeof(hmac));
 					if (queued) SetDlgItemText(hDlg, IDC_PUBLISH_STATUS, "Webhook test queued without decoded message content.");
@@ -1284,10 +1369,12 @@ BOOL FAR PASCAL PublishingDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM)
 					GetDlgItemText(hDlg, IDC_PUBLISH_PATH, path, sizeof(path)); GetDlgItemText(hDlg, IDC_PUBLISH_URL, url, sizeof(url)); GetDlgItemText(hDlg, IDC_PUBLISH_ALIAS, alias, sizeof(alias)); GetDlgItemText(hDlg, IDC_PUBLISH_BEARER, bearer, sizeof(bearer)); GetDlgItemText(hDlg, IDC_PUBLISH_HMAC, hmac, sizeof(hmac));
 					const bool staticEnabled = IsDlgButtonChecked(hDlg, IDC_PUBLISH_STATIC) == BST_CHECKED;
 					const bool webhookEnabled = IsDlgButtonChecked(hDlg, IDC_PUBLISH_WEBHOOK) == BST_CHECKED;
-					if (enabled && !staticEnabled && !webhookEnabled) { MessageBox(hDlg, "Choose static files, an HTTPS webhook, or both.", "PDW Publishing", MB_ICONWARNING); return TRUE; }
-					if (enabled && staticEnabled && !path[0]) { MessageBox(hDlg, "Choose a static publishing folder.", "PDW Publishing", MB_ICONWARNING); return TRUE; }
-					if (enabled && webhookEnabled && strncmp(url, "https://", 8) != 0) { MessageBox(hDlg, "The publishing webhook must use HTTPS.", "PDW Publishing", MB_ICONWARNING); return TRUE; }
-					BOOL translated = FALSE; UINT interval = GetDlgItemInt(hDlg, IDC_PUBLISH_INTERVAL, &translated, FALSE); if (!translated || interval > 86400) { MessageBox(hDlg, "Minimum interval must be between 0 and 86400 seconds.", "PDW Publishing", MB_ICONWARNING); return TRUE; }
+					if (enabled && !staticEnabled && !webhookEnabled) { SecureZeroMemory(bearer, sizeof(bearer)); SecureZeroMemory(hmac, sizeof(hmac)); MessageBox(hDlg, "Choose static files, an HTTPS webhook, or both.", "PDW Publishing", MB_ICONWARNING); return TRUE; }
+					if (enabled && staticEnabled && !path[0]) { SecureZeroMemory(bearer, sizeof(bearer)); SecureZeroMemory(hmac, sizeof(hmac)); MessageBox(hDlg, "Choose a static publishing folder.", "PDW Publishing", MB_ICONWARNING); return TRUE; }
+					std::string urlError;
+					if (enabled && webhookEnabled && !ValidateWebhookUrl(url, urlError)) { SecureZeroMemory(bearer, sizeof(bearer)); SecureZeroMemory(hmac, sizeof(hmac)); MessageBox(hDlg, urlError.c_str(), "PDW Publishing", MB_ICONWARNING); return TRUE; }
+					if (pdw::publishing::HasUnsafeHeaderCharacters(bearer)) { SecureZeroMemory(bearer, sizeof(bearer)); SecureZeroMemory(hmac, sizeof(hmac)); MessageBox(hDlg, "Bearer token cannot contain line breaks or control characters.", "PDW Publishing", MB_ICONWARNING); return TRUE; }
+					BOOL translated = FALSE; UINT interval = GetDlgItemInt(hDlg, IDC_PUBLISH_INTERVAL, &translated, FALSE); if (!translated || interval > 86400) { SecureZeroMemory(bearer, sizeof(bearer)); SecureZeroMemory(hmac, sizeof(hmac)); MessageBox(hDlg, "Minimum interval must be between 0 and 86400 seconds.", "PDW Publishing", MB_ICONWARNING); return TRUE; }
 					Profile.publishingEnabled = enabled; Profile.publishingPermissionAcknowledged = acknowledged; Profile.publishingPaused = IsDlgButtonChecked(hDlg, IDC_PUBLISH_PAUSED) == BST_CHECKED; Profile.publishingFilteredOnly = IsDlgButtonChecked(hDlg, IDC_PUBLISH_FILTERED) == BST_CHECKED; Profile.publishingStaticEnabled = staticEnabled; Profile.publishingWebhookEnabled = webhookEnabled; Profile.publishingMaskAddress = IsDlgButtonChecked(hDlg, IDC_PUBLISH_MASK) == BST_CHECKED; Profile.publishingIncludeMessage = IsDlgButtonChecked(hDlg, IDC_PUBLISH_MESSAGE) == BST_CHECKED; Profile.publishingMinimumIntervalSeconds = interval;
 					CopyText(Profile.publishingOutputPath, sizeof(Profile.publishingOutputPath), path); CopyText(Profile.publishingWebhookUrl, sizeof(Profile.publishingWebhookUrl), url); CopyText(Profile.publishingSourceAlias, sizeof(Profile.publishingSourceAlias), alias);
 					if ((bearer[0] && !WriteSecret("Bearer", bearer)) || (hmac[0] && !WriteSecret("HMAC", hmac))) { SecureZeroMemory(bearer, sizeof(bearer)); SecureZeroMemory(hmac, sizeof(hmac)); MessageBox(hDlg, "Windows Credential Manager could not save the publishing secret.", "PDW Publishing", MB_ICONERROR); return TRUE; }

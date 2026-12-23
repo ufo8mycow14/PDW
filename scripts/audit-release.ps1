@@ -101,6 +101,12 @@ Require-Match $workflow ([regex]::Escape('.\scripts\build-installer.ps1')) "GitH
 Require-Match $workflow ([regex]::Escape('.\tests\installer_smoke.ps1')) "GitHub workflow does not test install, settings co-location, upgrade and uninstall."
 Require-Match $workflow ([regex]::Escape("$packageBase-Setup.exe")) "GitHub workflow installer name does not match $packageBase."
 Require-Match $workflow ([regex]::Escape("$packageBase-Portable-")) "GitHub workflow does not upload architecture-labelled portable packages."
+# Enforce 40-character SHA pinning on every GitHub Action in build.yml.
+foreach ($actionLine in ($workflow -split "`n" | Where-Object { $_ -match '^\s*uses:\s*' })) {
+    if ($actionLine -notmatch '^\s*uses:\s*[^@\s]+@[0-9a-f]{40}(?:\s+#.*)?$') {
+        Add-Failure "GitHub Action is not pinned to a 40-character commit SHA: $($actionLine.Trim())"
+    }
+}
 
 $readme = Read-RepoFile "Readme"
 $badgeLabel = [uri]::EscapeDataString($display.Substring(4))
@@ -238,6 +244,35 @@ Require-Match $stageScript 'Assert-PdwNeutralProfile' 'Installer staging must va
 Require-NoMatch $stageScript 'packaging\\filters\.ini' "Installer staging must not restore fresh filters.ini deployment."
 Require-Match $packageScript '(?s)\$forbidden\s*=\s*Get-ChildItem.*?-Recurse.*?\.Name\s+-ieq\s+''filters\.ini''' "Portable packaging does not recursively reject a fresh filters.ini."
 Require-Match $stageScript '(?s)\$forbiddenArtifacts\s*=\s*Get-ChildItem.*?-Recurse.*?\.Name\s+-ieq\s+"filters\.ini"' "Installer staging does not recursively reject a fresh filters.ini."
+Require-Match $stageScript 'Test-PdwForbiddenPackageArtifact' "Installer staging does not enforce the shared forbidden filter/database predicate."
+Require-Match $packageScript 'Test-PdwForbiddenPackageArtifact' "Portable packaging does not enforce the shared forbidden filter/database predicate."
+Require-Match $buildInstallerScript 'Test-PdwForbiddenPackageArtifact' "Setup compilation does not enforce the shared forbidden filter/database predicate."
+Require-Match $installer '\*\.sqlite\*' "Installer Excludes does not block SQLite databases and sidecars."
+Require-Match $installer '\*\.db\*' "Installer Excludes does not block .db files and sidecars."
+Require-Match $installer '\*\.filters\.\*' "Installer Excludes does not block nested/wildcard filter files."
+Require-Match $installer '\*\.csv' "Installer Excludes does not block CSV exports."
+Require-Match $releaseProvenanceSmoke 'sample\.sqlite-wal' "Release provenance smoke does not test .sqlite-wal rejection."
+Require-Match $releaseProvenanceSmoke 'sample\.filters\.csv' "Release provenance smoke does not test nested .filters.csv rejection."
+Require-Match $dependencyScript 'libssh2PatchSetSha256' "Dependency build script does not pin libssh2 CVE patch hashes."
+Require-Match $notices 'curl-8_24_0' "THIRD_PARTY_NOTICES.md curl release link is stale (expected curl-8_24_0)."
+$uiTheme = Read-RepoFile "ui_theme.cpp"
+Require-Match $uiTheme 'LOAD_LIBRARY_SEARCH_SYSTEM32' "ui_theme.cpp does not load uxtheme.dll with LOAD_LIBRARY_SEARCH_SYSTEM32."
+$updateInstall = Read-RepoFile "utils\update_install.cpp"
+Require-Match $updateInstall 'MutableRuntimeFile' "update_install.cpp does not exclude mutable runtime databases/logs from rollback verification."
+$updateFeed = Read-RepoFile "utils\update_feed.cpp"
+Require-Match $updateFeed 'per_page=100' "update_feed.cpp does not paginate /actions/runs beyond 20 results."
+$publishingCpp = Read-RepoFile "utils\publishing.cpp"
+Require-Match $publishingCpp 'CURLOPT_FOLLOWLOCATION,\s*0L' "publishing.cpp does not disable HTTP redirects explicitly."
+Require-Match $publishingCpp 'SecureZeroMemory' "publishing.cpp does not zero CredentialBlob before CredFree."
+$messageArchive = Read-RepoFile "utils\message_archive.cpp"
+Require-Match $messageArchive 'SpreadsheetCsvEscape' "message_archive.cpp does not default CSV export to spreadsheet-safe escaping."
+Require-Match $messageArchive 'SQLITE_OPEN_NOFOLLOW|SQLITE_DBCONFIG_DEFENSIVE' "message_archive.cpp missing defensive SQLite guards."
+$smtpCore = Read-RepoFile "utils\smtp_message_core.cpp"
+Require-Match $smtpCore 'SmtpIsSafeMailbox' "smtp_message_core.cpp missing SmtpIsSafeMailbox check."
+$pdwCpp = Read-RepoFile "PDW.cpp"
+Require-Match $pdwCpp 'IsCapcodeDirectoryDialogActive' "PDW.cpp timers are not guarded by IsCapcodeDirectoryDialogActive."
+Require-Match $messagePipeline 'explicitAppName' "Misc.cpp ActivateCommandFile does not pass explicit lpApplicationName."
+Require-NoMatch $cmakeScript 'set_property\(TARGET PDW PROPERTY MSVC_RUNTIME_LIBRARY\s+"MultiThreaded(?:[^"\n]*Debug>)?(?:Debug)?"' "CMake must not override the PDW target to static MSVC runtime (/MT)."
 Require-Match $releaseProvenance 'function Test-PdwPrivateTransactionArtifactName' "Release provenance does not define the shared private transaction-artifact predicate."
 Require-Match $packageScript 'Test-PdwPrivateTransactionArtifactName' "Portable packaging does not use the shared local-audio transaction-artifact predicate."
 Require-Match $stageScript 'Test-PdwPrivateTransactionArtifactName' "Installer staging does not use the shared local-audio transaction-artifact predicate."
@@ -319,10 +354,11 @@ if ($returnedKernelAssets.Count -gt 0) {
         ($returnedKernelAssets -join ', '))
 }
 $trackedFilters = @($tracked | Where-Object {
-    [System.IO.Path]::GetFileName($_) -ieq "filters.ini"
+    $candidatePath = Join-Path $repoRoot ($_.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+    Test-PdwForbiddenPackageArtifact ([System.IO.FileInfo]::new($candidatePath)) $repoRoot -AllowSourceFixtures
 })
 if ($trackedFilters.Count -gt 0) {
-    Add-Failure ("Fresh-package filters.ini has returned; the Capcode Directory owns filter persistence: " +
+    Add-Failure ("User filter, capcode export, database/sidecar, log, or backup files must never be tracked in Git: " +
         ($trackedFilters -join ', '))
 }
 

@@ -43,11 +43,14 @@ extern "C" {
 #endif
 
 
+#include <stddef.h>
+
 extern OSVERSIONINFO OSVersionInfo ;
 extern TCHAR		 szOSType[128] ;
 extern int			 nOSType ;
 
 int GetOSType(TCHAR *szOS) ;
+int GetOSTypeEx(TCHAR *szOS, size_t cchOS) ;
 
 #ifdef __cplusplus
 }

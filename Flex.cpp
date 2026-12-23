@@ -320,27 +320,49 @@ void FLEX::FlexTIME()
 	if (strstr(szPath, "DEBUG")) return;
 
 	int i;
-	char temp[MAX_PATH];
-	char szFlexTIME[128];
 
-	float frame_seconds= (iCurrentFrame & 0x1f) * 1.875;
-	int seconds		 = frame_seconds;
+	float frame_seconds= (iCurrentFrame & 0x1f) * 1.875f;
+	int seconds = static_cast<int>(frame_seconds);
+	if (seconds < 0) seconds = 0;
+	if (seconds > 59) seconds = 59;
 
 	static int FLEX_time=0, FLEX_date=0, count=0;
+	static bool havePendingDate=false, havePendingTime=false;
+	static WORD pendingYear=0, pendingMonth=0, pendingDay=0;
+	static WORD pendingHour=0, pendingMinute=0;
+	static int pendingDateFrame=-1, pendingTimeFrame=-1;
 
 	bool bTime = false, bDate = false;
+	WORD parsedYear=0, parsedMonth=0, parsedDay=0;
+	WORD parsedHour=0, parsedMinute=0;
 
-//	OUTPUTDEBUGMSG((("Frame[0] = 0x%08X\n"), frame[0]));		
-//	OUTPUTDEBUGMSG((("Priority addresses %d\n"), (frame[0] >> 4) & 0xF));		
-//	OUTPUTDEBUGMSG((("End Block %d\n"), (frame[0] >> 8) & 0x3));		
-//	OUTPUTDEBUGMSG((("Vector %d\n"), (frame[0] >> 10) & 0x7));		
-//	OUTPUTDEBUGMSG((("Frame Id %d\n"), (frame[0] >> 16) & 0x7));		
+	auto isLeapYear = [](WORD year) -> bool
+	{
+		return (year % 4u == 0u && year % 100u != 0u) || (year % 400u == 0u);
+	};
+	auto daysInMonth = [&](WORD year, WORD month) -> WORD
+	{
+		static const WORD kDays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+		if (month < 1 || month > 12) return 0;
+		if (month == 2 && isLeapYear(year)) return 29;
+		return kDays[month - 1];
+	};
+	auto resolveFlexYear = [](unsigned int year5, WORD referenceYear) -> WORD
+	{
+		// FLEX encodes year mod 32 starting from 1994 (0..31 -> 1994..2025, rolling to 2026..2057).
+		const int anchorYear = referenceYear >= 2026 ? static_cast<int>(referenceYear) : 2026;
+		int year = 1994 + static_cast<int>(year5 & 0x1Fu);
+		while (year + 16 < anchorYear) year += 32;
+		return static_cast<WORD>(year);
+	};
+
+	SYSTEMTIME localNow = {};
+	GetLocalTime(&localNow);
 
 	for (i=0; i<=((frame[0] >> 8) & 0x03); i++)
 	{
 		if(xsumchk(frame[i]) != 0)
 		{
-//			OUTPUTDEBUGMSG((("CRC error in BIW[%d]! (0x%08X)\n"), i, frame[i]));
 			return;
 		}
 		if(i)
@@ -348,49 +370,91 @@ void FLEX::FlexTIME()
 			switch((frame[i] >> 4) & 0x07)
 			{
 				case 0:
-//					OUTPUTDEBUGMSG((("frame[i]: Type == SSID/Local ID's (i8-i0)(512) & Coverage Zones (c4-c0)(32)\n")));
 					break;
 				case 1:
 				{
-					long biw = frame[i];
+					unsigned long biw = static_cast<unsigned long>(frame[i]);
 					biw >>= 7;
-					recFlexTime.wYear = (biw & 0x1F) + 1994;
+					const WORD candidateYear = resolveFlexYear(static_cast<unsigned int>(biw & 0x1Fu), localNow.wYear);
 					biw >>= 5;
-					recFlexTime.wDay = biw & 0x1F;
+					const WORD candidateDay = static_cast<WORD>(biw & 0x1Fu);
 					biw >>= 5;
-					recFlexTime.wMonth = (biw & 0xF);
-					bDate = true;
-					FLEX_date=1;
-//					OUTPUTDEBUGMSG((("BIW DATE: %d-%d-%d\n"), recFlexTime.wDay, recFlexTime.wMonth, recFlexTime.wYear));		
+					const WORD candidateMonth = static_cast<WORD>(biw & 0x0Fu);
+					const WORD maxDay = daysInMonth(candidateYear, candidateMonth);
+					if (candidateMonth >= 1 && candidateMonth <= 12 &&
+						candidateDay >= 1 && candidateDay <= maxDay)
+					{
+						parsedYear = candidateYear;
+						parsedMonth = candidateMonth;
+						parsedDay = candidateDay;
+						bDate = true;
+						FLEX_date = 1;
+					}
 					break;
 				}
 				case 2:
 				{
-					long biw = frame[i];
+					unsigned long biw = static_cast<unsigned long>(frame[i]);
 					biw >>= 7;
-					recFlexTime.wHour = biw & 0x1F;
+					const WORD candidateHour = static_cast<WORD>(biw & 0x1Fu);
 					biw >>= 5;
-					recFlexTime.wMinute = biw & 0x3F;
-					biw >>= 6;
-					recFlexTime.wSecond = seconds;
-					bTime = true;
-					FLEX_time=1;
-//					OUTPUTDEBUGMSG((("BIW TIME: %02d:%02d:%02d\n"), recFlexTime.wHour, recFlexTime.wMinute, recFlexTime.wSecond));
+					const WORD candidateMinute = static_cast<WORD>(biw & 0x3Fu);
+					if (candidateHour <= 23 && candidateMinute <= 59)
+					{
+						parsedHour = candidateHour;
+						parsedMinute = candidateMinute;
+						bTime = true;
+						FLEX_time = 1;
+					}
 					break;
 				}
 				case 5:
-//					OUTPUTDEBUGMSG((("frame[i]: Type == System Information (I9-I0. A3-A0) - related to NID roaming\n")));		
-					break;
 				case 7:
-//					OUTPUTDEBUGMSG((("frame[i]: Type == Country Code & Traffic Management Flags (c9-c0, T3-T0)\n")));		
-					break;
 				case 6:
 				case 3:
 				case 4:
-//					OUTPUTDEBUGMSG((("frame[i]: Type == Reserved\n")));		
 					break;
 			}
 		}
+	}
+
+	bool dateConfirmed = false;
+	if (bDate)
+	{
+		const bool consecutive = pendingDateFrame < 0 ||
+			(((iCurrentFrame - pendingDateFrame) & 0x7F) == 1);
+		if (havePendingDate && consecutive &&
+			pendingYear == parsedYear && pendingMonth == parsedMonth && pendingDay == parsedDay)
+		{
+			recFlexTime.wYear = parsedYear;
+			recFlexTime.wMonth = parsedMonth;
+			recFlexTime.wDay = parsedDay;
+			dateConfirmed = true;
+		}
+		havePendingDate = true;
+		pendingYear = parsedYear;
+		pendingMonth = parsedMonth;
+		pendingDay = parsedDay;
+		pendingDateFrame = iCurrentFrame;
+	}
+
+	bool timeConfirmed = false;
+	if (bTime)
+	{
+		const bool consecutive = pendingTimeFrame < 0 ||
+			(((iCurrentFrame - pendingTimeFrame) & 0x7F) == 1);
+		if (havePendingTime && consecutive &&
+			pendingHour == parsedHour && pendingMinute == parsedMinute)
+		{
+			recFlexTime.wHour = parsedHour;
+			recFlexTime.wMinute = parsedMinute;
+			recFlexTime.wSecond = static_cast<WORD>(seconds);
+			timeConfirmed = true;
+		}
+		havePendingTime = true;
+		pendingHour = parsedHour;
+		pendingMinute = parsedMinute;
+		pendingTimeFrame = iCurrentFrame;
 	}
 
 	if (FLEX_time && FLEX_date && !bFlexTIME_detected) bFlexTIME_detected = true;
@@ -400,28 +464,27 @@ void FLEX::FlexTIME()
 		count++;
 
 		if (count == 15 && !bFlexTIME_detected) bFlexTIME_not_used = true;
-		else if (Profile.FlexTIME)
+		else if (Profile.FlexTIME && (timeConfirmed || dateConfirmed))
 		{
-			if (bTime || bDate)
+			GetLocalTime(&recTmpTime);
+			if (timeConfirmed)
 			{
-				if (bTime)
-				{
-					GetLocalTime(&recTmpTime);
-					recTmpTime.wHour   = recFlexTime.wHour;
-					recTmpTime.wMinute = recFlexTime.wMinute;
-					recTmpTime.wSecond = recFlexTime.wSecond;
-					recTmpTime.wMilliseconds = 0;
-					SetLocalTime(&recTmpTime);
-				}
-
-				if (bDate)
-				{
-					GetLocalTime(&recTmpTime);
-					recTmpTime.wDay   = recFlexTime.wDay;
-					recTmpTime.wMonth = recFlexTime.wMonth;
-					recTmpTime.wYear  = recFlexTime.wYear;
-					SetLocalTime(&recTmpTime);
-				}
+				recTmpTime.wHour = recFlexTime.wHour;
+				recTmpTime.wMinute = recFlexTime.wMinute;
+				recTmpTime.wSecond = recFlexTime.wSecond;
+				recTmpTime.wMilliseconds = 0;
+			}
+			if (dateConfirmed)
+			{
+				recTmpTime.wDay = recFlexTime.wDay;
+				recTmpTime.wMonth = recFlexTime.wMonth;
+				recTmpTime.wYear = recFlexTime.wYear;
+			}
+			if (recTmpTime.wMonth >= 1 && recTmpTime.wMonth <= 12 &&
+				recTmpTime.wDay >= 1 && recTmpTime.wDay <= daysInMonth(recTmpTime.wYear, recTmpTime.wMonth) &&
+				recTmpTime.wHour <= 23 && recTmpTime.wMinute <= 59 && recTmpTime.wSecond <= 59)
+			{
+				SetLocalTime(&recTmpTime);
 			}
 		}
 	}
@@ -507,7 +570,10 @@ void FLEX::showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recove
 				j++;
 				continue; 	// Don't process long addresses if FlexGroupMode
 			}
-			strcpy(szWindowText[4], "");
+			{
+				PdwWindowTitleGuard titleGuard;
+				strcpy_s(szWindowText[4], sizeof(szWindowText[4]), "");
+			}
 
 			switch(vt)
 			{
@@ -735,14 +801,17 @@ void FLEX::showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recove
 
 				// RAH/PH: Short instruction for temporary address in group messaging
 
-				if (!Profile.showinstr) continue;
+				if (!Profile.showinstr) { if (bLongAddress) j++; continue; }
 
 				if (Profile.convert_si) bFLEX_Frame_contains_SI = true;
 
-				strcpy(szWindowText[4], "Groupcall");
+				{
+					PdwWindowTitleGuard titleGuard;
+					strcpy_s(szWindowText[4], sizeof(szWindowText[4]), "Groupcall");
+				}
 
 				show_address(frame[j], frame[j+1], bLongAddress);	// show address
-				if (bFLEX_groupmessage) continue;
+				if (bFLEX_groupmessage) { if (bLongAddress) j++; continue; }
 				show_phase_speed(vt);
 
 				iAssignedFrame  = (frame[vb] >> 10) & 0x7f;	// Frame with groupmessage
@@ -754,7 +823,7 @@ void FLEX::showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recove
 
 					display_show_str(&Pane1, "TEMPORARY ADDRESS");
 
-					w1 = (frame[vb] >> 7) & 0x3;				// See page 90 and 107
+					w1 = (frame[vb] >> 7) & 0x7;				// Bits i2..i0: 0=temp addr, 1..6=reserved, 7=TEST
 	
 					if      (w1 == 0) display_show_str(&Pane1, ": ");
 					else if (w1 == 7) display_show_str(&Pane1, " (TEST): ");
@@ -777,7 +846,19 @@ void FLEX::showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recove
 				w2 = w1 >> 7;
 				w1 = w1 & 0x7f;
 				w2 = (w2 & 0x07) + w1;	// numeric message is 7 words max
-				if (w1 <= 0 || w1 >= 88) { if (bLongAddress) j++; continue; }
+				if (w1 < (vsa + (vsa - asa)) || w1 >= 88 || w2 < w1)
+				{
+					++pdw::flex::Reception().badVectors;
+					if (bLongAddress) j++;
+					continue;
+				}
+				if (bLongAddress && xsumchk(frame[vb+1]) != 0)
+				{
+					++pdw::flex::Reception().badVectors;
+					j++;
+					continue;
+				}
+				if (w2 > 87) w2 = 87;
 
 				show_address(frame[j], frame[j+1], bLongAddress);	// show address
 				show_phase_speed(vt);
@@ -792,7 +873,6 @@ void FLEX::showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recove
 				{
 					cc = frame[vb+1];	// long address - first message word in second vector field
 				}
-				if (w2 > 88) w2 = 88;
 
 				// skip over first 10 bits for numbered numeric, otherwise skip first 2
 
@@ -821,7 +901,7 @@ void FLEX::showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recove
 							m = 4;
 						}
 					}
-					if (k < w2) cc = (long) frame[k];
+					if (k < w2 && k < 88) cc = (long) frame[k];
 				}
 				hourly_stat[flex_speed][STAT_NUMERIC]++;
 				daily_stat [flex_speed][STAT_NUMERIC]++;
@@ -834,6 +914,12 @@ void FLEX::showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recove
 
 				if ((Profile.showtone && tt) || (Profile.shownumeric && !tt))
 				{
+					if (!tt && bLongAddress && xsumchk(frame[vb+1]) != 0)
+					{
+						++pdw::flex::Reception().badVectors;
+						j++;
+						continue;
+					}
 					show_address(frame[j], frame[j+1], bLongAddress);	// show address
 					show_phase_speed(vt);
 
@@ -880,7 +966,18 @@ void FLEX::showframe(int asa, int vsa, const pdw::flex::AlphaBlockLayout& recove
 				w2 = w1 >> 7;
 				w1 = w1 & 0x7f;
 				w2 = (w2 & 0x7f) + w1 - (bLongAddress ? 2 : 1);
-				if (w1 <= 0 || w1 >= 88) { if (bLongAddress) j++; continue; }
+				if (w1 < (vsa + (vsa - asa)) || w1 >= 88)
+				{
+					++pdw::flex::Reception().badVectors;
+					if (bLongAddress) j++;
+					continue;
+				}
+				if (bLongAddress && xsumchk(frame[vb+1]) != 0)
+				{
+					++pdw::flex::Reception().badVectors;
+					j++;
+					continue;
+				}
 				if (w2 > 87) w2 = 87;
 				if (w1 > w2) { if (bLongAddress) j++; continue; }
 

@@ -75,28 +75,40 @@ JsonObject Read(const Fetch& fetch, const std::wstring& path)
 
 uint64_t BuildFor(const Fetch& fetch, const std::wstring& head)
 {
-	const auto response = Read(fetch, L"/actions/runs?head_sha=" + head + L"&per_page=20");
+	constexpr unsigned pageSize = 100;
+	constexpr unsigned maxPages = 5;
 	uint64_t build = 0, scan = 0;
-	for (const auto& entry : response.GetNamedArray(L"workflow_runs"))
+	uint64_t seen = 0;
+	for (unsigned page = 1; page <= maxPages; ++page)
 	{
-		const auto run = entry.GetObject();
-		const auto workflow = Number(run, L"workflow_id");
-		if (workflow != buildWorkflow && workflow != scanWorkflow) continue;
-		const bool isBuild = workflow == buildWorkflow;
-		if (run.GetNamedString(L"event") != (isBuild ? L"push" : L"dynamic")) continue;
-		const auto actor = Number(run.GetNamedObject(L"actor"));
-		const auto trigger = Number(run.GetNamedObject(L"triggering_actor"));
-		const bool supplemental = !isBuild && actor == scheduledScanBot && trigger == scheduledScanBot &&
-			run.GetNamedString(L"name") == L"Scheduled";
-		Require(run.GetNamedString(L"path") == (isBuild ? L".github/workflows/build.yml" : L"dynamic/github-code-scanning/codeql") &&
-			run.GetNamedString(L"head_branch") == L"master" && run.GetNamedString(L"head_sha") == head &&
-			Number(run.GetNamedObject(L"repository")) == repository && Number(run.GetNamedObject(L"head_repository")) == repository &&
-			(supplemental || (actor == owner && trigger == owner)));
-		Require(run.GetNamedString(L"status") == L"completed" && run.GetNamedString(L"conclusion") == L"success", Result::Pending);
-		if (supplemental) continue;
-		auto& id = isBuild ? build : scan;
-		Require(!id);
-		id = Number(run);
+		const auto response = Read(fetch, L"/actions/runs?head_sha=" + head +
+			L"&per_page=" + std::to_wstring(pageSize) + L"&page=" + std::to_wstring(page));
+		const auto runs = response.GetNamedArray(L"workflow_runs");
+		for (const auto& entry : runs)
+		{
+			const auto run = entry.GetObject();
+			const auto workflow = Number(run, L"workflow_id");
+			if (workflow != buildWorkflow && workflow != scanWorkflow) continue;
+			const bool isBuild = workflow == buildWorkflow;
+			if (run.GetNamedString(L"event") != (isBuild ? L"push" : L"dynamic")) continue;
+			const auto actor = Number(run.GetNamedObject(L"actor"));
+			const auto trigger = Number(run.GetNamedObject(L"triggering_actor"));
+			const bool supplemental = !isBuild && actor == scheduledScanBot && trigger == scheduledScanBot &&
+				run.GetNamedString(L"name") == L"Scheduled";
+			Require(run.GetNamedString(L"path") == (isBuild ? L".github/workflows/build.yml" : L"dynamic/github-code-scanning/codeql") &&
+				run.GetNamedString(L"head_branch") == L"master" && run.GetNamedString(L"head_sha") == head &&
+				Number(run.GetNamedObject(L"repository")) == repository && Number(run.GetNamedObject(L"head_repository")) == repository &&
+				(supplemental || (actor == owner && trigger == owner)));
+			Require(run.GetNamedString(L"status") == L"completed" && run.GetNamedString(L"conclusion") == L"success", Result::Pending);
+			if (supplemental) continue;
+			auto& id = isBuild ? build : scan;
+			Require(!id);
+			id = Number(run);
+		}
+		seen += runs.Size();
+		if (runs.Size() == 0) break;
+		const bool hasTotal = response.HasKey(L"total_count");
+		if (hasTotal ? (seen >= Number(response, L"total_count")) : (runs.Size() < pageSize)) break;
 	}
 	Require(build && scan, Result::Pending);
 	return build;

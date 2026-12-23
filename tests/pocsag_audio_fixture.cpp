@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -29,7 +30,8 @@ int val=0, nSamples=0, preamble_count[3]={}, flex_cnt_1600=0, crossing=0;
 int pre_threshold=0, atb_value=0, atb_len=0, atb_sig_cnt=0;
 int atb_center[5]={}, atb_threshold[5]={}, atb_sample_offset[5]={};
 int config_index=INDEX1600, cross_over=0, skipped_sc=0, flex_timer=0;
-int g_sps2=1600, level=2, process_acars_bit=0, g_modernCaptureKind=3;
+int g_sps2=1600, level=2, process_acars_bit=0;
+std::atomic<int> g_modernCaptureKind{3};
 long atb_ctr=0, BaudRate=1600, last_baud_rate=0;
 long double WatchStep=0, clkt_hi=FINE_CLKT_HI, clkt_lo=FINE_CLKT_LO;
 double WatchCtr=-1, exc=0;

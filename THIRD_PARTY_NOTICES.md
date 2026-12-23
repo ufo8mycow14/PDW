@@ -9,12 +9,12 @@ the generated dependency set.
 | --- | --- | --- | --- |
 | OpenSSL | 3.5.10 | `809C73022DFBDA5DC7C6C6908CB838D59CBBACE61C02F4E6B5CBF0B3C456CA03` | Apache License 2.0 |
 | curl/libcurl | 8.24.0 | `FC2186817A3966CC99567DA5D7284BCD5ED0538D654A634F666EBEEEEBE4B174` | curl license |
-| libssh2 | 1.11.1 | `9954CB54C4F548198A7CBEBAD248BDC87DD64BD26185708A294B2B50771E3769` | Revised BSD license |
+| libssh2 | 1.11.1 | `9954CB54C4F548198A7CBEBAD248BDC87DD64BD26185708A294B2B50771E3769` + 4 pinned CVE patches (`scripts/patches/libssh2/`) | Revised BSD license |
 
 Official sources and license information:
 
 - OpenSSL: <https://github.com/openssl/openssl/releases/tag/openssl-3.5.10>
-- curl: <https://github.com/curl/curl/releases/tag/curl-8_23_0>
+- curl: <https://github.com/curl/curl/releases/tag/curl-8_24_0>
 - libssh2: <https://github.com/libssh2/libssh2/releases/tag/libssh2-1.11.1>
 
 OpenSSL continues to provide TLS for PDW's existing SMTP code. The file
@@ -39,8 +39,10 @@ beside each binary. Official sources:
 - RTL-SDR Blog: <https://github.com/rtlsdrblog/rtl-sdr-blog/releases/tag/V1.4.0>
 - Zadig/libwdi: <https://github.com/pbatard/libwdi/releases/tag/v1.5.1>
 
-Zadig changes Windows USB drivers and is never launched automatically by PDW.
-Users must verify the selected USB device before installing WinUSB.
+Zadig changes Windows USB drivers and never installs or changes drivers
+automatically (it is only launched when the operator explicitly clicks
+**Install / Setup Driver...** in USB SDR setup). Users must verify the selected
+USB device before installing WinUSB.
 
 ## Microsoft Visual C++ runtime
 
@@ -97,7 +99,7 @@ license key, or executable is downloaded, copied, linked, or packaged by PDW.
 | Product | Reviewed integration | Distribution and licensing boundary |
 | --- | --- | --- |
 | SDR# (SDRSharp) | Production revision 1921 | Obtained, configured, updated, licensed, and supported by the operator from Airspy; PDW only captures the operator-selected Windows audio endpoint |
-| VB-CABLE | Windows Package 45 (32/64/Arm64) | VB-Audio donationware; the operator installs and licenses it directly, and professional use is subject to the vendor's paid-licensing terms |
+| VB-CABLE | Windows Package 46 (32/64/Arm64; Package 45 was the prior reference) | VB-Audio donationware; the operator installs and licenses it directly, and professional use is subject to the vendor's paid-licensing terms |
 
 Official sources:
 

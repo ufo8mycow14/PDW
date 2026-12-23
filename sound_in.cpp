@@ -164,8 +164,8 @@ namespace
 	pdw::signal::SignalDiagnostics g_signalDiagnostics;
 	std::vector<char> g_pcm8Scratch(
 		pdw::signal::BoundedAudioDecodeWorker::DEFAULT_SAMPLES_PER_BLOCK);
-	std::uint32_t g_activeAudioSampleRate = 44100;
-	int g_modernCaptureKind = 0; // 0=none, 1=WASAPI fallback, 2=rtl_tcp, 3=RTL-SDR
+	std::atomic<std::uint32_t> g_activeAudioSampleRate{44100};
+	std::atomic<int> g_modernCaptureKind{0}; // 0=none, 1=WASAPI fallback, 2=rtl_tcp, 3=RTL-SDR
 	bool g_wasapiUsesConfiguredEndpoint = false;
 	std::string g_wasapiConfiguredEndpointId;
 	std::string g_wasapiStartError;
@@ -252,7 +252,7 @@ namespace
 		PdwSignalDecoderStateGuard decoderGuard;
 		const bool enhancedRtlPagingFilter = Profile.monitor_paging &&
 			Profile.rtlSignalConditionerEnabled &&
-			(g_modernCaptureKind == 2 || g_modernCaptureKind == 3);
+			(g_modernCaptureKind.load() == 2 || g_modernCaptureKind.load() == 3);
 		if (!enhancedRtlPagingFilter)
 			g_signalDiagnostics.Observe(samples, sampleCount);
 		struct ReferenceRateScope
@@ -262,7 +262,7 @@ namespace
 			~ReferenceRateScope() { g_referenceRateInput = previous; }
 		} referenceRate;
 		bool reset = false;
-		if (!g_decoderAudioAdapter.Process(samples, sampleCount, g_activeAudioSampleRate,
+		if (!g_decoderAudioAdapter.Process(samples, sampleCount, g_activeAudioSampleRate.load(),
 			discontinuity, g_referenceAudio, reset)) return;
 		if (endOfStream)
 		{
@@ -333,7 +333,8 @@ namespace
 	std::uint32_t ActiveAudioSampleRate()
 	{
 		if (g_referenceRateInput) return pdw::signal::DecoderAudioAdapter::ReferenceRate;
-		return g_activeAudioSampleRate ? g_activeAudioSampleRate : 44100;
+		const std::uint32_t activeRate = g_activeAudioSampleRate.load();
+		return activeRate ? activeRate : 44100;
 	}
 
 	void ServiceDecoderProtocolTimers()
@@ -384,9 +385,9 @@ namespace
 				discontinuity = true;
 				paused_ = false;
 			}
-			if (sampleRate != g_activeAudioSampleRate || discontinuity)
+			if (sampleRate != g_activeAudioSampleRate.load() || discontinuity)
 			{
-				g_activeAudioSampleRate = sampleRate;
+				g_activeAudioSampleRate.store(sampleRate);
 			}
 			AppendDiagnosticSamples(samples, sampleCount, sampleRate);
 			const bool radioPaging = UsesRadioPagingClock();
@@ -468,9 +469,14 @@ namespace
 				"PDW could not obtain a stable Windows endpoint identifier for this device.";
 			return false;
 		}
-		g_activeAudioSampleRate = static_cast<std::uint32_t>(Profile.audioSampleRate);
+		g_activeAudioSampleRate.store(static_cast<std::uint32_t>(Profile.audioSampleRate));
+		g_modernCaptureKind.store(1);
 		Reset_ATB();
-		if (!StartModernDecodeWorker(g_wasapiStartError)) return false;
+		if (!StartModernDecodeWorker(g_wasapiStartError))
+		{
+			g_modernCaptureKind.store(0);
+			return false;
+		}
 		const bool started = useConfiguredEndpoint ?
 			g_wasapiFallbackSource.StartEndpoint(*configuredEndpointId, &g_modernDecodeWorker) :
 			g_wasapiFallbackSource.StartDefault(&g_modernDecodeWorker);
@@ -487,15 +493,19 @@ namespace
 				g_wasapiConfiguredEndpointId = useConfiguredEndpoint ?
 					*configuredEndpointId : std::string();
 				bUsingWasapiFallback = true;
-				g_modernCaptureKind = 1;
+				g_modernCaptureKind.store(1);
 				bCapturing = true;
 			}
 			else if (!StopModernDecodeWorker(false))
 			{
 				g_modernCaptureQuarantined = true;
 				bUsingWasapiFallback = true;
-				g_modernCaptureKind = 1;
+				g_modernCaptureKind.store(1);
 				bCapturing = true;
+			}
+			else
+			{
+				g_modernCaptureKind.store(0);
 			}
 			return false;
 		}
@@ -504,7 +514,7 @@ namespace
 		g_wasapiConfiguredEndpointId = useConfiguredEndpoint ?
 			*configuredEndpointId : std::string();
 		bUsingWasapiFallback = true;
-		g_modernCaptureKind = 1;
+		g_modernCaptureKind.store(1);
 		bCapturing = true;
 		return true;
 	}
@@ -584,36 +594,45 @@ namespace
 		config.frequencyHz = Profile.rtlFrequencyHz;
 		config.sampleRate = Profile.rtlSampleRate;
 		config.audioSampleRate = Profile.rtlAudioSampleRate;
-		config.gainTenthsDb = Profile.rtlGainTenthsDb;
+		config.gainTenthsDb = (std::max)(0, (std::min)(600, Profile.rtlGainTenthsDb));
 		config.frequencyCorrectionPpm = Profile.rtlFrequencyCorrectionPpm;
 		config.nfmBandwidthHz = static_cast<std::uint32_t>(Profile.rtlBandwidthHz);
 		config.automaticGain = Profile.rtlAutomaticGain != 0;
 		config.signalConditionerEnabled = Profile.rtlSignalConditionerEnabled != 0;
 		config.processing = Profile.rtlProcessing;
-		g_activeAudioSampleRate = config.audioSampleRate;
+		g_activeAudioSampleRate.store(config.audioSampleRate);
+		g_modernCaptureKind.store(2);
 		Reset_ATB();
-		if (!StartModernDecodeWorker(g_receiverStartError)) return false;
+		if (!StartModernDecodeWorker(g_receiverStartError))
+		{
+			g_modernCaptureKind.store(0);
+			return false;
+		}
 		if (!g_rtlTcpSource.Start(config, &g_modernDecodeWorker))
 		{
 			if (!g_rtlTcpSource.Stop())
 			{
 				g_modernCaptureQuarantined = true;
 				bUsingWasapiFallback = true;
-				g_modernCaptureKind = 2;
+				g_modernCaptureKind.store(2);
 				bCapturing = true;
 			}
 			else if (!StopModernDecodeWorker(false))
 			{
 				g_modernCaptureQuarantined = true;
 				bUsingWasapiFallback = true;
-				g_modernCaptureKind = 2;
+				g_modernCaptureKind.store(2);
 				bCapturing = true;
+			}
+			else
+			{
+				g_modernCaptureKind.store(0);
 			}
 			return false;
 		}
 		g_modernCaptureQuarantined = false;
 		bUsingWasapiFallback = true;
-		g_modernCaptureKind = 2;
+		g_modernCaptureKind.store(2);
 		bCapturing = true;
 		return true;
 	}
@@ -632,15 +651,20 @@ namespace
 		config.frequencyHz = Profile.rtlFrequencyHz;
 		config.sampleRate = Profile.rtlSampleRate;
 		config.audioSampleRate = Profile.rtlAudioSampleRate;
-		config.gainTenthsDb = Profile.rtlGainTenthsDb;
+		config.gainTenthsDb = (std::max)(0, (std::min)(600, Profile.rtlGainTenthsDb));
 		config.frequencyCorrectionPpm = Profile.rtlFrequencyCorrectionPpm;
 		config.nfmBandwidthHz = static_cast<std::uint32_t>(Profile.rtlBandwidthHz);
 		config.automaticGain = Profile.rtlAutomaticGain != 0;
 		config.signalConditionerEnabled = Profile.rtlSignalConditionerEnabled != 0;
 		config.processing = Profile.rtlProcessing;
-		g_activeAudioSampleRate = config.audioSampleRate;
+		g_activeAudioSampleRate.store(config.audioSampleRate);
+		g_modernCaptureKind.store(3);
 		Reset_ATB();
-		if (!StartModernDecodeWorker(g_receiverStartError)) return false;
+		if (!StartModernDecodeWorker(g_receiverStartError))
+		{
+			g_modernCaptureKind.store(0);
+			return false;
+		}
 		if (!g_rtlSdrSource.Start(config, static_cast<unsigned int>(Profile.rtlDeviceIndex),
 			&g_modernDecodeWorker))
 		{
@@ -648,21 +672,25 @@ namespace
 			{
 				g_modernCaptureQuarantined = true;
 				bUsingWasapiFallback = true;
-				g_modernCaptureKind = 3;
+				g_modernCaptureKind.store(3);
 				bCapturing = true;
 			}
 			else if (!StopModernDecodeWorker(false))
 			{
 				g_modernCaptureQuarantined = true;
 				bUsingWasapiFallback = true;
-				g_modernCaptureKind = 3;
+				g_modernCaptureKind.store(3);
 				bCapturing = true;
+			}
+			else
+			{
+				g_modernCaptureKind.store(0);
 			}
 			return false;
 		}
 		g_modernCaptureQuarantined = false;
 		bUsingWasapiFallback = true;
-		g_modernCaptureKind = 3;
+		g_modernCaptureKind.store(3);
 		bCapturing = true;
 		return true;
 	}
@@ -778,7 +806,7 @@ void PublishReceiverHealthIfRequested()
 			"\"recoveredVectors\":%lu,\"kFourBit\":%lu,\"kSuspect\":%lu,"
 			"\"signatureRepairs\":%lu,\"signaturePairs\":%lu,\"signatureEndings\":%lu,\"signatureConflicts\":%lu,"
 			"\"kMatched\":%lu,\"kRepaired\":%lu,\"kFailed\":%lu}",
-			GetCurrentProcessId(), g_modernCaptureKind, bCapturing ? 1 : 0, bPauseFlag ? 1 : 0,
+			GetCurrentProcessId(), g_modernCaptureKind.load(), bCapturing ? 1 : 0, bPauseFlag ? 1 : 0,
 			iq ? 1 : 0, pdw::signal::ReceiverAgeMs(now, iq), worker.running ? 1 : 0,
 			worker.quarantined || g_modernCaptureQuarantined ? 1 : 0,
 			static_cast<unsigned long long>(worker.decodedSamples), worker.queueDepth,
@@ -826,8 +854,8 @@ bool SignalDiagnosticsGetLiveSnapshot(PdwLiveSignalSnapshot* snapshot)
 	snapshot->clippingPercent = metrics.clippingPercent;
 	snapshot->signalQuality = metrics.signalQuality;
 	snapshot->sampleCount = static_cast<unsigned long long>(metrics.sampleCount);
-	snapshot->sampleRate = g_activeAudioSampleRate;
-	snapshot->sourceKind = g_modernCaptureKind;
+	snapshot->sampleRate = g_activeAudioSampleRate.load();
+	snapshot->sourceKind = g_modernCaptureKind.load();
 	snapshot->configuredSource = Profile.audioSource;
 	snapshot->receiverState = static_cast<int>(ConfiguredReceiverState());
 	snapshot->captureActive = bCapturing ? 1 : 0;
@@ -992,11 +1020,11 @@ BOOL Start_Capturing(void)
 	}
 	bCapturing = false;
 	bUsingWasapiFallback = false;
-	g_modernCaptureKind = 0;
+	g_modernCaptureKind.store(0);
 	g_wasapiUsesConfiguredEndpoint = false;
 	g_wasapiConfiguredEndpointId.clear();
 	g_wasapiStartError.clear();
-	g_activeAudioSampleRate = static_cast<std::uint32_t>(Profile.audioSampleRate);
+	g_activeAudioSampleRate.store(static_cast<std::uint32_t>(Profile.audioSampleRate));
 	if (Profile.audioSource == AUDIO_SOURCE_RTL_TCP)
 	{
 		g_lastModernStartAttempt = GetTickCount64();
@@ -1256,8 +1284,8 @@ void SignalSourceService(void)
 	const pdw::signal::RtlTcpState receiverState = ConfiguredReceiverState();
 	TraceModernDecodeHealth();
 	const bool configuredCaptureActive = bUsingWasapiFallback &&
-		((Profile.audioSource == AUDIO_SOURCE_RTL_SDR && g_modernCaptureKind == 3) ||
-		 (Profile.audioSource == AUDIO_SOURCE_RTL_TCP && g_modernCaptureKind == 2));
+		((Profile.audioSource == AUDIO_SOURCE_RTL_SDR && g_modernCaptureKind.load() == 3) ||
+		 (Profile.audioSource == AUDIO_SOURCE_RTL_TCP && g_modernCaptureKind.load() == 2));
 	if (configuredCaptureActive)
 	{
 		bool stalled = false;
@@ -1303,8 +1331,8 @@ BOOL Stop_Capturing(void)
 	if (bUsingWasapiFallback)
 	{
 		bool stopped = true;
-		if (g_modernCaptureKind == 2) stopped = g_rtlTcpSource.Stop();
-		else if (g_modernCaptureKind == 3) stopped = g_rtlSdrSource.Stop();
+		if (g_modernCaptureKind.load() == 2) stopped = g_rtlTcpSource.Stop();
+		else if (g_modernCaptureKind.load() == 3) stopped = g_rtlSdrSource.Stop();
 		else stopped = g_wasapiFallbackSource.Stop();
 		if (!stopped)
 		{
@@ -1322,7 +1350,7 @@ BOOL Stop_Capturing(void)
 		g_modernCaptureQuarantined = false;
 		bCapturing = false;
 		bUsingWasapiFallback = false;
-		g_modernCaptureKind = 0;
+		g_modernCaptureKind.store(0);
 		g_wasapiUsesConfiguredEndpoint = false;
 		g_wasapiConfiguredEndpointId.clear();
 		g_wasapiStartError.clear();
@@ -1365,7 +1393,7 @@ bool FinalizeCaptureForShutdown(void)
 
 	g_modernCaptureQuarantined = false;
 	bUsingWasapiFallback = false;
-	g_modernCaptureKind = 0;
+	g_modernCaptureKind.store(0);
 	g_wasapiUsesConfiguredEndpoint = false;
 	g_wasapiConfiguredEndpointId.clear();
 	g_wasapiStartError.clear();
@@ -1433,7 +1461,7 @@ void Process_ReadyBuffers(HWND hwnd)
 	{
 		if (g_modernCaptureQuarantined) return;
 		const pdw::signal::WasapiCaptureState wasapiState = g_wasapiFallbackSource.state();
-		if (!g_modernCaptureQuarantined && g_modernCaptureKind == 1 &&
+		if (!g_modernCaptureQuarantined && g_modernCaptureKind.load() == 1 &&
 			(wasapiState == pdw::signal::WASAPI_CAPTURE_DEVICE_LOST ||
 			wasapiState == pdw::signal::WASAPI_CAPTURE_FAILED))
 		{
@@ -1459,7 +1487,7 @@ void Process_ReadyBuffers(HWND hwnd)
 						// all further producers until a confirmed Stop.
 						g_modernCaptureQuarantined = true;
 						bUsingWasapiFallback = true;
-						g_modernCaptureKind = 1;
+						g_modernCaptureKind.store(1);
 						bCapturing = true;
 					}
 				}
@@ -1663,8 +1691,8 @@ bool SignalDiagnosticStartReplay(const char *path, char *error, size_t errorSize
 	g_diagnosticReplayPosition = 0;
 	g_diagnosticReplayActive = true;
 	bUsingWasapiFallback = false;
-	g_modernCaptureKind = 0;
-	g_activeAudioSampleRate = recording.sampleRate;
+	g_modernCaptureKind.store(0);
+	g_activeAudioSampleRate.store(recording.sampleRate);
 	bCapturing = true;
 	Reset_ATB();
 	SetTimer(ghWnd, PDW_TIMER, 100, (TIMERPROC)NULL);
@@ -1806,7 +1834,7 @@ void Audio_To_Bits(char *lpAudioBuffer, long LenAudioBuffer)
 		}
 
 		const bool enhancedRtlPaging = Profile.rtlSignalConditionerEnabled &&
-			(g_modernCaptureKind == 2 || g_modernCaptureKind == 3);
+			(g_modernCaptureKind.load() == 2 || g_modernCaptureKind.load() == 3);
 
 		// Get a sample and correct it.
 		val = pdw::signal::LegacyPcm8Value(
@@ -2830,9 +2858,9 @@ namespace
 		GetDlgItemTextA(dialog, IDC_RTL_GAIN, raw, sizeof(raw));
 		char* end = NULL;
 		const long tenths = strtol(raw, &end, 10);
-		if (raw[0] == '\0' || end == raw || *end != '\0' || tenths < -1000 || tenths > 1000)
+		if (raw[0] == '\0' || end == raw || *end != '\0' || tenths < 0 || tenths > 600)
 		{
-			SetDlgItemTextA(dialog, IDC_RTL_GAIN_PREVIEW, "Range: -1000..1000");
+			SetDlgItemTextA(dialog, IDC_RTL_GAIN_PREVIEW, "Range: 0..600");
 			return;
 		}
 		char preview[48] = {};
@@ -2908,7 +2936,7 @@ namespace
 			!GetIntegerControl(dialog, IDC_RTL_FREQUENCY, 100000, 2000000000L, frequency, "Frequency (Hz)") ||
 			!GetIntegerControl(dialog, IDC_RTL_SAMPLE_RATE, 240000, 3200000, iqRate, "IQ sample rate (Hz)") ||
 			!GetIntegerControl(dialog, IDC_RTL_AUDIO_RATE, 8000, 192000, audioRate, "Audio sample rate (Hz)") ||
-			!GetIntegerControl(dialog, IDC_RTL_GAIN, -1000, 1000, gain, "Manual gain (0.1 dB units, e.g. 280 = 28.0 dB)") ||
+			!GetIntegerControl(dialog, IDC_RTL_GAIN, 0, 600, gain, "Manual gain (0.1 dB units, 0..600, e.g. 280 = 28.0 dB)") ||
 			!GetIntegerControl(dialog, IDC_RTL_PPM, -1000, 1000, ppm, "Frequency correction (ppm)") ||
 			!GetIntegerControl(dialog, IDC_RTL_BANDWIDTH, 5000, 25000, bandwidth, "NFM bandwidth (Hz)") ||
 			!GetDeviceControl(dialog, deviceIndex))

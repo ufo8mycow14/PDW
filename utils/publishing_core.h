@@ -57,6 +57,7 @@ struct TransformOptions
 	TransformOptions() : maskAddress(false), includeMessage(true) {}
 };
 
+bool HasUnsafeHeaderCharacters(const std::string& value);
 PublishEvent ApplyTransform(const PublishEvent& source, const TransformOptions& options);
 std::string BuildJsonObject(const PublishEvent& event, bool includeLocalAliases = false);
 std::string BuildJsonFeed(const std::vector<PublishEvent>& events);

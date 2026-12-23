@@ -59,6 +59,16 @@ namespace
 	}
 }
 
+bool HasUnsafeHeaderCharacters(const std::string& value)
+{
+	for (std::string::const_iterator character = value.begin(); character != value.end(); ++character)
+	{
+		const unsigned char byte = static_cast<unsigned char>(*character);
+		if (byte < 0x20u || byte == 0x7Fu) return true;
+	}
+	return false;
+}
+
 PublishEvent ApplyTransform(const PublishEvent& source, const TransformOptions& options)
 {
 	PublishEvent result(source);

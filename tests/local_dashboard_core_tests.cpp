@@ -164,18 +164,41 @@ int main(int argc, char** argv)
 		"review=start%00", "review=1.1", "review=1.1.0", "review=1..134000000000000000",
 		"review=0.1.134000000000000000", "review=-1.1.134000000000000000", "review=1.1.134000000000000000.",
 		"review=9223372036854775808.1.134000000000000000", "review=1.18446744073709551616.134000000000000000",
-		"review=1.1.18446744073709551616", "review=1.1.134000000000000000%00" })
+		"review=1.1.18446744073709551616", "review=1.1.134000000000000000%00",
+		"limit=2%00a&offset=1%00b", "q=a%00b", "q=%FF", "q=%C0%AF", "q=%E0%80%AF", "q=%ED%A0%80", "q=%F4%90%80%80" })
 	{
 		const std::string request = std::string("GET /api/v1/messages?") + invalid + " HTTP/1.1\r\nHost: localhost\r\n\r\n";
-		Expect(Exchange(endpoint, request).find("HTTP/1.1 400 ") == 0, "invalid review filters must not broaden a query");
+		Expect(Exchange(endpoint, request).find("HTTP/1.1 400 ") == 0, "invalid review filters, %00, and invalid UTF-8 return 400");
 	}
-	for (const char* invalid : { "limit=501&offset=100000001", "limit=2%00a&offset=1%00b",
+	Expect(Exchange(endpoint, "GET /api/v1/capcodes?q=%00 HTTP/1.1\r\nHost: localhost\r\n\r\n").find("HTTP/1.1 400 ") == 0 &&
+		Exchange(endpoint, "GET /api/v1/capcodes?q=%FF HTTP/1.1\r\nHost: localhost\r\n\r\n").find("HTTP/1.1 400 ") == 0,
+		"capcodes endpoint rejects %00 and invalid UTF-8");
+	std::string decodedOut;
+	Expect(!pdw::dashboard::UrlDecodeStrict("a%00b", decodedOut) &&
+		!pdw::dashboard::UrlDecodeStrict("%FF", decodedOut) &&
+		pdw::dashboard::UrlDecodeStrict("caf%C3%A9+test", decodedOut) && decodedOut == "caf\xC3\xA9 test",
+		"UrlDecodeStrict enforces NUL-free valid UTF-8");
+	for (const char* invalid : { "limit=501&offset=100000001",
 		"limit=%2B10&offset=+50", "limit=-1&offset=99999999999999999999" })
 	{
 		const std::string request = std::string("GET /api/v1/messages?q=defaults&") + invalid +
 			" HTTP/1.1\r\nHost: localhost\r\n\r\n";
 		Expect(Exchange(endpoint, request).find("\"offset\":0,\"events\":[]") != std::string::npos,
 			"invalid pagination uses documented defaults");
+	}
+	// Verify a stalled slow client cannot starve /health.
+	{
+		SOCKET slow = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+		Expect(slow != INVALID_SOCKET && connect(slow, reinterpret_cast<const sockaddr*>(&endpoint),
+			sizeof(endpoint)) == 0, "slow client connects");
+		const char partial[] = "GET /health HTTP/1.1\r\nHost: localhost\r\n";
+		Expect(send(slow, partial, static_cast<int>(sizeof(partial) - 1), 0) > 0, "slow client sends partial header");
+		const ULONGLONG healthStart = GetTickCount64();
+		const std::string fastHealth = Exchange(endpoint, "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+		const ULONGLONG elapsed = GetTickCount64() - healthStart;
+		closesocket(slow);
+		Expect(fastHealth.find("HTTP/1.1 200 OK") == 0 && elapsed < 1000ULL,
+			"slow partial client cannot starve /health");
 	}
 	const std::string directory = Exchange(endpoint, "GET /api/v1/capcodes HTTP/1.1\r\nHost: localhost\r\n\r\n");
 	Expect(directory.find("\"capcodes\":[]") != std::string::npos, "capcodes endpoint returns the directory");

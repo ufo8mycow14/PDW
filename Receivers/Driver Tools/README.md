@@ -13,7 +13,9 @@ For a typical RTL-SDR receiver:
 4. Confirm the device's USB ID before choosing **WinUSB** and installing it.
 
 Do not select a keyboard, mouse, storage device, hub, or unrelated receiver.
-PDW does not launch Zadig or install/change drivers automatically.
+PDW does not install or change USB drivers automatically. Clicking
+**Install / Setup Driver...** in USB SDR setup only prepares a local template
+and opens Zadig for explicit operator review and approval.
 
 Provenance:
 

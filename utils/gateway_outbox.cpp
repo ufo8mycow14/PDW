@@ -117,8 +117,24 @@ namespace
 		json << "{\"mode\":\"";
 		for (std::string::const_iterator c = decoded.mode.begin(); c != decoded.mode.end(); ++c)
 		{
-			if (*c == '"' || *c == '\\') json << '\\';
-			json << *c;
+			const unsigned char byte = static_cast<unsigned char>(*c);
+			switch (byte)
+			{
+				case '"': json << "\\\""; break;
+				case '\\': json << "\\\\"; break;
+				case '\b': json << "\\b"; break;
+				case '\f': json << "\\f"; break;
+				case '\n': json << "\\n"; break;
+				case '\r': json << "\\r"; break;
+				case '\t': json << "\\t"; break;
+				default:
+					if (byte < 0x20u)
+					{
+						static const char hex[] = "0123456789abcdef";
+						json << "\\u00" << hex[byte >> 4] << hex[byte & 15];
+					}
+					else json << *c;
+			}
 		}
 		json << "\",\"cycle\":" << decoded.cycle
 			<< ",\"frame\":" << decoded.frame

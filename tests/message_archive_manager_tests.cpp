@@ -310,6 +310,17 @@ int main()
 		capcodesJson.find("\"output_routes\":") != std::string::npos &&
 		capcodesJson.find("\"id\":0") == std::string::npos,
 		"capcode API exposes committed non-zero IDs and output-routing state");
+	{
+		pdw::archive::CapcodeEntry badUtf8;
+		badUtf8.protocol = "POCSAG";
+		badUtf8.address = "8881112";
+		badUtf8.displayName = std::string("Cafe\xFF\xC0\xAF\xC3\xA9");
+		Expect(MessageArchiveUpsertCapcode(badUtf8, error), "invalid UTF-8 fixture stored");
+		const std::string escapedJson = MessageArchiveBuildCapcodesJson("8881112");
+		Expect(escapedJson.find("\\uFFFD\\uFFFD\\uFFFD\xC3\xA9") != std::string::npos,
+			"JsonEscape replaces invalid UTF-8 bytes with \\uFFFD while preserving valid UTF-8");
+		Expect(MessageArchiveDeleteCapcode("POCSAG", "8881112", error), "remove invalid UTF-8 fixture");
+	}
 
 	pdw::publishing::PublishEvent event;
 	event.id = "queued-event-1";

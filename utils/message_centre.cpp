@@ -36,13 +36,51 @@ namespace
 		std::string agency;
 	};
 
+	const UINT_PTR kCapcodeSearchTimerId = 1;
+	const UINT kCapcodeSearchDebounceMs = 200;
+	volatile LONG g_capcodeDirectoryDialogDepth = 0;
+
+	bool IsShellScriptCommand(const std::string& commandFile)
+	{
+		std::string inner = commandFile;
+		while (!inner.empty() && (inner.front() == ' ' || inner.front() == '\t')) inner.erase(inner.begin());
+		while (!inner.empty() && (inner.back() == ' ' || inner.back() == '\t')) inner.pop_back();
+		if (inner.size() >= 2 && inner.front() == '"' && inner.back() == '"')
+			inner = inner.substr(1, inner.size() - 2);
+		const std::size_t sep = inner.find_last_of("\\/");
+		std::string base = (sep == std::string::npos) ? inner : inner.substr(sep + 1);
+		while (!base.empty() && (base.back() == ' ' || base.back() == '.')) base.pop_back();
+		for (char& ch : base)
+			if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch + ('a' - 'A'));
+		if (base == "cmd" || base == "cmd.exe" || base == "command" || base == "command.com")
+			return true;
+		if (base.size() >= 4)
+		{
+			const std::string ext = base.substr(base.size() - 4);
+			if (ext == ".bat" || ext == ".cmd") return true;
+		}
+		return false;
+	}
+
+	bool HasUntrustedCommandPlaceholder(const std::string& args)
+	{
+		for (std::size_t i = 0; i + 1 < args.size(); ++i)
+		{
+			if (args[i] != '%') continue;
+			const char next = args[i + 1];
+			if (next >= '1' && next <= '8') return true;
+		}
+		return false;
+	}
+
 	struct CapcodeDialogState
 	{
 		std::vector<HWND> pages[3];
 		std::vector<pdw::archive::CapcodeEntry> entries;
 		unsigned long selectedColor;
 		long long editingId;
-		CapcodeDialogState() : selectedColor(RGB(0, 102, 204)), editingId(0) {}
+		bool counted;
+		CapcodeDialogState() : selectedColor(RGB(0, 102, 204)), editingId(0), counted(false) {}
 	};
 
 	void SelectDirectoryPage(HWND dialog, const CapcodeDialogState& state, int activePage)
@@ -402,6 +440,7 @@ namespace
 
 	void RefreshCapcodes(HWND dialog, CapcodeDialogState* state)
 	{
+		KillTimer(dialog, kCapcodeSearchTimerId);
 		std::string error;
 		state->entries.clear();
 		HWND list = GetDlgItem(dialog, IDC_CAPCODE_LIST);
@@ -1373,6 +1412,14 @@ namespace
 		const std::string filterFile = Utf8ToPdw(ControlText(dialog, IDC_FILTERFILE));
 		const std::string commandFile = Utf8ToPdw(ControlText(dialog, IDC_FILTERCMDFILE));
 		const std::string commandArgs = Utf8ToPdw(ControlText(dialog, IDC_FILTERCMDARGS));
+		if (Checked(dialog, IDC_FILTERCMDEN) && IsShellScriptCommand(commandFile) &&
+			HasUntrustedCommandPlaceholder(commandArgs))
+		{
+			MessageBoxA(dialog,
+				"Batch scripts (.bat/.cmd) and cmd.exe cannot safely receive message or label placeholders (%1-%8). Use a compiled executable (.exe) instead.",
+				"PDW Capcode Directory", MB_OK | MB_ICONWARNING);
+			return false;
+		}
 		const int defaultFilterType = SelectedFilterType(GetDlgItem(dialog, IDC_FILTERDEFTYPE));
 		{
 			PdwSignalDecoderStateGuard guard;
@@ -1429,7 +1476,7 @@ namespace
 	void ChooseCommandFile(HWND dialog)
 	{
 		char path[MAX_PATH] = {};
-		static const char filter[] = "Programs and scripts (*.exe;*.com;*.bat;*.cmd)\0*.exe;*.com;*.bat;*.cmd\0All files (*.*)\0*.*\0\0";
+		static const char filter[] = "Programs (*.exe;*.com)\0*.exe;*.com\0All files (*.*)\0*.*\0\0";
 		OPENFILENAMEA choice = {};
 		choice.lStructSize = sizeof(choice);
 		choice.hwndOwner = dialog;
@@ -1493,6 +1540,11 @@ namespace
 	}
 }
 
+bool IsCapcodeDirectoryDialogActive(void)
+{
+	return InterlockedCompareExchange(&g_capcodeDirectoryDialogDepth, 0, 0) > 0;
+}
+
 BOOL FAR PASCAL CapcodeDirectoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
 	CapcodeDialogState* state = reinterpret_cast<CapcodeDialogState*>(GetWindowLongPtr(hDlg, GWLP_USERDATA));
@@ -1501,6 +1553,8 @@ BOOL FAR PASCAL CapcodeDirectoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPA
 		case WM_INITDIALOG:
 		{
 			state = new CapcodeDialogState();
+			InterlockedIncrement(&g_capcodeDirectoryDialogDepth);
+			state->counted = true;
 			SetWindowLongPtr(hDlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
 			if (!InitializeDirectoryPages(hDlg, *state))
 			{
@@ -1647,12 +1701,22 @@ BOOL FAR PASCAL CapcodeDirectoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPA
 			}
 			return TRUE;
 
+		case WM_TIMER:
+			if (wParam == kCapcodeSearchTimerId)
+			{
+				KillTimer(hDlg, kCapcodeSearchTimerId);
+				if (state) RefreshCapcodes(hDlg, state);
+				return TRUE;
+			}
+			break;
+
 		case WM_COMMAND:
 			if (!state) break;
 			switch (LOWORD(wParam))
 			{
 				case IDC_CAPCODE_SEARCH:
-					if (HIWORD(wParam) == EN_CHANGE) RefreshCapcodes(hDlg, state);
+					if (HIWORD(wParam) == EN_CHANGE)
+						SetTimer(hDlg, kCapcodeSearchTimerId, kCapcodeSearchDebounceMs, NULL);
 					return TRUE;
 				case IDC_CAPCODE_NEW:
 					SelectDirectoryPage(hDlg, *state, 0);
@@ -1767,11 +1831,18 @@ BOOL FAR PASCAL CapcodeDirectoryDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPA
 				case IDC_CAPCODE_EXPORT: ExportCapcodes(hDlg, state); return TRUE;
 				case IDOK:
 				case IDCANCEL:
+					KillTimer(hDlg, kCapcodeSearchTimerId);
 					EndDialog(hDlg, TRUE); return TRUE;
 			}
 			break;
 
 		case WM_DESTROY:
+			KillTimer(hDlg, kCapcodeSearchTimerId);
+			if (state && state->counted)
+			{
+				state->counted = false;
+				InterlockedDecrement(&g_capcodeDirectoryDialogDepth);
+			}
 			delete state;
 			SetWindowLongPtr(hDlg, GWLP_USERDATA, 0);
 			return TRUE;
