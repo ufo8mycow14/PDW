@@ -78,6 +78,7 @@ namespace
 		ArchiveOperationLock() { InitializeCriticalSection(&lock_); }
 		~ArchiveOperationLock() { DeleteCriticalSection(&lock_); }
 		void Enter() { EnterCriticalSection(&lock_); }
+		bool TryEnter() { return TryEnterCriticalSection(&lock_) != FALSE; }
 		void Leave() { LeaveCriticalSection(&lock_); }
 	private:
 		CRITICAL_SECTION lock_;
@@ -86,15 +87,23 @@ namespace
 	class ArchiveOperationGuard
 	{
 	public:
-		explicit ArchiveOperationGuard(const std::string& resolvedPath)
+		explicit ArchiveOperationGuard(const std::string& resolvedPath) : locked_(true)
 		{
 			InvokeTestHook(MESSAGE_ARCHIVE_TEST_BEFORE_OPERATION_LOCK, resolvedPath);
 			g_archiveOperationLock.Enter();
 		}
-		~ArchiveOperationGuard() { g_archiveOperationLock.Leave(); }
+		ArchiveOperationGuard(const std::string& resolvedPath, bool tryOnly) : locked_(false)
+		{
+			InvokeTestHook(MESSAGE_ARCHIVE_TEST_BEFORE_OPERATION_LOCK, resolvedPath);
+			if (tryOnly) locked_ = g_archiveOperationLock.TryEnter();
+			else { g_archiveOperationLock.Enter(); locked_ = true; }
+		}
+		~ArchiveOperationGuard() { if (locked_) g_archiveOperationLock.Leave(); }
+		bool Locked() const { return locked_; }
 	private:
 		ArchiveOperationGuard(const ArchiveOperationGuard&);
 		ArchiveOperationGuard& operator=(const ArchiveOperationGuard&);
+		bool locked_;
 	};
 
 	pdw::archive::MessageArchive g_archive;
@@ -636,12 +645,57 @@ namespace
 		g_state.workEvent = NULL;
 	}
 
+	std::size_t ValidUtf8SequenceLength(const unsigned char* bytes, std::size_t remaining)
+	{
+		if (!remaining) return 0;
+		const unsigned char c = bytes[0];
+		if (c < 0x80u) return 1;
+		if (c >= 0xC2u && c <= 0xDFu)
+			return (remaining >= 2 && (bytes[1] & 0xC0u) == 0x80u) ? 2 : 0;
+		if (c == 0xE0u)
+			return (remaining >= 3 && bytes[1] >= 0xA0u && bytes[1] <= 0xBFu &&
+				(bytes[2] & 0xC0u) == 0x80u) ? 3 : 0;
+		if ((c >= 0xE1u && c <= 0xECu) || (c >= 0xEEu && c <= 0xEFu))
+			return (remaining >= 3 && (bytes[1] & 0xC0u) == 0x80u &&
+				(bytes[2] & 0xC0u) == 0x80u) ? 3 : 0;
+		if (c == 0xEDu)
+			return (remaining >= 3 && bytes[1] >= 0x80u && bytes[1] <= 0x9Fu &&
+				(bytes[2] & 0xC0u) == 0x80u) ? 3 : 0;
+		if (c == 0xF0u)
+			return (remaining >= 4 && bytes[1] >= 0x90u && bytes[1] <= 0xBFu &&
+				(bytes[2] & 0xC0u) == 0x80u && (bytes[3] & 0xC0u) == 0x80u) ? 4 : 0;
+		if (c >= 0xF1u && c <= 0xF3u)
+			return (remaining >= 4 && (bytes[1] & 0xC0u) == 0x80u &&
+				(bytes[2] & 0xC0u) == 0x80u && (bytes[3] & 0xC0u) == 0x80u) ? 4 : 0;
+		if (c == 0xF4u)
+			return (remaining >= 4 && bytes[1] >= 0x80u && bytes[1] <= 0x8Fu &&
+				(bytes[2] & 0xC0u) == 0x80u && (bytes[3] & 0xC0u) == 0x80u) ? 4 : 0;
+		return 0;
+	}
+
 	std::string JsonEscape(const std::string& value)
 	{
 		std::ostringstream output;
-		for (std::string::const_iterator character = value.begin(); character != value.end(); ++character)
+		const unsigned char* bytes = reinterpret_cast<const unsigned char*>(value.data());
+		const std::size_t length = value.size();
+		for (std::size_t index = 0; index < length;)
 		{
-			const unsigned char byte = static_cast<unsigned char>(*character);
+			const unsigned char byte = bytes[index];
+			if (byte >= 0x80u)
+			{
+				const std::size_t seqLen = ValidUtf8SequenceLength(bytes + index, length - index);
+				if (seqLen)
+				{
+					output.write(value.data() + index, static_cast<std::streamsize>(seqLen));
+					index += seqLen;
+				}
+				else
+				{
+					output << "\\uFFFD";
+					++index;
+				}
+				continue;
+			}
 			switch (byte)
 			{
 				case '"': output << "\\\""; break;
@@ -652,13 +706,14 @@ namespace
 				case '\r': output << "\\r"; break;
 				case '\t': output << "\\t"; break;
 				default:
-					if (byte < 0x20)
+					if (byte < 0x20u)
 					{
 						static const char hex[] = "0123456789abcdef";
 						output << "\\u00" << hex[byte >> 4] << hex[byte & 15];
 					}
-					else output << *character;
+					else output << value[index];
 			}
+			++index;
 		}
 		return output.str();
 	}
@@ -958,7 +1013,8 @@ bool MessageArchiveSyncExternalDirectoryChanges(bool persistPendingHits,
 
 	std::vector<pdw::archive::CapcodeEntry> entries;
 	{
-		ArchiveOperationGuard operation(resolvedPath);
+		ArchiveOperationGuard operation(resolvedPath, true);
+		if (!operation.Locked()) return false;
 		std::string error;
 		if (!EnsureOpen(resolvedPath, error)) return false;
 		long long currentVersion = -1;
@@ -988,18 +1044,26 @@ bool MessageArchiveSyncExternalDirectoryChanges(bool persistPendingHits,
 					}
 				}
 			}
+			std::vector<pdw::archive::MessageArchive::CapcodeRuntimeStateUpdate> updates;
+			std::vector<std::size_t> updatedIndices;
 			for (std::size_t index = 0; index < entries.size(); ++index)
 			{
 				std::map<long long, PendingHitState>::const_iterator found =
 					runtimeHits.find(entries[index].id);
 				if (found == runtimeHits.end() ||
 					found->second.hits <= entries[index].hitCounter) continue;
-				if (g_archive.UpdateCapcodeRuntimeState(entries[index].id,
-					found->second.hits, found->second.date, found->second.time, error))
+				updates.push_back(pdw::archive::MessageArchive::CapcodeRuntimeStateUpdate(
+					entries[index].id, found->second.hits, found->second.date, found->second.time));
+				updatedIndices.push_back(index);
+			}
+			if (!updates.empty() && g_archive.UpdateCapcodeRuntimeStates(updates, error))
+			{
+				for (std::size_t i = 0; i < updatedIndices.size(); ++i)
 				{
-					entries[index].hitCounter = found->second.hits;
-					entries[index].lastHitDate = found->second.date;
-					entries[index].lastHitTime = found->second.time;
+					const std::size_t entryIndex = updatedIndices[i];
+					entries[entryIndex].hitCounter = updates[i].hitCounter;
+					entries[entryIndex].lastHitDate = updates[i].lastHitDate;
+					entries[entryIndex].lastHitTime = updates[i].lastHitTime;
 				}
 			}
 		}
@@ -1039,14 +1103,16 @@ bool MessageArchivePersistRuntimeFilterState(std::string& error)
 		}
 	}
 	}
+	std::vector<pdw::archive::MessageArchive::CapcodeRuntimeStateUpdate> updates;
+	updates.reserve(states.size());
+	for (std::map<long long, RuntimeState>::const_iterator state = states.begin(); state != states.end(); ++state)
+		updates.push_back(pdw::archive::MessageArchive::CapcodeRuntimeStateUpdate(
+			state->first, state->second.hits, state->second.date, state->second.time));
 	const ArchiveConfig config = CurrentConfig();
 	const std::string resolvedPath = ResolveArchivePath(config.path);
 	ArchiveOperationGuard operation(resolvedPath);
 	if (!EnsureOpen(resolvedPath, error)) return false;
-	for (std::map<long long, RuntimeState>::const_iterator state = states.begin(); state != states.end(); ++state)
-		if (!g_archive.UpdateCapcodeRuntimeState(state->first, state->second.hits,
-			state->second.date, state->second.time, error)) return false;
-	return true;
+	return g_archive.UpdateCapcodeRuntimeStates(updates, error);
 }
 
 bool MessageArchiveExportCapcodesCsv(std::string& csv, std::string& error)
@@ -1054,7 +1120,8 @@ bool MessageArchiveExportCapcodesCsv(std::string& csv, std::string& error)
 	std::vector<pdw::archive::CapcodeEntry> entries;
 	if (!MessageArchiveListCapcodes(std::string(), entries, error)) return false;
 	std::ostringstream output;
-	if (!pdw::archive::WriteCapcodeDirectoryCsv(entries, output, error)) return false;
+	// Encrypted configuration backups require exact raw round-trip values.
+	if (!pdw::archive::WriteCapcodeDirectoryCsv(entries, output, error, false)) return false;
 	csv = output.str();
 	return true;
 }

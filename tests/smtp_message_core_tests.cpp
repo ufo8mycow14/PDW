@@ -56,5 +56,14 @@ int main()
 	assert(pdw::SmtpDotStuff(pdw::SmtpNormalizeCrlf("alpha\n.\nbeta")) ==
 		"alpha\r\n..\r\nbeta");
 
+	assert(pdw::SmtpIsSafeMailbox("operator@example.com"));
+	assert(pdw::SmtpIsSafeMailbox("first.last+tag@sub.example.com"));
+	for (const std::string& badMailbox : {
+		std::string(""), std::string("a@b.com>"), std::string("<a@b.com"),
+		std::string("a b@c.com"), std::string("a\tb@c.com"), std::string("a@b.com;c@d.com"),
+		std::string("a@b.com,c@d.com"), std::string("a@b.com\r\nQUIT"),
+		std::string("a@b.com\n"), std::string("a@b.com\0extra", 13), std::string("a\x7f@b.com") })
+		assert(!pdw::SmtpIsSafeMailbox(badMailbox));
+
 	return 0;
 }

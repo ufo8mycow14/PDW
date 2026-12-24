@@ -19,6 +19,63 @@ function Test-PdwPrivateTransactionArtifactName([string]$Name) {
     )
 }
 
+function Test-PdwForbiddenPackageArtifact(
+    [System.IO.FileInfo]$File,
+    [string]$RootDirectory,
+    [switch]$AllowSourceFixtures
+) {
+    $name = $File.Name
+    $full = $File.FullName
+    $relative = $full
+    $rootPrefix = [System.IO.Path]::GetFullPath($RootDirectory).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    if ($full.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $relative = $full.Substring($rootPrefix.Length)
+    }
+    $normalizedRel = $relative.Replace('\', '/')
+
+    # 1. Forbidden runtime/user-data directories anywhere in tree (case-insensitive)
+    if ($normalizedRel -match '(?i)(?:^|/)(?:Published|PublishQueue|DeadLetter|Generated|Logfiles|backups)(?:/|$)') {
+        return $true
+    }
+    # 2. Private transaction, swap, or local count artifacts
+    if (Test-PdwPrivateTransactionArtifactName $name) {
+        return $true
+    }
+    # 3. Any user-filter or capcode data/export file anywhere in filename (unanchored, mixed-case, nested)
+    if ($name -match '(?i)(?:^|[._\s-])(?:filters?|capcodes?)(?:[._\s-]|$)' -and
+        $name -match '(?i)\.(?:ini|cfg|conf|csv|tsv|txt|json|xml|bak|old|tmp|dat|db|db3|sqlite|sqlite3)(?:[._-].*)?$') {
+        return $true
+    }
+    # 4. Databases and ALL WAL/SHM/journal/backup sidecars (covers .sqlite-wal, .sqlite3-wal, .db-shm, etc.)
+    if ($name -match '(?i)\.(?:log|sqlite|sqlite3|db|db3)(?:-(?:wal|shm|journal))?$' -or
+        $name -match '(?i)\.(?:sqlite|sqlite3|db|db3)(?:[._-].+)?$' -or
+        $name -match '(?i)\.(?:iq|sigmf-data|bak|old|pdwbackup|pdwjob)$' -or
+        $name -match '(?i)\.pdwjob\.tmp$' -or
+        $name -match '(?i)^pdw-(?:history|messages|gateway-outbox)\b') {
+        return $true
+    }
+    # 5. Neutral allowlist for .ini files (strictly approved neutral templates/metadata/fixtures)
+    if ($name -match '(?i)\.ini(?:\.|$)') {
+        $allowedIni = (
+            $normalizedRel -match '(?i)^(?:(?:Application|Source)/)?(?:packaging/)?PDW\.INI$' -or
+            $normalizedRel -match '(?i)^(?:(?:Application|Source)/)?Receivers/RTL-SDR/receiver\.ini$' -or
+            $normalizedRel -match '(?i)^Source/tests/fixtures/installer/PDW-upgrade-preserve\.INI$' -or
+            ($AllowSourceFixtures -and $normalizedRel -match '(?i)^tests/fixtures/installer/PDW-upgrade-preserve\.INI$')
+        )
+        if (-not $allowedIni) { return $true }
+    }
+    # 6. Neutral allowlist for .df files (only generic legacy language.df allowed)
+    if ($name -match '(?i)\.df(?:\.|$)' -and
+        $normalizedRel -cnotmatch '(?i)^(?:(?:Application|Source)/)?(?:packaging/Legacy/)?language\.df$') {
+        return $true
+    }
+    # 7. Neutral allowlist for CSV/TSV files (no CSV/TSV data files belong in source or packages)
+    if ($name -match '(?i)\.(?:csv|tsv)(?:\.|$)') {
+        return $true
+    }
+    return $false
+}
+
 function Get-PdwSensitiveIniFieldName([string]$Line) {
     $match = [regex]::Match(
         $Line,

@@ -204,7 +204,7 @@ namespace
 			if (opening)
 			{
 				SkipSpaces(text, length, offset);
-				if (offset == length || !MatchingBrackets(opening, text[offset])) return false;
+				if (offset == length || !MatchingBrackets(opening, text[offset])) continue;
 				++offset;
 			}
 			if (offset < length && IsWord(text[offset])) continue;
@@ -220,7 +220,7 @@ namespace
 			SkipSpaces(text, length, offset);
 			if (left && IsOpenBracket(text[left - 1]) && offset < length && IsCloseBracket(text[offset]))
 			{
-				if (!MatchingBrackets(text[left - 1], text[offset])) return false;
+				if (!MatchingBrackets(text[left - 1], text[offset])) continue;
 				marker.begin = left - 1;
 				marker.end = offset + 1;
 			}
@@ -278,7 +278,7 @@ namespace
 			}
 			SkipSpaces(text, length, offset);
 			if (offset >= length || !IsCloseBracket(text[offset])) continue;
-			if (!MatchingBrackets(text[openPos], text[offset])) return false;
+			if (!MatchingBrackets(text[openPos], text[offset])) continue;
 			if (part == 0 || total < 2 || part > total || total > 32) continue;
 
 			marker.part = part;

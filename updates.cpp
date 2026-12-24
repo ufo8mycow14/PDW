@@ -8,7 +8,7 @@
 
 namespace pdw { namespace updates {
 namespace {
-bool installed = false, approved = false, restartCheck = false;
+bool installed = false, approved = false, approvalRequested = false, restartCheck = false;
 HANDLE process = nullptr, ready = nullptr, approve = nullptr, cancel = nullptr, verified = nullptr;
 ULONGLONG preparedAt = 0;
 wchar_t workerPath[MAX_PATH]{};
@@ -130,6 +130,8 @@ const char* Summary()
 	if (process)
 	{
 		if (WaitForSingleObject(cancel, 0) == WAIT_OBJECT_0) return "Cancelling the check...";
+		if (approvalRequested && WaitForSingleObject(verified, 0) != WAIT_OBJECT_0)
+			return "Confirming the latest build before restarting...";
 		return WaitForSingleObject(ready, 0) == WAIT_OBJECT_0 ?
 			"Verified. Close dialogs and finish recording or playback. PDW will restart when idle." :
 			"Checking GitHub and verifying the build...";
@@ -244,7 +246,12 @@ bool Ready()
 	LASTINPUTINFO input{sizeof(input), 0};
 	if (GetTickCount64() - preparedAt < 30000 || !GetLastInputInfo(&input) ||
 		static_cast<DWORD>(GetTickCount64()) - input.dwTime < 30000) return false;
-	return SetEvent(approve) && WaitForSingleObject(verified, 0) == WAIT_OBJECT_0;
+	if (!approvalRequested)
+	{
+		if (!SetEvent(approve)) return false;
+		approvalRequested = true;
+	}
+	return WaitForSingleObject(verified, 0) == WAIT_OBJECT_0;
 }
 
 bool Approve(bool saved)
@@ -262,6 +269,7 @@ void Stop()
 	Close(approve);
 	Close(cancel);
 	Close(verified);
+	approvalRequested = false;
 	preparedAt = 0;
 }
 

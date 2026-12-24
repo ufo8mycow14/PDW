@@ -1,10 +1,27 @@
 # Dependency and security review
 
-Reviewed: 13 December 2026 (v6.0.0 source candidate)
+Reviewed: 23 December 2026 (v6.0.0 security & audit remediation)
 
 This record must be refreshed from official upstream release and security
 pages before each PDW release. A newer version is not adopted until it passes
 the complete Win32 and x64 gates and preserves legacy support.
+
+## 23 December 2026 security and advisory remediation
+
+- **`libssh2 1.11.1` (WinCNG backend):** Previous prose stating `"no published advisories"` was inaccurate because upstream commits fixed pre-auth and SFTP vulnerabilities on `master` without publishing a new tagged release. `scripts/build-dependencies.ps1` now verifies SHA-256 digests and applies four minimal, pinned `1.11.1` security backports (`scripts/patches/libssh2/`) before building both `Win32` and `x64`:
+  - `CVE-2026-55200` (upstream `97acf3dfda80c91c3a8c9f2372546301d4a1a7a8`): `src/transport.c` upper-bounds check `packet_length > LIBSSH2_PACKET_MAXPAYLOAD` in the full-packet decrypt branch.
+  - `CVE-2026-66035` (upstream `42e33d81577ed4b95d4b4f6f845e5ee8efe5eeb4`): `src/transport.c` EtM `total_num < mac_len + 4 + blocksize` guard preventing heap underflow/overflow.
+  - `CVE-2025-15661` (upstream `2dae3024897e1898d389835151f4e9606227721d`): `src/sftp.c` `sftp_symlink()` bounds check `link_len > data_len - 13`.
+  - `CVE-2026-66032` (upstream `5e4776146552d898b9c0e1b313cd093fa8dc92d0`): `src/sftp.c` `sftp_open()` nullifying `data` after `LIBSSH2_FREE` to prevent dangling-pointer double-free.
+  - `CVE-2026-66033` (upstream `a2ed82d40964bbc0d64cd717aa0a5a892117d2e6`): affects the OpenSSL AES-GCM backend only; PDW compiles `libssh2` with `-DCRYPTO_BACKEND=WinCNG`.
+  - Replace these backports once an official `libssh2` release tag containing them ships.
+- **`OpenSSL 3.5.10` LTS:** Remains the latest published 3.5 LTS tarball as of 23 December 2026 (`3.5.11` is planned for January 2027). `CVE-2026-120664` (quadratic X.509 path-validation DoS, fixed in `3.5.11`) is not reachable through PDW's SMTP TLS client (`utils/smtp.cpp` calls `SSL_CTX_set_verify(..., SSL_VERIFY_PEER, NULL)` with no custom path callback / untrusted server-side chain validation). Upgrade immediately upon `3.5.11` publication.
+- **`curl 8.24.0` (Schannel):** Fixed stale `THIRD_PARTY_NOTICES.md` release link (`curl-8_23_0` -> `curl-8_24_0`).
+- **GitHub Actions supply chain:** `.github/workflows/build.yml` now pins `actions/checkout`, `actions/cache`, `actions/upload-artifact`, and `actions/download-artifact` to exact 40-character commit SHAs (`CMakeLists.txt` recomputes `PDW_WORKFLOW_HASH` from the committed workflow file).
+- **Test count & legacy formatters correction:** `CMakeLists.txt` registers 65+ CTest targets (not 48 as stated in earlier December notes). The 3 December claim of having `"eliminated remaining unbounded sprintf/wsprintf/wvsprintf formatters"` overstated scope; legacy C string calls remain in non-hot paths and are being hardened incrementally (`utils/Ostype.cpp`, `decode.cpp`, etc.).
+- **User filters & database exclusion:** `Test-PdwForbiddenPackageArtifact` in `scripts/release-provenance.ps1` now blocks `filters.ini`, `*.filters.ini`, `*.sqlite*`, `*.db*`, `*.log`, `*.bak`, `*.iq`, `*.sigmf-data`, `Logfiles/`, `backups/`, `Published/`, `PublishQueue/`, `DeadLetter/`, and unexpected `*.df` files across staging, portable packaging, Setup compilation, and `installer/PDW.iss`. Historical commit `80fd35d` (`packaging/filters.ini`, removed in `21308a2` on 11 August 2026) was confirmed to be an empty 23-byte stub (`[Filter] FilterCount=0`) containing zero user filters.
+- **RTL-SDR Blog V4L / `V1.4.1`:** Catalog and `Receivers/RTL-SDR/receiver.ini` now distinguish V4 (`R828D`) from V4L (`R828S`); `V1.4.1` binary upgrade remains deferred pending dedicated hardware soak and GPLv2 companion check.
+- **Code signing:** Public stable releases remain blocked pending Authenticode signing (follow up on the 12 August 2026 SignPath Foundation submission, or evaluate Azure Artifact Signing).
 
 ## 13 December 2026 supplemental CodeQL check
 

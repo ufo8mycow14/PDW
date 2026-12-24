@@ -76,6 +76,7 @@ extern "C"
 	__declspec(dllexport) int __cdecl rtlsdr_set_freq_correction(void*, int ppm)
 	{
 		if (ppm == 1000000) return -3;
+		if (ppm == 999) return -2;
 		return ppm == 0 ? -2 : 0;
 	}
 	__declspec(dllexport) int __cdecl rtlsdr_reset_buffer(void*) { return 0; }

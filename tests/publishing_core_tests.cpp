@@ -71,5 +71,12 @@ int main()
 		"HTML output is not mobile aware");
 	Require(pdw::publishing::BuildJsonLines(events).find("\n") != std::string::npos,
 		"JSONL output is not line delimited");
+	Require(!pdw::publishing::HasUnsafeHeaderCharacters("valid-bearer.Token_123"),
+		"ordinary header token rejected");
+	Require(pdw::publishing::HasUnsafeHeaderCharacters("bad\r\nX-Injected: 1") &&
+		pdw::publishing::HasUnsafeHeaderCharacters("bad\nvalue") &&
+		pdw::publishing::HasUnsafeHeaderCharacters(std::string("bad\0value", 9)) &&
+		pdw::publishing::HasUnsafeHeaderCharacters("bad\x7fvalue"),
+		"control characters in webhook headers were not rejected");
 	return 0;
 }

@@ -97,12 +97,17 @@ class DecodeQualityTracker
 {
 public:
 	explicit DecodeQualityTracker(double maxWindowChecks = 500.0);
+	~DecodeQualityTracker();
 
 	void Reset();
 	double Observe(int errors, bool pagingBch);
 	double quality() const;
 
 private:
+	DecodeQualityTracker(const DecodeQualityTracker&);
+	DecodeQualityTracker& operator=(const DecodeQualityTracker&);
+
+	mutable CRITICAL_SECTION lock_;
 	double maxWindowChecks_;
 	double weightedErrors_;
 	double weightedChecks_;

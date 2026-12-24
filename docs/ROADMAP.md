@@ -81,7 +81,7 @@ delivery stages and do not establish acceptance of the current development tree.
 
 | Area | Current state | Next gate |
 | --- | --- | --- |
-| Win32 build | Full local v143 build and 38/38 tests pass before the November dependency refresh | Final clean-commit v145 CI and physical legacy receiver/slicer acceptance |
+| Win32 build | Local `v143` builds and 65 CTest targets maintained alongside `v145` GitHub Actions CI (re-verify after pending patches) | Final clean-commit v145 CI and physical legacy receiver/slicer acceptance |
 | Windows interface | Approved 2026 command bar, live meter, modeless 9-page Settings Center, encrypted configuration backup/restore, dark/light palette, compact relayout, and retained dialog routing implemented | Keyboard, High Contrast, 125-200% DPI, and physical-radio acceptance |
 | Legacy decoding | Existing protocols retained; synthetic POCSAG alpha, numeric, and tone-only fixtures exercise the unchanged decoder | Add correction, FLEX, recording, filter, duplicate, and other-protocol fixtures |
 | Windows audio | WinMM and WASAPI remain available; Public Beta 2 retains stable endpoint IDs and endpoint-specific WASAPI capture for an explicit SDR#/VB-CABLE profile, with automated fail-closed coverage | Physical device-loss, hot-plug and broader device-matrix beta acceptance |
@@ -97,8 +97,8 @@ delivery stages and do not establish acceptance of the current development tree.
 | Repository hygiene | File-by-file x64/Win32 audit complete; obsolete VC6/VS2017 state, caches, duplicate archive, and unused code/assets removed; CMake is authoritative | Enforce `scripts/audit-release.ps1` and repeat the review when adding native dependencies or release-only assets |
 | Local operations | Capcode Directory with CSV upsert/deduplication, independent lower-panel filtering, explicit multi-output routing, optional bounded history, loopback-only dashboard, one-way Local Gateway Outbox, spectrum/waterfall, isolated multi-channel workers, and optional RTL conditioning are implemented | Complete operator UI and physical multi-receiver/output acceptance without changing decoder behavior |
 | Local input | Fresh profiles are empty. Existing named profiles retain exact endpoint identity and fail-closed capture. SDR# and VB-CABLE remain external. | Verify operator-selected and legacy saved endpoints on representative hardware |
-| Release packaging | v6.0.0 source candidate; curl 8.24.0 | Complete exact-commit CI, package/source-tamper, Setup, signing and acceptance gates |
-| x64 | Full local v143 build and 38/38 tests pass before the November dependency refresh | Final clean-commit v145 CI and physical receiver/UI acceptance while keeping Win32 available |
+| Release packaging | v6.0.0 source candidate; curl 8.24.0; OpenSSL 3.5.10; libssh2 1.11.1 (with backported CVE patches); GitHub Actions SHA-pinned | Complete exact-commit CI, package/source-tamper, Setup, SignPath/Authenticode signing and acceptance gates |
+| x64 | Local `v143` builds and 65 CTest targets maintained alongside `v145` GitHub Actions CI (re-verify after pending patches) | Final clean-commit v145 CI and physical receiver/UI acceptance while keeping Win32 available |
 
 ## Safe integration sequence
 

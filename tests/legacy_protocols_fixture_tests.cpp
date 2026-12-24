@@ -369,6 +369,9 @@ void display_show_strV2(PaneStruct*, char value[])
 	if (value) g_pane2Text += value;
 }
 
+void LockWindowTitle() {}
+void UnlockWindowTitle() {}
+
 void display_showmo(int mode)
 {
 	g_lastModeShown = mode;

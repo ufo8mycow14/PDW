@@ -187,8 +187,11 @@ namespace
 		snapshot.exists = true;
 		if (credential->UserName != NULL) snapshot.username = credential->UserName;
 		if (credential->CredentialBlob != NULL && credential->CredentialBlobSize > 0)
+		{
 			snapshot.secret.assign((const char *) credential->CredentialBlob,
 				credential->CredentialBlobSize);
+			SecureZeroMemory(credential->CredentialBlob, credential->CredentialBlobSize);
+		}
 		CredFree(credential);
 		return true;
 	}

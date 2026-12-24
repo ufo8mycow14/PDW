@@ -47,6 +47,10 @@ SmtpMessageParts SmtpSplitLegacyMessage(
 // legacy character sets and message text remain intact.
 std::string SmtpSanitizeHeader(const std::string& value);
 
+// Envelope mailbox values for MAIL FROM / RCPT TO must not contain angle
+// brackets, delimiters, whitespace, or control characters.
+bool SmtpIsSafeMailbox(const std::string& mailbox);
+
 // Converts bare CR or LF line endings to RFC 5321 CRLF while preserving
 // existing CRLF sequences.
 std::string SmtpNormalizeCrlf(const std::string& body);

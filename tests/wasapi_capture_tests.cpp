@@ -83,6 +83,17 @@ int main()
 	invalid.wBitsPerSample = 12;
 	Expect(!DescribeWasapiFormat(&invalid, described), "reject unsupported packed PCM");
 
+	WAVEFORMATEXTENSIBLE badValidBits = {};
+	badValidBits.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+	badValidBits.Format.nChannels = 1;
+	badValidBits.Format.nSamplesPerSec = 48000;
+	badValidBits.Format.wBitsPerSample = 32;
+	badValidBits.Format.nBlockAlign = 4;
+	badValidBits.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+	badValidBits.Samples.wValidBitsPerSample = 40;
+	badValidBits.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+	Expect(!DescribeWasapiFormat(&badValidBits.Format, described), "reject PCM32 with validBits > 32");
+
 	std::cout << "WASAPI conversion tests passed\n";
 	return 0;
 }

@@ -215,6 +215,12 @@ namespace
 					item->CredentialBlob + item->CredentialBlobSize);
 			credentials.push_back(credential);
 		}
+		for (DWORD index = 0; index < count; ++index)
+		{
+			const PCREDENTIALA item = found[index];
+			if (item && item->CredentialBlob && item->CredentialBlobSize)
+				SecureZeroMemory(item->CredentialBlob, item->CredentialBlobSize);
+		}
 		CredFree(found);
 		if (!success)
 		{

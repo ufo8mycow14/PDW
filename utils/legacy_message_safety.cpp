@@ -13,6 +13,64 @@ bool Append(std::string& target, const std::string& value, std::size_t limit)
     target += value;
     return true;
 }
+bool HasControlChars(const char* text)
+{
+    if (!text) return false;
+    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(text); *p; ++p)
+        if (*p < 0x20u) return true;
+    return false;
+}
+
+bool HasParentTraversal(const char* text)
+{
+    if (!text) return false;
+    const auto isSep = [](char ch) { return ch == '\\' || ch == '/'; };
+    const char* p = text;
+    while (*p)
+    {
+        while (isSep(*p)) ++p;
+        const char* start = p;
+        while (*p && !isSep(*p)) ++p;
+        if (p - start == 2 && start[0] == '.' && start[1] == '.') return true;
+    }
+    return false;
+}
+
+bool IsDangerousShellExecutable(const std::string& rawExecutable)
+{
+    std::string inner = rawExecutable;
+    if (inner.size() >= 2 && inner.front() == '"' && inner.back() == '"')
+        inner = inner.substr(1, inner.size() - 2);
+    const std::size_t sep = inner.find_last_of("\\/");
+    std::string base = (sep == std::string::npos) ? inner : inner.substr(sep + 1);
+    while (!base.empty() && (base.back() == ' ' || base.back() == '.'))
+        base.pop_back();
+    for (char& ch : base)
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch + ('a' - 'A'));
+    if (base == "cmd" || base == "cmd.exe" || base == "command" || base == "command.com")
+        return true;
+    if (base.size() >= 4)
+    {
+        const std::string ext = base.substr(base.size() - 4);
+        if (ext == ".bat" || ext == ".cmd") return true;
+    }
+    return false;
+}
+
+void SanitizeCommandPlaceholder(std::string& value, bool mobitexMessage)
+{
+    for (char& ch : value)
+    {
+        const unsigned char byte = static_cast<unsigned char>(ch);
+        if (byte < 0x20u || ch == '"' || ch == '&' || ch == '|' ||
+            ch == '<' || ch == '>' || ch == '^' || ch == '%' ||
+            (mobitexMessage && ch == '\''))
+        {
+            ch = ' ';
+        }
+    }
+}
+
 // Far above a normal maximum-length decoded message with its indentation,
 // but bounded even if all metadata fields are unexpectedly maximum length.
 const std::size_t LogLimit = 1024 * 1024;
@@ -30,6 +88,8 @@ bool LogPath(const char* logFolder, const char* appFolder, const char* name,
     if (!destination || !capacity) return false;
     destination[0] = '\0';
     if (!name || !*name || !logFolder || !appFolder) return false;
+    if (HasControlChars(name) || HasControlChars(logFolder) || HasControlChars(appFolder) ||
+        HasParentTraversal(name)) return false;
     const auto separator = [](char value) { return value == '\\' || value == '/'; };
     const bool absolute = separator(name[0]) || (name[1] == ':' && separator(name[2]));
     const char* folder = absolute ? "" : (std::strpbrk(name, "\\/") ? appFolder : logFolder);
@@ -182,7 +242,24 @@ bool CommandLine(const std::string& executable, const std::string& arguments,
     bool mobitex, std::size_t capacity, std::string& output)
 {
     output.clear();
-    if (!capacity || executable.size() >= capacity) return false;
+    if (!capacity || executable.empty() || HasControlChars(executable.c_str())) return false;
+    std::string quotedExecutable;
+    if (executable.front() == '"')
+    {
+        if (executable.size() < 3 || executable.back() != '"' ||
+            executable.find('"', 1) != executable.size() - 1) return false;
+        quotedExecutable = executable;
+    }
+    else
+    {
+        if (executable.find('"') != std::string::npos) return false;
+        if (executable.find_first_of(" \t") != std::string::npos)
+            quotedExecutable = "\"" + executable + "\"";
+        else
+            quotedExecutable = executable;
+    }
+    if (quotedExecutable.size() >= capacity) return false;
+    const bool dangerousExecutable = IsDangerousShellExecutable(quotedExecutable);
     const std::size_t limit = capacity - 1;
     std::string parameters;
     for (std::size_t i = 0; i < arguments.size();)
@@ -199,12 +276,18 @@ bool CommandLine(const std::string& executable, const std::string& arguments,
             { arg = arg * 10 + static_cast<unsigned>(arguments[p] - '0'); if (arg > 7) break; }
             if (arg > 0 && arg < 8)
             {
+                if (dangerousExecutable) return false;
                 value = fields[arg];
-                if (mobitex && arg == 7)
-                    for (char& ch : value) if (ch == '\'' || ch == '"') ch = ' ';
+                SanitizeCommandPlaceholder(value, mobitex && arg == 7);
                 consumed = 2;
             }
-            else if (next == '8') { value = label; consumed = 2; }
+            else if (next == '8')
+            {
+                if (dangerousExecutable) return false;
+                value = label;
+                SanitizeCommandPlaceholder(value, false);
+                consumed = 2;
+            }
             else if (next == 'c' || next == 'C' || next == 'r' || next == 'R')
             {
                 char number[32];
@@ -217,7 +300,7 @@ bool CommandLine(const std::string& executable, const std::string& arguments,
         if (!Append(parameters, value, limit)) return false;
         i += consumed;
     }
-    std::string candidate = executable;
+    std::string candidate = quotedExecutable;
     if (!parameters.empty() && (!Append(candidate, " ", limit) || !Append(candidate, parameters, limit))) return false;
     output.swap(candidate);
     return true;

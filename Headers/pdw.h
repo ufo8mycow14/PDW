@@ -608,6 +608,15 @@ void CreateDateFilename(char (&destination)[16], const char* extension, const SY
 void GetFileName(const char*, char*, int);
 void SetWindowPaneSize(int param);
 void BuildPdwWindowTitle(char *buffer, size_t bufferSize);
+void LockWindowTitle(void);
+void UnlockWindowTitle(void);
+struct PdwWindowTitleGuard
+{
+	PdwWindowTitleGuard() { LockWindowTitle(); }
+	~PdwWindowTitleGuard() { UnlockWindowTitle(); }
+	PdwWindowTitleGuard(const PdwWindowTitleGuard&) = delete;
+	PdwWindowTitleGuard& operator=(const PdwWindowTitleGuard&) = delete;
+};
 void SetNewWindowText(char* text);
 void SystemTrayWindow(bool bHideWindow);
 void SystemTrayIcon(bool bRemoveIcon);

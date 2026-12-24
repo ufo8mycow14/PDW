@@ -96,6 +96,10 @@ int main()
 		"Keep [ 1 / 2 ] inside text", "Part (1/2] mismatch", "Part: [1/2]3 digits"})
 		Expect(Observe(markers, "110", "FLEX-A", "ALPHA", ordinary, 1).status ==
 			pdw::multipart::MULTIPART_NOT_RECOGNIZED, "bracketed prose and malformed counts stay ordinary");
+	Observe(markers, "110b", "FLEX-A", "ALPHA", "Part [1 of 2) mismatch then Part 1 of 2: alpha", 2);
+	const auto afterMalformed = Observe(markers, "110b", "FLEX-B", "ALPHA", "Part 2 of 2: beta", 3);
+	Expect(afterMalformed.assembled && afterMalformed.text == "Part [1 of 2) mismatch then alpha beta",
+		"an earlier malformed bracketed token must not suppress a valid later marker");
 	Observe(markers, "111", "FLEX-C", "ALPHA", "Page: [ 2 of 2 ]: -15 C", 100);
 	const auto signedText = Observe(markers, "111", "FLEX-A", "ALPHA", "Part (1/2): SYNTHETIC", 150);
 	Expect(signedText.assembled && signedText.text == "SYNTHETIC -15 C" && signedText.colors.size() == signedText.text.size(),

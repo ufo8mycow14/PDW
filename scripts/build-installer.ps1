@@ -85,6 +85,17 @@ try {
     $compileX64Root = Join-Path $installerInputSnapshot "x64"
     Copy-Item -LiteralPath $win32Root -Destination $compileWin32Root -Recurse
     Copy-Item -LiteralPath $x64Root -Destination $compileX64Root -Recurse
+    foreach ($inputCheck in @(
+        @{ Label = "Win32"; Root = $compileWin32Root },
+        @{ Label = "x64"; Root = $compileX64Root }
+    )) {
+        $forbiddenInput = @(Get-ChildItem -LiteralPath $inputCheck.Root -Recurse -Force -File |
+            Where-Object { Test-PdwForbiddenPackageArtifact $_ $inputCheck.Root })
+        if ($forbiddenInput) {
+            throw ("Refusing to compile Setup: {0} installer input contains forbidden user filter, database, log, or backup files: {1}" -f
+                $inputCheck.Label, (($forbiddenInput | Select-Object -ExpandProperty FullName) -join ', '))
+        }
+    }
     Assert-PdwInstallerInputManifest $compileWin32Root "Win32" $sourceCommit
     Assert-PdwInstallerInputManifest $compileX64Root "x64" $sourceCommit
     if ((Get-FileHash -LiteralPath (Join-Path $compileWin32Root $script:PdwInstallerInputManifestName) -Algorithm SHA256).Hash -cne

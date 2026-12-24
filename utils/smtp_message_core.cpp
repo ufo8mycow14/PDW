@@ -112,6 +112,17 @@ std::string SmtpSanitizeHeader(const std::string& value)
 	return safe;
 }
 
+bool SmtpIsSafeMailbox(const std::string& mailbox)
+{
+	if (mailbox.empty()) return false;
+	for (unsigned char ch : mailbox)
+	{
+		if (ch <= 0x20u || ch == 0x7Fu || ch == '<' || ch == '>' || ch == ';' || ch == ',')
+			return false;
+	}
+	return true;
+}
+
 std::string SmtpNormalizeCrlf(const std::string& body)
 {
 	std::string normalized;

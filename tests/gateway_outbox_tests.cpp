@@ -108,6 +108,16 @@ namespace
 		return value;
 	}
 
+	bool IsTransientSqliteError(const std::string& error)
+	{
+		std::string lower;
+		lower.reserve(error.size());
+		for (char ch : error)
+			lower.push_back((ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch);
+		return lower.find("busy") != std::string::npos ||
+			lower.find("locked") != std::string::npos;
+	}
+
 	int WriteProcessEvents(const char* path, int writer)
 	{
 		pdw::gateway::GatewayOutboxStore store;
@@ -119,7 +129,7 @@ namespace
 		const ULONGLONG openDeadline = GetTickCount64() + 30000;
 		while (!store.Open(path, error))
 		{
-			if (GetTickCount64() >= openDeadline)
+			if (!IsTransientSqliteError(error) || GetTickCount64() >= openDeadline)
 			{
 				std::cerr << "Synthetic process writer " << writer << " open: " << error << "\n";
 				return 2;

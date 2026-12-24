@@ -14,6 +14,7 @@ bool ParseRequestTarget(const std::string& request, std::string& path,
 bool HasAllowedHostHeader(const std::string& request, unsigned short boundPort);
 std::string QueryValue(const std::string& query, const std::string& name);
 std::string UrlDecode(const std::string& value);
+bool UrlDecodeStrict(const std::string& value, std::string& output);
 std::string BuildDashboardHtml();
 
 class LocalDashboardServer

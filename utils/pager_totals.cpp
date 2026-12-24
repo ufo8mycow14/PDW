@@ -1,6 +1,7 @@
 #include "pager_totals.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <ctime>
 #include <limits>
@@ -21,20 +22,27 @@ namespace {
 		FILETIME stamp{ticks.LowPart, ticks.HighPart};
 		SYSTEMTIME utc{}, local{};
 		if (!FileTimeToSystemTime(&stamp, &utc) || !SystemTimeToTzSpecificLocalTime(&zone, &utc, &local)) return false;
-		local.wHour = local.wMinute = 0;
+		local.wHour = local.wMinute = local.wSecond = local.wMilliseconds = 0;
 		if (!SystemTimeToFileTime(&local, &stamp)) return false;
 		ticks.LowPart = stamp.dwLowDateTime;
 		ticks.HighPart = stamp.dwHighDateTime;
 		for (auto& day : days)
 		{
 			stamp = {ticks.LowPart, ticks.HighPart};
-			if (!FileTimeToSystemTime(&stamp, &local) || !TzSpecificLocalTimeToSystemTime(&zone, &local, &utc) ||
-				!SystemTimeToFileTime(&utc, &stamp)) return false;
+			if (!FileTimeToSystemTime(&stamp, &local)) return false;
+			if (!TzSpecificLocalTimeToSystemTime(&zone, &local, &utc))
+			{
+				// Midnight itself may fall inside a spring-forward DST gap; step to 01:00 local.
+				local.wHour = 1;
+				if (!TzSpecificLocalTimeToSystemTime(&zone, &local, &utc)) return false;
+			}
+			if (!SystemTimeToFileTime(&utc, &stamp)) return false;
 			ULARGE_INTEGER boundary{};
 			boundary.LowPart = stamp.dwLowDateTime;
 			boundary.HighPart = stamp.dwHighDateTime;
 			if (boundary.QuadPart < Epoch) return false;
 			day = static_cast<Minute>((boundary.QuadPart - Epoch) / MinuteTicks);
+			if (ticks.QuadPart < Day * MinuteTicks) return false;
 			ticks.QuadPart -= Day * MinuteTicks;
 		}
 		return days[0] <= now && days[2] < days[1] && days[1] < days[0] && now - days[2] < Capacity;
@@ -188,8 +196,19 @@ bool Ledger::Save(const std::string& location) const
 	}
 	file.ledger = *this;
 	file.check = file.Checksum();
-	const std::string temporary = location + "." + std::to_string(GetCurrentProcessId()) + ".tmp";
-	HANDLE output = CreateFileA(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+	static std::atomic<unsigned long> tempSequence{0};
+	std::string temporary;
+	HANDLE output = INVALID_HANDLE_VALUE;
+	const DWORD pid = GetCurrentProcessId();
+	const ULONGLONG tick = GetTickCount64();
+	for (int attempt = 0; attempt < 8 && output == INVALID_HANDLE_VALUE; ++attempt)
+	{
+		const unsigned long seq = tempSequence.fetch_add(1, std::memory_order_relaxed);
+		temporary = location + "." + std::to_string(pid) + "." +
+			std::to_string(tick) + "." + std::to_string(seq) + ".tmp";
+		output = CreateFileA(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (output == INVALID_HANDLE_VALUE && GetLastError() != ERROR_FILE_EXISTS) break;
+	}
 	if (output == INVALID_HANDLE_VALUE) return false;
 	DWORD bytes = 0;
 	const bool written = WriteFile(output, &file, sizeof(file), &bytes, nullptr) && bytes == sizeof(file);

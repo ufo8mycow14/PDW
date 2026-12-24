@@ -112,6 +112,8 @@ namespace {
 		Check(GetTempPathA(MAX_PATH, directory) && GetTempFileNameA(directory, "pgt", 0, path), "test file");
 		Check(!ledger.Save(path) && DeleteFileA(path), "do not replace a file owned by another application");
 		Check(ledger.Save(path) && ledger.Save(path), "atomic create and update");
+		for (int i = 0; i < 4; ++i)
+			Check(ledger.Save(path), "rapid repeated saves do not collide on PID temp filename");
 		const auto next = std::make_unique<Ledger>();
 		Check(next->Load(path, now) && ledger.counts == next->counts && ledger.first == next->first, "restart retains counts");
 		Check(!next->Load(path, now - 1), "reject future checkpoint");

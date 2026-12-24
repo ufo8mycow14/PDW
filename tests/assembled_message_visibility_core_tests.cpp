@@ -51,7 +51,13 @@ int main()
 	Expect(!guard.Route(Copy::Joined, "different", "ALPHA", 4, both).repeat,
 		"a distinct assembled payload is accepted");
 	Expect(!guard.Route(Copy::Joined, "different", "ALPHA", 5, both).show.Any(),
-		"the same assembled payload is emitted only once across capcodes");
+		"the same assembled payload and capcode is emitted only once");
+	Expect(!guard.Route(Copy::Joined, "different", "ALPHA", 5, both, "1001").repeat,
+		"identical text for a distinct capcode is accepted");
+	Expect(!guard.Route(Copy::Joined, "different", "ALPHA", 6, both, "1001").show.Any(),
+		"repeated assembled payload for the same capcode is suppressed");
+	Expect(!guard.Route(Copy::Joined, "different", "ALPHA", 6, both, "1002").repeat,
+		"identical text sent to a second capcode within 120s is never suppressed or undercounted");
 	Expect(!guard.Route(Copy::Joined, "alert", "NUMERIC", 6, both).repeat,
 		"message type keeps unrelated payload formats distinct");
 	Expect(!guard.Route(Copy::Joined, "alert", "ALPHA", 104, both).repeat,

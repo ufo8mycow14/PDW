@@ -1312,27 +1312,30 @@ bool MessageArchive::ReplaceCapcodesAtomically(const std::vector<CapcodeEntry>& 
 }
 
 bool WriteCapcodeDirectoryCsv(const std::vector<CapcodeEntry>& entries,
-	std::ostream& output, std::string& error)
+	std::ostream& output, std::string& error, bool spreadsheetSafe)
 {
 	error.clear();
+	const auto escape = [spreadsheetSafe](const std::string& value) {
+		return spreadsheetSafe ? SpreadsheetCsvEscape(value) : CsvEscape(value);
+	};
 	output << "protocol,address,display_name,agency,color,notes,enabled,filter_type,match_text,filter_label,"
 		"reject,match_exact,show_label,command_enabled,monitor_only,email_enabled,separate_file_enabled,"
 		"separate_file_1,separate_file_2,separate_file_3,wave_number,label_color,hit_counter,last_hit_date,last_hit_time,"
 		"filter_enabled,output_routing_configured,output_routes,agency_label_position\r\n";
 	for (std::vector<CapcodeEntry>::const_iterator item = entries.begin(); item != entries.end(); ++item)
 	{
-		output << CsvEscape(item->protocol.empty() ? "Any" : item->protocol) << ','
-			<< CsvEscape(item->address) << ',' << CsvEscape(item->displayName) << ','
-			<< CsvEscape(item->agency) << ',' << item->color << ',' << CsvEscape(item->notes) << ','
-			<< (item->enabled ? 1 : 0) << ',' << item->filterType << ',' << CsvEscape(item->matchText) << ','
-			<< CsvEscape(item->displayName) << ',' << (item->reject ? 1 : 0) << ','
+		output << escape(item->protocol.empty() ? "Any" : item->protocol) << ','
+			<< escape(item->address) << ',' << escape(item->displayName) << ','
+			<< escape(item->agency) << ',' << item->color << ',' << escape(item->notes) << ','
+			<< (item->enabled ? 1 : 0) << ',' << item->filterType << ',' << escape(item->matchText) << ','
+			<< escape(item->displayName) << ',' << (item->reject ? 1 : 0) << ','
 			<< (item->matchExactMessage ? 1 : 0) << ',' << (item->showFilterLabel ? 1 : 0) << ','
 			<< (item->commandEnabled ? 1 : 0) << ',' << (item->monitorOnly ? 1 : 0) << ','
 			<< (item->emailEnabled ? 1 : 0) << ',' << (item->separateFileEnabled ? 1 : 0) << ','
-			<< CsvEscape(item->separateFile1) << ',' << CsvEscape(item->separateFile2) << ','
-			<< CsvEscape(item->separateFile3) << ',' << item->waveNumber << ',' << item->labelColor << ','
-			<< item->hitCounter << ',' << CsvEscape(item->lastHitDate) << ','
-			<< CsvEscape(item->lastHitTime) << ',' << (item->filterEnabled ? 1 : 0) << ','
+			<< escape(item->separateFile1) << ',' << escape(item->separateFile2) << ','
+			<< escape(item->separateFile3) << ',' << item->waveNumber << ',' << item->labelColor << ','
+			<< item->hitCounter << ',' << escape(item->lastHitDate) << ','
+			<< escape(item->lastHitTime) << ',' << (item->filterEnabled ? 1 : 0) << ','
 			<< (item->outputRoutingConfigured ? 1 : 0) << ',' << item->outputRoutes << ','
 			<< item->agencyLabelPosition << "\r\n";
 		if (!output.good()) { error = "The Capcode Directory CSV could not be written."; return false; }
@@ -1578,25 +1581,71 @@ void PrepareMissingCapcodeImport(const std::vector<CapcodeEntry>& imported,
 bool MessageArchive::UpdateCapcodeRuntimeState(long long id, unsigned int hitCounter,
 	const std::string& lastHitDate, const std::string& lastHitTime, std::string& error)
 {
+	if (id <= 0)
+	{
+		LockGuard guard(&lock_);
+		error.clear();
+		if (!database_) { error = "Message archive is not open."; return false; }
+		return true;
+	}
+	std::vector<CapcodeRuntimeStateUpdate> updates;
+	updates.push_back(CapcodeRuntimeStateUpdate(id, hitCounter, lastHitDate, lastHitTime));
+	return UpdateCapcodeRuntimeStates(updates, error);
+}
+
+bool MessageArchive::UpdateCapcodeRuntimeStates(
+	const std::vector<CapcodeRuntimeStateUpdate>& updates, std::string& error)
+{
 	LockGuard guard(&lock_);
 	error.clear();
 	if (!database_) { error = "Message archive is not open."; return false; }
-	if (id <= 0) return true;
+	if (updates.empty()) return true;
+	const bool startedTx = sqlite3_get_autocommit(database_) != 0;
+	if (startedTx && !Execute("BEGIN IMMEDIATE;", error)) return false;
 	sqlite3_stmt* statement = NULL;
 	if (sqlite3_prepare_v2(database_,
 		"UPDATE capcode_directory SET hit_counter=?,last_hit_date=?,last_hit_time=?,updated_utc=CURRENT_TIMESTAMP WHERE id=?;",
 		-1, &statement, NULL) != SQLITE_OK)
 	{
 		error = sqlite3_errmsg(database_);
+		if (startedTx) sqlite3_exec(database_, "ROLLBACK;", NULL, NULL, NULL);
 		return false;
 	}
-	const bool bound = sqlite3_bind_int64(statement, 1, static_cast<sqlite3_int64>(hitCounter)) == SQLITE_OK &&
-		BindText(statement, 2, lastHitDate) && BindText(statement, 3, lastHitTime) &&
-		sqlite3_bind_int64(statement, 4, static_cast<sqlite3_int64>(id)) == SQLITE_OK;
-	const int result = bound ? sqlite3_step(statement) : SQLITE_ERROR;
-	if (result != SQLITE_DONE) error = sqlite3_errmsg(database_);
-	sqlite3_finalize(statement);
-	return result == SQLITE_DONE;
+	bool ok = true;
+	for (std::size_t index = 0; index < updates.size(); ++index)
+	{
+		const CapcodeRuntimeStateUpdate& item = updates[index];
+		if (item.id <= 0) continue;
+		const bool bound = sqlite3_bind_int64(statement, 1, static_cast<sqlite3_int64>(item.hitCounter)) == SQLITE_OK &&
+			BindText(statement, 2, item.lastHitDate) && BindText(statement, 3, item.lastHitTime) &&
+			sqlite3_bind_int64(statement, 4, static_cast<sqlite3_int64>(item.id)) == SQLITE_OK;
+		const int result = bound ? sqlite3_step(statement) : SQLITE_ERROR;
+		if (result != SQLITE_DONE)
+		{
+			error = sqlite3_errmsg(database_);
+			ok = false;
+			break;
+		}
+		sqlite3_reset(statement);
+		sqlite3_clear_bindings(statement);
+	}
+	const int finalized = sqlite3_finalize(statement);
+	if (ok && finalized != SQLITE_OK)
+	{
+		error = sqlite3_errmsg(database_);
+		ok = false;
+	}
+	if (!ok)
+	{
+		if (startedTx) sqlite3_exec(database_, "ROLLBACK;", NULL, NULL, NULL);
+		return false;
+	}
+	if (startedTx && !Execute("COMMIT;", error))
+	{
+		sqlite3_exec(database_, "ROLLBACK;", NULL, NULL, NULL);
+		return false;
+	}
+	return true;
 }
 
 bool MessageArchive::DeleteCapcode(long long id, std::string& error)

@@ -67,8 +67,20 @@ int main()
 	Expect(uhfDevices.size() >= 55, "UHF SDR coverage present");
 
 	const std::vector<UsbSdrCatalogEntry> blogV4Search = FilterUsbSdrCatalog(USB_SDR_BAND_ALL, "Blog V4");
-	Expect(blogV4Search.size() == 1 && blogV4Search[0].id == "rtlsdr-blog-v4",
-		"band + keyword search locates RTL-SDR Blog V4");
+	Expect(blogV4Search.size() == 2, "band + keyword search locates both RTL-SDR Blog V4 and V4L");
+	bool foundV4 = false, foundV4L = false;
+	for (std::size_t i = 0; i < blogV4Search.size(); ++i)
+	{
+		if (blogV4Search[i].id == "rtlsdr-blog-v4" &&
+			blogV4Search[i].tunerOrChipset.find("R828D") != std::string::npos &&
+			blogV4Search[i].notes.find("V1.4.0+") != std::string::npos)
+			foundV4 = true;
+		if (blogV4Search[i].id == "rtlsdr-blog-v4l" &&
+			blogV4Search[i].tunerOrChipset.find("R828S") != std::string::npos &&
+			blogV4Search[i].notes.find("V1.4.0+") != std::string::npos)
+			foundV4L = true;
+	}
+	Expect(foundV4 && foundV4L, "V4 (R828D) and V4L (R828S) are distinct entries referencing V1.4.0+");
 
 	// 2. VID:PID + MI_xx parser and product-hint refinement
 	std::uint16_t vid = 0, pid = 0;
@@ -83,6 +95,8 @@ int main()
 
 	const UsbSdrCatalogEntry* blogMatch = MatchUsbSdrCatalogEntry(0x0BDA, 0x2838, "RTLSDRBlog Blog V4");
 	Expect(blogMatch && blogMatch->id == "rtlsdr-blog-v4", "product hint refines 0BDA:2838 to Blog V4");
+	const UsbSdrCatalogEntry* blogV4LMatch = MatchUsbSdrCatalogEntry(0x0BDA, 0x2838, "RTLSDRBlog Blog V4L");
+	Expect(blogV4LMatch && blogV4LMatch->id == "rtlsdr-blog-v4l", "product hint refines 0BDA:2838 to Blog V4L before V4");
 	const UsbSdrCatalogEntry* genericMatch = MatchUsbSdrCatalogEntry(0x0BDA, 0x2838, "Bulk-In, Interface");
 	Expect(genericMatch && genericMatch->id == "realtek-rtl2838uhidir",
 		"generic 0BDA:2838 falls back to RTL2838UHIDIR");
@@ -170,8 +184,8 @@ int main()
 		autoRes.recommendedRtlDeviceIndex == 0,
 		"auto-detect selects ready Direct RTL-SDR USB receiver");
 
-	Expect(FormatUsbSdrVendorAndModel("RTL-SDR Blog", "RTL-SDR Blog V4 / V4L") ==
-		"RTL-SDR Blog V4 / V4L",
+	Expect(FormatUsbSdrVendorAndModel("RTL-SDR Blog", "RTL-SDR Blog V4") ==
+		"RTL-SDR Blog V4",
 		"avoids duplicate vendor prefix when model already starts with vendor");
 	Expect(FormatUsbSdrVendorAndModel("Realtek / Generic", "Generic RTL2832U DVB-T/DAB/FM") ==
 		"Realtek / Generic RTL2832U DVB-T/DAB/FM",

@@ -156,5 +156,36 @@ int main()
     Expect(CommandLine("tool", "%c %r", fields, "", (std::numeric_limits<int>::min)(),
         (std::numeric_limits<int>::max)(), false, 5120, command) && command == "tool -2147483648 2147483647",
         "numeric command formatting accepts full int range without temporary overflow");
+    fields[7] = "7";
+    Expect(CommandLine("C:\\Program Files\\Tool\\handler.exe", "%7", fields, "", 0, 0, false, 5120, command) &&
+        command == "\"C:\\Program Files\\Tool\\handler.exe\" 7",
+        "executable path with spaces is safely quoted");
+    Expect(CommandLine("\"C:\\Program Files\\Tool\\handler.exe\"", "%7", fields, "", 0, 0, false, 5120, command) &&
+        command == "\"C:\\Program Files\\Tool\\handler.exe\" 7",
+        "already-quoted executable path is preserved");
+    Expect(!CommandLine("C:\\Program Files\\bad.exe\" --extra", "", fields, "", 0, 0, false, 5120, command),
+        "embedded quote in executable path is rejected");
+    fields[7] = "hello\"&whoami|calc<in>out^%PATH%\r\n";
+    Expect(CommandLine("tool.exe", "%7", fields, "", 0, 0, false, 5120, command) &&
+        command.find_first_of("\"&|<>^%\r\n") == std::string::npos,
+        "all protocols sanitize quotes, controls, and shell metacharacters in command fields");
+    fields[1] = "123&whoami";
+    Expect(CommandLine("tool.exe", "%1 %8", fields, "lbl|evil\n%OS%", 0, 0, false, 5120, command) &&
+        command.find_first_of("\"&|<>^%\r\n") == std::string::npos,
+        "non-message placeholders and labels are also sanitized");
+    for (const char* shell : {"handler.bat", "C:\\Scripts\\run.CMD", "C:\\Windows\\System32\\cmd.exe", "cmd", "command.com"})
+    {
+        Expect(!CommandLine(shell, "%7", fields, "", 0, 0, false, 5120, command) && command.empty(),
+            "batch/command interpreters reject untrusted message interpolation");
+        Expect(!CommandLine(shell, "%8", fields, "label", 0, 0, false, 5120, command) && command.empty(),
+            "batch/command interpreters reject untrusted label interpolation");
+    }
+    Expect(CommandLine("C:\\Scripts\\fixed.bat", "%c %r", fields, "", 1, 2, false, 5120, command) &&
+        command == "C:\\Scripts\\fixed.bat 01 002",
+        "batch scripts without untrusted field interpolation remain valid");
+    for (const char* traversal : {"..\\secret.log", "sub/../../secret.log", "C:\\Logs\\..\\secret.log", "bad\r\n.log", "bad\x01.log"})
+        Expect(!resolve(traversal) && !path[0], "LogPath rejects traversal segments and control characters");
+    Expect(resolve("file..v2.log") && std::string(path) == "C:\\Synthetic\\Logs\\file..v2.log",
+        "LogPath permits ordinary filenames containing double dots");
     std::cout << "Legacy message safety tests passed\n";
 }

@@ -334,6 +334,14 @@ int main(int argc, char** argv)
 		"directory matching, display, and output-routing fields round trip");
 	Expect(archive.UpdateCapcodeRuntimeState(found.id, 13, "11-08-26", "01:02:03", error),
 		"directory hit-counter state updates");
+	std::vector<pdw::archive::MessageArchive::CapcodeRuntimeStateUpdate> batchUpdates;
+	batchUpdates.push_back(pdw::archive::MessageArchive::CapcodeRuntimeStateUpdate(found.id, 17, "12-08-26", "04:05:06"));
+	batchUpdates.push_back(pdw::archive::MessageArchive::CapcodeRuntimeStateUpdate(9999999, 1, "12-08-26", "04:05:07"));
+	Expect(archive.UpdateCapcodeRuntimeStates(batchUpdates, error),
+		"batched runtime state update commits in one transaction");
+	Expect(archive.LookupCapcode("POCSAG-1200", "1234567", found, error) &&
+		found.hitCounter == 17 && found.lastHitDate == "12-08-26" && found.lastHitTime == "04:05:06",
+		"batched runtime state update persists updated hit state");
 
 	pdw::archive::CapcodeEntry secondRule(capcode);
 	secondRule.id = 0;
@@ -357,6 +365,36 @@ int main(int argc, char** argv)
 		parsedDirectory[0].filterType == 2 && !parsedDirectory[0].filterLabel.empty() &&
 		parsedDirectory[0].outputRoutingConfigured,
 		"expanded directory CSV round trips all rule columns");
+	{
+		pdw::archive::CapcodeEntry formulaEntry;
+		formulaEntry.protocol = "POCSAG";
+		formulaEntry.address = "5555555";
+		formulaEntry.displayName = "=cmd|'/c calc'!A0";
+		formulaEntry.agency = "+agency";
+		formulaEntry.notes = "\t@note\rline";
+		formulaEntry.matchText = "-term";
+		std::ostringstream safeCsv, rawCsv;
+		Expect(pdw::archive::WriteCapcodeDirectoryCsv({formulaEntry}, safeCsv, error) &&
+			pdw::archive::WriteCapcodeDirectoryCsv({formulaEntry}, rawCsv, error, false),
+			"directory CSV writes in both spreadsheet-safe and raw backup modes");
+		std::vector<pdw::archive::CapcodeEntry> parsedSafe, parsedRaw;
+		int rejSafe = 0, rejRaw = 0;
+		std::istringstream safeIn(safeCsv.str()), rawIn(rawCsv.str());
+		Expect(pdw::archive::ReadCapcodeDirectoryCsv(safeIn, parsedSafe, rejSafe, error) &&
+			rejSafe == 0 && parsedSafe.size() == 1 &&
+			parsedSafe[0].displayName == "'=cmd|'/c calc'!A0" &&
+			parsedSafe[0].agency == "'+agency" &&
+			parsedSafe[0].notes == "'\t@note\rline" &&
+			parsedSafe[0].matchText == "'-term",
+			"default directory CSV export neutralizes spreadsheet formulas (CWE-1236)");
+		Expect(pdw::archive::ReadCapcodeDirectoryCsv(rawIn, parsedRaw, rejRaw, error) &&
+			rejRaw == 0 && parsedRaw.size() == 1 &&
+			parsedRaw[0].displayName == formulaEntry.displayName &&
+			parsedRaw[0].agency == formulaEntry.agency &&
+			parsedRaw[0].notes == formulaEntry.notes &&
+			parsedRaw[0].matchText == formulaEntry.matchText,
+			"explicit raw directory CSV mode preserves exact backup round trips");
+	}
 	std::vector<pdw::archive::CapcodeEntry> importExisting(directoryRows);
 	pdw::archive::CapcodeEntry unrelatedCapcode;
 	unrelatedCapcode.id = 30;

@@ -128,7 +128,7 @@ bool DescribeWasapiFormat(const WAVEFORMATEX* waveFormat, WasapiSampleFormat& fo
 		format.type = WASAPI_SAMPLE_PCM16;
 	else if (formatTag == WAVE_FORMAT_PCM && waveFormat->wBitsPerSample == 24)
 		format.type = WASAPI_SAMPLE_PCM24;
-	else if (formatTag == WAVE_FORMAT_PCM && waveFormat->wBitsPerSample == 32 && validBits >= 16)
+	else if (formatTag == WAVE_FORMAT_PCM && waveFormat->wBitsPerSample == 32 && validBits >= 16 && validBits <= 32)
 		format.type = WASAPI_SAMPLE_PCM32;
 	else
 		return false;

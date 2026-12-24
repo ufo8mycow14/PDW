@@ -1,5 +1,88 @@
 # PDW v6.0.0 2026 Release handover
 
+## Comprehensive audit remediation & privacy guards — 23 December 2026 (local branch `fix/audit-remediation-20261223`)
+
+- **User filters & database exclusion hardened (defense in depth):** Upgraded
+  `Test-PdwForbiddenPackageArtifact` in `scripts/release-provenance.ps1` with
+  unanchored mixed-case matching for filter/capcode data files
+  (`sample.filters.ini`, `sample.filters.csv`, `capcode_list.json`, etc.), all
+  SQLite/DB sidecars (`.sqlite-wal`, `.sqlite-shm`, `.sqlite-journal`,
+  `.sqlite3-*`, `.db-*`, `.db3-*`), runtime dirs (`Logfiles/`, `backups/`,
+  `Published/`, `PublishQueue/`, `DeadLetter/`, `Generated/`), and neutral
+  allowlists for `.ini`, `.df`, and `.csv`/`.tsv`. Enforced across
+  `stage-installer-input.ps1`, `package-release.ps1`, `build-installer.ps1`,
+  `installer/PDW.iss` `Excludes`, `audit-release.ps1` (`git ls-files`), and
+  synthetic positive/negative tests in `tests/release_provenance_smoke.ps1` (CI).
+  Existing operator files remain preserved on upgrade.
+- **Historical & draft `451234972` (`v5.5.4-beta.1`, commit `53816355`) privacy status (closed 24 December 2026):**
+  - *Provenance verified locally:* Commit `53816355` contains zero `filters.ini`,
+    SQLite/DB, CSV, or log files; `packaging/PDW.INI` and deleted
+    `packaging/PDW-Adelaide-FLEX.INI` had empty credential/filter/path fields.
+    Historical `packaging/filters.ini` (`80fd35d`, removed in `21308a2`) was an
+    empty 23-byte `[Filter] FilterCount=0` stub.
+  - *Draft ZIP payload inspected & deleted:* Verified on `KIERAN` via
+    authenticated `gh` (`ufo8mycow14`): all 3 `SHA256SUMS.txt` hashes matched,
+    both `PDW-v5.5.4-2026-Release-Win32.zip` and `...-x64.zip` (566 entries
+    each) contained zero filter/capcode/DB/sidecar/CSV/log/backup files, and all
+    20 `.INI` entries matched `53816355` (CRLF) byte-for-byte. Draft
+    `v5.5.4-beta.1` (`451234972`) was then deleted (`0` drafts, `0` public
+    releases remain) and the temp download folder removed. Caveat:
+    `Setup.exe` (`303d51fabe...2196fa`) was not unpacked (no `innoextract`/
+    `innounp`/`7z` on `KIERAN` or `REMOTE`).
+  - *251 active CI artifacts (`3,848.4 MiB`, `2026-11-19`–`2026-12-13`):* All 36
+    unique `head_sha`s exist in local git with `0` forbidden tracked files (all
+    28 commits from `693ff6da`–`e0ad7497` ship only the 6-byte empty `[PDW]`
+    `PDW.INI` and no Adelaide preset); the 3.85 GiB of artifact ZIPs were not
+    downloaded/unpacked.
+  - *Repo safety note:* `REMOTE`'s `origin` points to `ufo8mycow14/PDW.git`;
+    `KIERAN`'s clone points to upstream `Discriminator/PDW.git` — push only from
+    `REMOTE` (`gh` token refresh needed on `REMOTE`).
+- **Security, dependency, CI, updater, freeze & decoder remediations:**
+  - Pinned 4 minimal WinCNG `libssh2 1.11.1` CVE backports under
+    `scripts/patches/libssh2/` (`CVE-2026-55200`, `CVE-2026-66035`,
+    `CVE-2025-15661`, `CVE-2026-66032`) with SHA-256 checks in
+    `scripts/build-dependencies.ps1`; rebuilt patched `libssh2` + `curl 8.24.0`
+    (`out/dependencies-patched/{x64,x86}`). `OpenSSL 3.5.11` is not released
+    yet (planned Jan 2027); `CVE-2026-120664` is unreachable via `utils/smtp.cpp`.
+  - Pinned all `.github/workflows/build.yml` Actions to 40-char SHAs + added
+    `.github/dependabot.yml`; fixed `THIRD_PARTY_NOTICES.md` (`curl-8_24_0`),
+    `Driver Tools/README.md`, `Receivers/RTL-SDR/receiver.ini`,
+    `docs/DEPENDENCY_SECURITY.md`, and `docs/ROADMAP.md`.
+  - Implemented `S3-01`–`S3-12` (CLI injection hardening + explicit
+    `lpApplicationName`, `update_install.cpp` mutable DB/log/queue exclusion,
+    batched SQLite hit-update tx + 200 ms debounce + non-blocking sync +
+    `!IsCapcodeDirectoryDialogActive()` timer guards, two-phase updater
+    `Ready()`/`Approve()`, paginated `/actions/runs`, webhook `curl_url` /
+    `FOLLOWLOCATION=0L`, SMTP mailbox check + plaintext AUTH warning, lock-free
+    Telnet `Broadcast()`, spreadsheet-safe Capcode CSV export, dashboard UTF-8 /
+    `%00` / 8-worker pool, `SecureZeroMemory` before `CredFree()`,
+    `LOAD_LIBRARY_SEARCH_SYSTEM32` on `uxtheme.dll`, `LogPath()` traversal guard,
+    `ProtocolMetadata()` escaping, `HMAC()` check, zero-wipe
+    `restore_temporary_file.h`).
+  - Implemented `OUT-BUG` (`ResolveMatchedFilterLabel()` on `visibility.repeat`)
+    and `F-01`–`F-31` (`sound_in.cpp` atomics, `rs232.cpp` quarantine/COM10+/carryover,
+    `rtl_tcp_source.cpp` cancellable DNS + non-blocking connect + `-2` mask + `0x08`
+    AGC + `0..600` gain, `Flex.cpp` `MODE_SHORT_INSTRUCTION` + 2026 `FlexTIME()`
+    rollover/validation + bounds, `Pocsag.cpp` `% 7` + single division, `acars`/
+    `mobitex`/`ermes`/`decode`/`Ostype`, `DecodeQualityTracker` mutex,
+    `PdwWindowTitleGuard` across `Misc.cpp`, `ermes.cpp`, `mobitex.cpp`, and
+    `Flex.cpp` (with test-harness stubs), transient SQLite lock filtering in
+    `tests/gateway_outbox_tests.cpp`, `usb_sdr_catalog` V4/V4L split,
+    `receiver_catalog` PE check, `pager_totals` DST/temp).
+  - **Retracted `F-20`:** Preserved the verified v6.0.0 invariant that both
+    `g_assembledMessageVisibility` and `g_countedPagers` deduplicate repeated
+    broadcasts across capcodes within the window (`receiver-native-filtered-repeat`).
+- **Local branch decision & holds active:** Committed locally on reversible
+  branch `fix/audit-remediation-20261223` (`master` untouched at `e0ad749`) so
+  clean-tree installer fail-closed gates run cleanly. No pushes, tags, signing,
+  packaging, installs, live-process/config/DB changes, credential changes,
+  MemoryCore writes, or deletions performed.
+  Verification: full `65/65` CTest passed on both `x64` and `Win32/x86` prior to
+  the final title-guard/outbox-test edits; full rebuild plus `14/14` impacted
+  CTest passed on both `x64` and `Win32/x86` afterward, and `audit-release.ps1`
+  exited `0`. See the 23 December audit closeout report for `R-01`–`R-13`
+  reconciliation, draft `451234972` blockers, and the keep/prune manifest.
+
 ## Delivered pages and pager totals — 13 December 2026
 
 The display can correct checked FLEX alpha deliveries without enabling the

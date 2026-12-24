@@ -528,6 +528,23 @@ int main(int argc, char** argv)
 		Expect(source.Start(correctedConfig, 0, &sink),
 			"nonzero PPM still applies a successful frequency correction");
 		Expect(source.Stop(), "nonzero-PPM source stops cleanly");
+		correctedConfig.frequencyCorrectionPpm = 999;
+		Expect(!source.Start(correctedConfig, 0, &sink),
+			"nonzero PPM returning -2 is NOT masked as success");
+		Expect(source.lastError().find("error -2") != std::string::npos,
+			"nonzero PPM -2 failure retains error -2");
+		RtlTcpConfig negativeGain = config;
+		negativeGain.automaticGain = false;
+		negativeGain.gainTenthsDb = -10;
+		Expect(!source.Start(negativeGain, 0, &sink),
+			"negative manual RTL-SDR gain is rejected");
+		RtlTcpSource tcpGuard;
+		RtlTcpConfig tcpNegativeGain;
+		tcpNegativeGain.frequencyHz = 148812500;
+		tcpNegativeGain.automaticGain = false;
+		tcpNegativeGain.gainTenthsDb = -10;
+		Expect(!tcpGuard.Start(tcpNegativeGain, &sink),
+			"negative manual RTL-TCP gain is rejected before sending command 0x04");
 		correctedConfig.frequencyCorrectionPpm = 1000000;
 		Expect(!source.Start(correctedConfig, 0, &sink),
 			"a genuine frequency-correction error still rejects the source");

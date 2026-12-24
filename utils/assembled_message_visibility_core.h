@@ -33,12 +33,14 @@ public:
 		std::uint64_t timeoutMs = 120000);
 
 	Visibility Route(Copy copy, const std::string& text,
-		const std::string& messageType, std::uint64_t observedAtMs, Panes requested);
+		const std::string& messageType, std::uint64_t observedAtMs, Panes requested,
+		const std::string& address = std::string());
 	void Reset();
 
 private:
 	struct Entry
 	{
+		std::string address;
 		std::string text;
 		std::string messageType;
 		std::uint64_t observedAtMs;

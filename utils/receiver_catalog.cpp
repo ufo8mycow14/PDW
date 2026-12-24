@@ -481,6 +481,9 @@ bool ImportRtlReceiverPackage(const std::string& primaryLibraryPath,
 		{
 			if ((data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0)
 				continue;
+			const std::string sourcePath = JoinPath(sourceDirectory, data.cFileName);
+			if (!IsMatchingWindowsLibrary(sourcePath))
+				continue;
 			const std::uint64_t size = (static_cast<std::uint64_t>(data.nFileSizeHigh) << 32) |
 				data.nFileSizeLow;
 			if (size > 128ull * 1024ull * 1024ull || totalBytes + size > 512ull * 1024ull * 1024ull)
@@ -488,7 +491,7 @@ bool ImportRtlReceiverPackage(const std::string& primaryLibraryPath,
 				error = "Receiver package exceeds the safe 512 MB import limit.";
 				break;
 			}
-			if (!CopyFileA(JoinPath(sourceDirectory, data.cFileName).c_str(),
+			if (!CopyFileA(sourcePath.c_str(),
 				JoinPath(destinationDirectory, data.cFileName).c_str(), TRUE))
 			{
 				error = "A receiver DLL could not be copied into PDW's receiver folder.";

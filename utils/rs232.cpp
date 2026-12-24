@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <winbase.h>
 #include <atomic>
+#include <cstring>
 #include "..\headers\slicer.h"
 #include "..\utils\debug.h"
 #include "..\utils\ostype.h"
@@ -21,7 +22,11 @@ BOOL    bSlicerDriver = FALSE;
 
 WORD  rs232_freqdata[SLICER_BUFSIZE] ;
 BYTE  rs232_linedata[SLICER_BUFSIZE] ;
-DWORD rs232_cpstn;
+std::atomic<DWORD> rs232_cpstn{0};
+static_assert(sizeof(std::atomic<DWORD>) == sizeof(DWORD) &&
+	alignof(std::atomic<DWORD>) == alignof(DWORD),
+	"SLICER_OUT_STR::cpstn requires lock-free DWORD layout compatibility");
+static DWORD g_slicerCarryover = 0;
 
 BYTE  byRS232Data[SLICER_BUFSIZE * (sizeof(WORD) + sizeof(BYTE))] ;
 
@@ -39,12 +44,10 @@ int rs232_connect(const SLICER_IN_STR *pInSlicer, SLICER_OUT_STR *pOutSlicer)
 	// This as user can switch to slicer/rs232 without ports are close/opened (yet)
 	bOrgcomPortRS232 = Profile.comPortRS232 ;
 	if(pInSlicer->com_port > 9) {
-		_snprintf(pcComPort, sizeof(pcComPort) - 1, R"(\\.\COM%u)", pInSlicer->com_port) ;
-		pcComPort[sizeof(pcComPort) - 1] = '\0';
+		_snprintf_s(pcComPort, sizeof(pcComPort), _TRUNCATE, R"(\\.\COM%u)", pInSlicer->com_port) ;
 	}
 	else {
-		_snprintf(pcComPort, sizeof(pcComPort) - 1, "COM%u", pInSlicer->com_port) ;
-		pcComPort[sizeof(pcComPort) - 1] = '\0';
+		_snprintf_s(pcComPort, sizeof(pcComPort), _TRUNCATE, "COM%u", pInSlicer->com_port) ;
 	}
 
 	switch (Profile.comPortRS232)
@@ -65,7 +68,7 @@ int rs232_connect(const SLICER_IN_STR *pInSlicer, SLICER_OUT_STR *pOutSlicer)
 
 	pOutSlicer->freqdata = rs232_freqdata ;
 	pOutSlicer->linedata = rs232_linedata ;
-	pOutSlicer->cpstn	 = &rs232_cpstn ;
+	pOutSlicer->cpstn	 = reinterpret_cast<unsigned long*>(&rs232_cpstn) ;
 	pOutSlicer->bufsize  = SLICER_BUFSIZE ;
 
 	if (m_bConnectedToComport)
@@ -167,7 +170,8 @@ int rs232_connect(const SLICER_IN_STR *pInSlicer, SLICER_OUT_STR *pOutSlicer)
 		m_ComPortHandle = INVALID_HANDLE_VALUE;
 		return RS232_NO_DUT;
 	}
-	rs232_cpstn = 0;
+	rs232_cpstn.store(0, std::memory_order_release);
+	g_slicerCarryover = 0;
 	m_bConnectedToComport= TRUE;
 
 	/************************************************************************************
@@ -222,17 +226,14 @@ int rs232_disconnect()
 	}
 
 	DWORD waitResult = m_hRxThread ? WaitForSingleObject(m_hRxThread, 1500) : WAIT_OBJECT_0;
-	if (waitResult != WAIT_OBJECT_0 && m_ComPortHandle != INVALID_HANDLE_VALUE)
-	{
-		CloseHandle(m_ComPortHandle);
-		m_ComPortHandle = INVALID_HANDLE_VALUE;
-		waitResult = WaitForSingleObject(m_hRxThread, 1500);
-	}
 	if (waitResult != WAIT_OBJECT_0)
 	{
-		OUTPUTDEBUGMSG(("main thread : Rx thread did not exit after cancellation\n"));
+		// Keep m_ComPortHandle and m_hRxThread quarantined while RxThread is still alive
+		// so a live thread can never observe a closed or reused OS handle.
+		OUTPUTDEBUGMSG(("main thread : Rx thread did not exit after cancellation; handle quarantined\n"));
 		return RS232_UNKNOWN;
 	}
+	g_slicerCarryover = 0;
 	if (m_hRxThread)
 	{
 		CloseHandle(m_hRxThread);
@@ -290,6 +291,7 @@ int rs232_read(void)
 	}
 	else {
 		const bool fourLevel = Profile.fourlevel != FALSE;
+		const WORD timing = static_cast<WORD>(nTiming);
 		for(DWORD i=0; i<dwRead; i++) {
 			for (int j=7; j>=0; j--)
 			{
@@ -299,11 +301,13 @@ int rs232_read(void)
 				}
 				else {
 					bit = (byData[i] >> j) & 1;
-				}	
-				const DWORD writePos = rs232_cpstn < SLICER_BUFSIZE ? rs232_cpstn : 0;
+				}
+				const DWORD currentPos = rs232_cpstn.load(std::memory_order_acquire);
+				const DWORD writePos = currentPos < SLICER_BUFSIZE ? currentPos : 0;
 				rs232_linedata[writePos] = static_cast<BYTE>(bit << 4);
-				rs232_freqdata[writePos] = static_cast<WORD>(nTiming);
-				rs232_cpstn = (writePos + 1 >= SLICER_BUFSIZE) ? 0 : (writePos + 1);
+				rs232_freqdata[writePos] = timing;
+				rs232_cpstn.store((writePos + 1 >= SLICER_BUFSIZE) ? 0 : (writePos + 1),
+					std::memory_order_release);
 			}
 		}
 	}
@@ -314,15 +318,18 @@ int rs232_read(void)
 int slicer_read(void) 
 {
 	DWORD dwRead = 0, i, num ;
-	WORD	*freq ;
-	BYTE	*line ;
+	const BYTE *line ;
+	const BYTE *freqBytes ;
 
 	if(m_ComPortHandle == INVALID_HANDLE_VALUE) 
 	{
 		OUTPUTDEBUGMSG((("rs232_read : COMport not open!\n")));
 		return 0;
 	}
-	if(!ReadFile(m_ComPortHandle, byRS232Data, sizeof(byRS232Data), &dwRead, 0)) 
+	const DWORD recordBytes = static_cast<DWORD>(sizeof(WORD) + sizeof(BYTE));
+	if (g_slicerCarryover >= recordBytes) g_slicerCarryover = 0;
+	if(!ReadFile(m_ComPortHandle, byRS232Data + g_slicerCarryover,
+		static_cast<DWORD>(sizeof(byRS232Data) - g_slicerCarryover), &dwRead, 0)) 
 	{
 		const DWORD error = GetLastError();
 		OUTPUTDEBUGMSG((("rs232_read : Error in reading 0x%0x!\n"), error));
@@ -331,17 +338,25 @@ int slicer_read(void)
 		return 0;
 	}
 
-	num = dwRead / (sizeof(WORD) + sizeof(BYTE)) ;
-//	OUTPUTDEBUGMSG((("rs232_read : Reading %d bytes --> %d slices\n"), dwRead, num));
+	const DWORD totalBytes = g_slicerCarryover + dwRead;
+	num = totalBytes / recordBytes;
+	const DWORD remainder = totalBytes % recordBytes;
 	line = byRS232Data ;
-	freq = (WORD *) (byRS232Data + num * sizeof(BYTE));
+	freqBytes = byRS232Data + num * sizeof(BYTE);
 	for(i = 0; i < num; i++) {
-		const DWORD writePos = rs232_cpstn < SLICER_BUFSIZE ? rs232_cpstn : 0;
+		WORD freqWord = 0;
+		std::memcpy(&freqWord, freqBytes + i * sizeof(WORD), sizeof(WORD));
+		const DWORD currentPos = rs232_cpstn.load(std::memory_order_acquire);
+		const DWORD writePos = currentPos < SLICER_BUFSIZE ? currentPos : 0;
 		rs232_linedata[writePos] = *line++ ;
-		rs232_freqdata[writePos] = *freq++ ;
-		rs232_cpstn = (writePos + 1 >= SLICER_BUFSIZE) ? 0 : (writePos + 1);
+		rs232_freqdata[writePos] = freqWord ;
+		rs232_cpstn.store((writePos + 1 >= SLICER_BUFSIZE) ? 0 : (writePos + 1),
+			std::memory_order_release);
 	}
-	return(i) ;
+	if (remainder > 0 && num > 0)
+		std::memmove(byRS232Data, byRS232Data + num * recordBytes, remainder);
+	g_slicerCarryover = remainder;
+	return static_cast<int>(i) ;
 }
 
 
@@ -363,7 +378,16 @@ int OpenComPort(void)
 
 	OUTPUTDEBUGMSG((("calling: OpenComPort()\n")));
 
-	pcComPort[3] = '1' + nComPort2 ;
+	if (nComPort2 < 0)
+	{
+		OUTPUTDEBUGMSG((("ERROR: invalid nComPort2 %d\n"), nComPort2));
+		return RS232_NO_DUT;
+	}
+	const unsigned int comNumber = static_cast<unsigned int>(nComPort2) + 1u;
+	if (comNumber > 9u)
+		_snprintf_s(pcComPort, sizeof(pcComPort), _TRUNCATE, R"(\\.\COM%u)", comNumber);
+	else
+		_snprintf_s(pcComPort, sizeof(pcComPort), _TRUNCATE, "COM%u", comNumber);
 
 	if (m_bConnectedToComport2) {
 		rc = CloseComPort();
@@ -441,14 +465,22 @@ int WriteComPort(char *szLine)
 
 	OUTPUTDEBUGMSG(((">>> WriteComPort()\n")));
 
+	if (m_ComPortHandle2 == INVALID_HANDLE_VALUE)
+	{
+		OUTPUTDEBUGMSG((("WriteComPort : COMport not open!\n")));
+		return RS232_NO_CONNECTION;
+	}
 	if(chStartChar) {
 		szTemp[len++] = chStartChar ;
 	}
 	const int available = (int)sizeof(szTemp) - len - (chEndChar ? 1 : 0);
-	const int written = _snprintf_s(szTemp + len, available, _TRUNCATE,
-		"%s", szLine ? szLine : "");
-	len += written < 0 ? available - 1 : written;
-	if(chEndChar) {
+	if (available > 1)
+	{
+		const int written = _snprintf_s(szTemp + len, available, _TRUNCATE,
+			"%s", szLine ? szLine : "");
+		len += written < 0 ? available - 1 : written;
+	}
+	if(chEndChar && len < (int)sizeof(szTemp) - 1) {
 		szTemp[len++] = chEndChar ;
 		szTemp[len] = 0;
 	}

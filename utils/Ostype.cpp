@@ -17,6 +17,9 @@
 *********************************************************************/
 
 #include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <tchar.h>
 
 #include "debug.h"
@@ -35,101 +38,88 @@ int 			nOSType ;
 // Windows 98 SE              4.10.2222A
 // Windows Millenium          4.90.3000
 
-int GetOSType(TCHAR *szOS)
-{ 
+int GetOSTypeEx(TCHAR *szOS, size_t cchOS)
+{
 	nOSType = OS_UNKNOWN ;
-
+	memset(&OSVersionInfo, 0, sizeof(OSVersionInfo));
 	OSVersionInfo.dwOSVersionInfoSize = sizeof(OSVERSIONINFO) ;
 
-	if(GetVersionEx(&OSVersionInfo)) {
-
-#ifdef _WIN32_WCE
-		wsprintf(szOSType, TEXT("WINCE Versie %lu.%02lu"), OSVersionInfo.dwMajorVersion, OSVersionInfo.dwMinorVersion) ;
-		nOSType = OS_WINCE	;
-	}
-#else
-		switch(OSVersionInfo.dwPlatformId) {
-			case VER_PLATFORM_WIN32_WINDOWS :
-				if( ( (OSVersionInfo.dwMajorVersion > 4) || ( (OSVersionInfo.dwMajorVersion == 4) && (OSVersionInfo.dwMinorVersion >= 10) ) )) {
-					nOSType = OS_WIN98 ;
-					wsprintf(szOSType, TEXT("WIN98 Version %lu.%02lu %s Build %lu"), OSVersionInfo.dwMajorVersion, OSVersionInfo.dwMinorVersion,
-								OSVersionInfo.szCSDVersion, OSVersionInfo.dwBuildNumber & 0xFFFF) ;
-				}
-				else  {
-					nOSType = OS_WIN95 ;
-					wsprintf(szOSType, TEXT("WIN95 Version %lu.%02lu %s Build %lu"), OSVersionInfo.dwMajorVersion, OSVersionInfo.dwMinorVersion,
-								OSVersionInfo.szCSDVersion, OSVersionInfo.dwBuildNumber & 0xFFFF) ;
-				}
-				break ;
-			case VER_PLATFORM_WIN32_NT :
-			{
-				DWORD major = OSVersionInfo.dwMajorVersion;
-				DWORD minor = OSVersionInfo.dwMinorVersion;
-				DWORD build = OSVersionInfo.dwBuildNumber & 0xFFFF;
-				typedef LONG (WINAPI *RtlGetVersionFn)(PRTL_OSVERSIONINFOW);
-				HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-				if (ntdll)
-				{
-					RtlGetVersionFn rtlGetVersion = reinterpret_cast<RtlGetVersionFn>(
-						GetProcAddress(ntdll, "RtlGetVersion"));
-					RTL_OSVERSIONINFOW rtlInfo = {};
-					rtlInfo.dwOSVersionInfoSize = sizeof(rtlInfo);
-					if (rtlGetVersion && rtlGetVersion(&rtlInfo) == 0)
-					{
-						major = rtlInfo.dwMajorVersion;
-						minor = rtlInfo.dwMinorVersion;
-						build = rtlInfo.dwBuildNumber;
-					}
-				}
-				if (major >= 10)
-				{
-					nOSType = OS_WINXP;
-					wsprintf(szOSType, TEXT("%s Version %lu.%02lu Build %lu"),
-						build >= 22000 ? TEXT("Windows 11") : TEXT("Windows 10"),
-						major, minor, build);
-				}
-				else if (major >= 6)
-				{
-					nOSType = OS_WINXP;
-					wsprintf(szOSType, TEXT("Windows NT %lu.%02lu Build %lu"), major, minor, build);
-				}
-				else if(major > 4) {
-					if(minor > 0) {
-						nOSType = OS_WINXP ;
-						wsprintf(szOSType, TEXT("WINXP Version %lu.%02lu %s Build %lu"), major, minor,
-								OSVersionInfo.szCSDVersion, build) ;
-					}
-					else {				
-						nOSType = OS_WIN2000 ;
-						wsprintf(szOSType, TEXT("WIN2000 Version %lu.%02lu %s Build %lu"), major, minor,
-								OSVersionInfo.szCSDVersion, build) ;
-					}
-				}
-				else {
-					nOSType = OS_WINNT ;
-					wsprintf(szOSType, TEXT("WINNT Version %lu.%02lu %s Build %lu"), major, minor,
-								OSVersionInfo.szCSDVersion, build) ;
-				}
-				break ;
-			}
+	typedef LONG (WINAPI *RtlGetVersionFn)(PRTL_OSVERSIONINFOW);
+	bool gotVersion = false;
+	DWORD major = 0, minor = 0, build = 0;
+	HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+	if (ntdll)
+	{
+		RtlGetVersionFn rtlGetVersion = reinterpret_cast<RtlGetVersionFn>(
+			GetProcAddress(ntdll, "RtlGetVersion"));
+		RTL_OSVERSIONINFOW rtlInfo = {};
+		rtlInfo.dwOSVersionInfoSize = sizeof(rtlInfo);
+		if (rtlGetVersion && rtlGetVersion(&rtlInfo) == 0)
+		{
+			major = rtlInfo.dwMajorVersion;
+			minor = rtlInfo.dwMinorVersion;
+			build = rtlInfo.dwBuildNumber;
+			OSVersionInfo.dwMajorVersion = major;
+			OSVersionInfo.dwMinorVersion = minor;
+			OSVersionInfo.dwBuildNumber = build;
+			OSVersionInfo.dwPlatformId = rtlInfo.dwPlatformId;
+			gotVersion = true;
 		}
 	}
-#endif
-	else {
-		wsprintf(szOSType, TEXT("Unknown OS!")) ;
+
+	if (gotVersion)
+	{
+		if (major >= 10)
+		{
+			nOSType = OS_WINXP;
+			_sntprintf_s(szOSType, _countof(szOSType), _TRUNCATE,
+				TEXT("%s Version %lu.%02lu Build %lu"),
+				build >= 22000 ? TEXT("Windows 11") : TEXT("Windows 10"),
+				major, minor, build);
+		}
+		else if (major >= 6)
+		{
+			nOSType = OS_WINXP;
+			_sntprintf_s(szOSType, _countof(szOSType), _TRUNCATE,
+				TEXT("Windows NT %lu.%02lu Build %lu"), major, minor, build);
+		}
+		else if (major > 4)
+		{
+			if (minor > 0)
+			{
+				nOSType = OS_WINXP ;
+				_sntprintf_s(szOSType, _countof(szOSType), _TRUNCATE,
+					TEXT("WINXP Version %lu.%02lu Build %lu"), major, minor, build) ;
+			}
+			else
+			{
+				nOSType = OS_WIN2000 ;
+				_sntprintf_s(szOSType, _countof(szOSType), _TRUNCATE,
+					TEXT("WIN2000 Version %lu.%02lu Build %lu"), major, minor, build) ;
+			}
+		}
+		else
+		{
+			nOSType = OS_WINNT ;
+			_sntprintf_s(szOSType, _countof(szOSType), _TRUNCATE,
+				TEXT("WINNT Version %lu.%02lu Build %lu"), major, minor, build) ;
+		}
+	}
+	else
+	{
+		_sntprintf_s(szOSType, _countof(szOSType), _TRUNCATE, TEXT("Unknown OS!")) ;
 		nOSType = OS_UNKNOWN ;
 	}
-	if(szOS) {
-		_tcscpy(szOS, szOSType) ;
+	if (szOS && cchOS > 0)
+	{
+		_tcscpy_s(szOS, cchOS, szOSType) ;
 	}
 	OUTPUTDEBUGMSG((TEXT("OS Type %d String =  >%s<"), nOSType, szOSType)) ;
 
-
-//	return(OS_WIN95) ;
-//	return(OS_WIN98) ; 
-//	return(OS_WINNT) ;
-//	return(OS_WINME) ;   	
-//	return(OS_WIN2000) ; 
-//	return(OS_WINXP) ;   
 	return(nOSType) ;
+}
+
+int GetOSType(TCHAR *szOS)
+{
+	return GetOSTypeEx(szOS, szOS ? _countof(szOSType) : 0);
 }

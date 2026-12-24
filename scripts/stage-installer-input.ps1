@@ -210,10 +210,11 @@ try {
         Where-Object {
             $_.Name -ieq "filters.ini" -or
             (Test-PdwPrivateTransactionArtifactName $_.Name) -or
+            (Test-PdwForbiddenPackageArtifact $_ $staging) -or
             $_.FullName -match '(?i)[\\/]Driver Tools[\\/]Generated[\\/]'
         }
     if ($forbiddenArtifacts) {
-        throw "Installer staging contains a retired filter or local-audio transaction artifact: $($forbiddenArtifacts.FullName -join ', ')"
+        throw "Installer staging contains a forbidden user filter, database, log, backup, or local-audio transaction artifact: $($forbiddenArtifacts.FullName -join ', ')"
     }
 
     $secretKeys = Get-ChildItem -LiteralPath $staging -Recurse -Force -File |

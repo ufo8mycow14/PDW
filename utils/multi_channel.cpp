@@ -71,12 +71,21 @@ namespace
 			const std::string status = pdw::multichannel::ChannelStatus(static_cast<unsigned int>(index));
 			SetListText(list, static_cast<int>(index), 6, status.c_str());
 		}
+		if (state->channels.empty())
+		{
+			state->selectedIndex = 0;
+			return;
+		}
+		if (state->selectedIndex < 0 || static_cast<std::size_t>(state->selectedIndex) >= state->channels.size())
+			state->selectedIndex = 0;
 		ListView_SetItemState(list, state->selectedIndex, LVIS_SELECTED | LVIS_FOCUSED,
 			LVIS_SELECTED | LVIS_FOCUSED);
 	}
 
 	void LoadEditor(HWND dialog, DialogState* state)
 	{
+		if (state->channels.empty() || state->selectedIndex < 0 ||
+			static_cast<std::size_t>(state->selectedIndex) >= state->channels.size()) return;
 		const pdw::multichannel::ChannelConfig& channel = state->channels[state->selectedIndex];
 		CheckDlgButton(dialog, IDC_MULTI_ENABLE, channel.enabled ? BST_CHECKED : BST_UNCHECKED);
 		SetDlgItemTextA(dialog, IDC_MULTI_LABEL, channel.label.c_str());
@@ -90,6 +99,8 @@ namespace
 
 	void SaveEditor(HWND dialog, DialogState* state)
 	{
+		if (state->channels.empty() || state->selectedIndex < 0 ||
+			static_cast<std::size_t>(state->selectedIndex) >= state->channels.size()) return;
 		pdw::multichannel::ChannelConfig& channel = state->channels[state->selectedIndex];
 		channel.enabled = IsDlgButtonChecked(dialog, IDC_MULTI_ENABLE) != 0;
 		channel.label = Text(dialog, IDC_MULTI_LABEL);
@@ -135,7 +146,8 @@ BOOL FAR PASCAL MultiChannelDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM 
 					(item->uNewState & LVIS_SELECTED) == 0)
 					return TRUE;
 				const int selectedIndex = ListView_GetNextItem(GetDlgItem(hDlg, IDC_MULTI_LIST), -1, LVNI_SELECTED);
-				if (selectedIndex >= 0 && selectedIndex < 4 && selectedIndex != state->selectedIndex)
+				if (selectedIndex >= 0 && static_cast<std::size_t>(selectedIndex) < state->channels.size() &&
+					selectedIndex != state->selectedIndex)
 				{
 					SaveEditor(hDlg, state);
 					state->selectedIndex = selectedIndex;

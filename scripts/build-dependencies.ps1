@@ -67,11 +67,41 @@ $cmakeVersion = $Matches[1]
 $resolverSha256 = (Get-FileHash -LiteralPath $resolverPath -Algorithm SHA256).Hash
 Write-Host "Using CMake $cmakeVersion generator '$cmakeGenerator' and MSVC $msvcToolsetVersion ($cmakeToolset)."
 
+$libssh2Patches = @(
+    @{
+        Name = "0001-cve-2026-55200-transport-packet-length-bounds.patch"
+        Sha256 = "A3EF3B1960D62CD5C46E5CCBBF8F5919B0F90F7A7879D7E83F2F03D56A75885F"
+    },
+    @{
+        Name = "0002-cve-2026-66035-transport-etm-decrypt-bounds.patch"
+        Sha256 = "B7C18EAD91955E1FBC27509058E8153FCE68ACF7C4A559C3EFBA52335A6FEAD5"
+    },
+    @{
+        Name = "0003-cve-2025-15661-sftp-symlink-bounds.patch"
+        Sha256 = "6AF95E3CF79C25B78C168A2DDC01250052BDE22D00B36EB35D1580DFBA8A4E1D"
+    },
+    @{
+        Name = "0004-cve-2026-66032-sftp-open-null-after-free.patch"
+        Sha256 = "D77C75F1BEF9459D6E7D23BC42347CAF81446EFE170C0026EA64940FAA80C131"
+    }
+)
+$libssh2PatchDir = Join-Path $PSScriptRoot "patches\libssh2"
+$patchManifestText = ($libssh2Patches | ForEach-Object { "$($_.Name)=$($_.Sha256)" }) -join "`n"
+$patchBytes = [System.Text.Encoding]::UTF8.GetBytes($patchManifestText)
+$shaObj = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $libssh2PatchSetSha256 = ([System.BitConverter]::ToString($shaObj.ComputeHash($patchBytes))).Replace("-", "")
+}
+finally {
+    $shaObj.Dispose()
+}
+
 $recipeSha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
 $versions = [ordered]@{
     openssl = "3.5.10"
     curl = "8.24.0"
     libssh2 = "1.11.1"
+    libssh2PatchSetSha256 = $libssh2PatchSetSha256
     architecture = $Architecture
     visualStudioMajor = $VisualStudioMajor
     msvcToolset = $msvcToolsetVersion
@@ -151,8 +181,16 @@ foreach ($candidate in ($perlCandidates | Select-Object -Unique)) {
     if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
         continue
     }
-    & $candidate -MLocale::Maketext::Simple -e "1" 2>$null
-    if ($LASTEXITCODE -eq 0) {
+    $previousErrorAction = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $candidate -MLocale::Maketext::Simple -e "1" 2>$null
+        $perlProbeExit = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorAction
+    }
+    if ($perlProbeExit -eq 0) {
         $perlExecutable = $candidate
         break
     }
@@ -338,6 +376,27 @@ foreach ($archive in $archives) {
 $opensslSource = Join-Path $sourceRoot "openssl-$($versions.openssl)"
 $libssh2Source = Join-Path $sourceRoot "libssh2-$($versions.libssh2)"
 $curlSource = Join-Path $sourceRoot "curl-$($versions.curl)"
+
+$gitExecutable = (Get-Command git.exe -ErrorAction Stop).Source
+foreach ($patch in $libssh2Patches) {
+    $patchPath = Join-Path $libssh2PatchDir $patch.Name
+    if (-not (Test-Path -LiteralPath $patchPath -PathType Leaf)) {
+        throw "Required libssh2 security patch is missing: $patchPath"
+    }
+    $actualPatchHash = (Get-FileHash -LiteralPath $patchPath -Algorithm SHA256).Hash
+    if ($actualPatchHash -cne $patch.Sha256) {
+        throw "Checksum mismatch for libssh2 security patch '$($patch.Name)'. Expected $($patch.Sha256), received $actualPatchHash."
+    }
+    Write-Host "Applying libssh2 security patch $($patch.Name)..."
+    & $gitExecutable -C $libssh2Source apply --check --whitespace=nowarn $patchPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "libssh2 security patch check failed: $($patch.Name)"
+    }
+    & $gitExecutable -C $libssh2Source apply --whitespace=nowarn $patchPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "libssh2 security patch apply failed: $($patch.Name)"
+    }
+}
 
 $opensslCommand = "cd /d `"$opensslSource`" && `"$perlExecutable`" Configure $opensslTarget no-shared no-module no-tests no-apps no-docs no-asm --prefix=`"$InstallRoot`" --openssldir=`"$InstallRoot\ssl`" --libdir=lib && nmake /NOLOGO && nmake /NOLOGO install_sw"
 Invoke-VsDevCommand -Command $opensslCommand -Description "Building OpenSSL $($versions.openssl) for $cmakePlatform"

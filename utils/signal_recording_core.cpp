@@ -304,6 +304,26 @@ bool WriteSigMfReal32(const std::string& basePath, const SignalRecording& record
 		error = "Recording is empty.";
 		return false;
 	}
+	{
+		std::ofstream data((basePath + ".sigmf-data").c_str(), std::ios::binary | std::ios::trunc);
+		if (!data)
+		{
+			error = "Unable to create SigMF data.";
+			return false;
+		}
+		for (std::vector<float>::const_iterator sample = recording.samples.begin();
+			sample != recording.samples.end(); ++sample)
+		{
+			const float clamped = ClampNormalized(*sample);
+			data.write(reinterpret_cast<const char*>(&clamped), sizeof(clamped));
+		}
+		data.flush();
+		if (!data)
+		{
+			error = "Unable to finish SigMF data.";
+			return false;
+		}
+	}
 	std::ofstream metadata((basePath + ".sigmf-meta").c_str(), std::ios::binary | std::ios::trunc);
 	if (!metadata)
 	{
@@ -320,26 +340,10 @@ bool WriteSigMfReal32(const std::string& basePath, const SignalRecording& record
 		"  \"captures\": [{ \"core:sample_start\": 0 }],\n"
 		"  \"annotations\": []\n"
 		"}\n";
+	metadata.flush();
 	if (!metadata)
 	{
 		error = "Unable to finish SigMF metadata.";
-		return false;
-	}
-	std::ofstream data((basePath + ".sigmf-data").c_str(), std::ios::binary | std::ios::trunc);
-	if (!data)
-	{
-		error = "Unable to create SigMF data.";
-		return false;
-	}
-	for (std::vector<float>::const_iterator sample = recording.samples.begin();
-		sample != recording.samples.end(); ++sample)
-	{
-		const float clamped = ClampNormalized(*sample);
-		data.write(reinterpret_cast<const char*>(&clamped), sizeof(clamped));
-	}
-	if (!data)
-	{
-		error = "Unable to finish SigMF data.";
 		return false;
 	}
 	return true;

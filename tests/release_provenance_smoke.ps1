@@ -67,6 +67,107 @@ foreach ($setting in 'AudioEnabled=1','RtlFrequencyHz=1000000','[InputProfile]',
     try { Assert-PdwNeutralProfile $neutralFixture } catch { $rejected = $true }
     if (-not $rejected) { throw 'A configured profile passed the release gate.' }
 }
+
+# Synthetic negative and positive privacy-guard checks for Test-PdwForbiddenPackageArtifact
+$privacyRoot = Join-Path $root 'privacy-guard-fixture'
+New-Item -ItemType Directory -Path $privacyRoot | Out-Null
+foreach ($forbiddenRel in @(
+    'filters.ini',
+    'nested/sample.filters.ini',
+    'nested/SAMPLE.FILTERS.INI',
+    'nested/sample.filters.csv',
+    'nested/Sample.Filters.Csv',
+    'nested/user_filters.json',
+    'nested/my filter export.txt',
+    'nested/capcodes.csv',
+    'nested/capcode_list.json',
+    'nested/sample.sqlite',
+    'nested/sample.sqlite-wal',
+    'nested/sample.sqlite-shm',
+    'nested/sample.sqlite-journal',
+    'nested/SAMPLE.SQLITE3-WAL',
+    'nested/sample.sqlite3-shm',
+    'nested/sample.sqlite3-journal',
+    'nested/sample.sqlite.bak',
+    'nested/sample.db',
+    'nested/sample.db-wal',
+    'nested/sample.db-shm',
+    'nested/sample.db-journal',
+    'nested/sample.db3-wal',
+    'nested/pdw-history.sqlite3',
+    'nested/pdw-gateway-outbox.sqlite3',
+    'nested/pdw-messages.sqlite3',
+    'nested/custom.df',
+    'nested/extra.ini',
+    'nested/PDW-Adelaide-FLEX.INI',
+    'nested/data.csv',
+    'nested/data.tsv',
+    'nested/capture.iq',
+    'nested/capture.sigmf-data',
+    'nested/app.log',
+    'nested/old.bak',
+    'nested/job.pdwjob.tmp',
+    'Logfiles/today.txt',
+    'LOGFILES/capture.log',
+    'backups/settings.ini',
+    'Backups/note.txt',
+    'Published/index.html',
+    'PublishQueue/item.txt',
+    'DeadLetter/item.txt',
+    'Generated/driver.inf',
+    'Source/nested/sample.filters.ini',
+    'Source/nested/sample.sqlite-wal',
+    'Application/nested/sample.filters.csv',
+    'Application/tests/fixtures/installer/PDW-upgrade-preserve.INI'
+)) {
+    $fp = Join-Path $privacyRoot ($forbiddenRel.Replace('/', [IO.Path]::DirectorySeparatorChar))
+    New-Item -ItemType Directory -Path (Split-Path -Parent $fp) -Force | Out-Null
+    [IO.File]::WriteAllText($fp, 'synthetic-only', [Text.UTF8Encoding]::new($false))
+    $fi = Get-Item -LiteralPath $fp -Force
+    if (-not (Test-PdwForbiddenPackageArtifact $fi $privacyRoot)) {
+        throw "Test-PdwForbiddenPackageArtifact failed to reject forbidden synthetic path: $forbiddenRel"
+    }
+    if (-not (Test-PdwForbiddenPackageArtifact $fi $privacyRoot -AllowSourceFixtures)) {
+        throw "Test-PdwForbiddenPackageArtifact -AllowSourceFixtures failed to reject forbidden synthetic path: $forbiddenRel"
+    }
+}
+foreach ($allowedRel in @(
+    'PDW.INI',
+    'Application/PDW.INI',
+    'Source/packaging/PDW.INI',
+    'Receivers/RTL-SDR/receiver.ini',
+    'Application/Receivers/RTL-SDR/receiver.ini',
+    'Source/Receivers/RTL-SDR/receiver.ini',
+    'Source/tests/fixtures/installer/PDW-upgrade-preserve.INI',
+    'language.df',
+    'Application/language.df',
+    'Source/packaging/Legacy/language.df',
+    'base-ids.txt',
+    'Source/docs/CAPCODE_DIRECTORY_FILTERS.md',
+    'Source/utils/filter_match_core.cpp',
+    'Source/tests/filter_match_core_tests.cpp',
+    'Source/utils/sqlite_output.cpp',
+    'Source/docs/screenshots/legacy-filters/legacy-filter-20.png',
+    'Source/scripts/filter-reference-match.ps1'
+)) {
+    $fp = Join-Path $privacyRoot ($allowedRel.Replace('/', [IO.Path]::DirectorySeparatorChar))
+    New-Item -ItemType Directory -Path (Split-Path -Parent $fp) -Force | Out-Null
+    [IO.File]::WriteAllText($fp, 'synthetic-only', [Text.UTF8Encoding]::new($false))
+    $fi = Get-Item -LiteralPath $fp -Force
+    if (Test-PdwForbiddenPackageArtifact $fi $privacyRoot) {
+        throw "Test-PdwForbiddenPackageArtifact falsely rejected allowed synthetic path: $allowedRel"
+    }
+}
+$sourceFixtureFp = Join-Path $privacyRoot 'tests\fixtures\installer\PDW-upgrade-preserve.INI'
+New-Item -ItemType Directory -Path (Split-Path -Parent $sourceFixtureFp) -Force | Out-Null
+[IO.File]::WriteAllText($sourceFixtureFp, 'synthetic-only', [Text.UTF8Encoding]::new($false))
+$sourceFixtureFi = Get-Item -LiteralPath $sourceFixtureFp -Force
+if (-not (Test-PdwForbiddenPackageArtifact $sourceFixtureFi $privacyRoot)) {
+    throw "Test-PdwForbiddenPackageArtifact must reject root tests/fixtures/installer/PDW-upgrade-preserve.INI without -AllowSourceFixtures."
+}
+if (Test-PdwForbiddenPackageArtifact $sourceFixtureFi $privacyRoot -AllowSourceFixtures) {
+    throw "Test-PdwForbiddenPackageArtifact -AllowSourceFixtures falsely rejected tests/fixtures/installer/PDW-upgrade-preserve.INI."
+}
 $repository = Join-Path $root "repository"
 $snapshot = Join-Path $root "snapshot"
 $installerInput = Join-Path $root "installer-input"
@@ -244,6 +345,7 @@ if (-not $extraRejected) {
     ManifestTamperRejected = "Passed"
     ManifestExtraRejected = "Passed"
     PrivateTransactionArtifactNames = "Passed"
+    ForbiddenPackageArtifacts = "Passed"
     SensitiveIniFields = "Passed"
     DirectoryManifestTamperRejected = "Passed"
     ExpandedZipExtraRejected = "Passed"
